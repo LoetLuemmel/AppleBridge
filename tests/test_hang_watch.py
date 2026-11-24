@@ -85,5 +85,17 @@ v = run_det([(None, None)] * 30)
 check("detached: no emulator running -> nothing to report (HangJudge's case)", set(v) == {"ok"}, v)
 v = run_det([(1, True)] + [(1, False)] * 20 + [(1, True)] * 3)
 check("detached: 'back' is said once, then ok", v[-3:] == ["back", "ok", "ok"], v)
+v = run_det([(1, True)] + [(1, False)] * 5 + [(1, None)] * 20 + [(1, False)])
+check("detached: busy timeouts (None) neither start nor end a window", v.count("detached") == 1 and v[-1] == "detached", v)
+
+# daemon_state: only the host server's explicit refusal means "no daemon"; a busy guest's PROCLIST timeout is no evidence
+HW.LAST_REPLY[0] = b"STATUS:-1\rSTDOUT:0\rSTDERR:80\rMac daemon not connected - the emulator has not dialled in. \r\r"
+check("daemon_state: explicit 'not connected' refusal -> False", HW.daemon_state(False) is False)
+HW.LAST_REPLY[0] = b""
+check("daemon_state: timeout while the guest is busy (empty reply) -> None", HW.daemon_state(False) is None)
+HW.LAST_REPLY[0] = b"STATUS:0\rSTDOUT:12\rMPW Shell\r"
+check("daemon_state: a reply without Finder -> None (no evidence)", HW.daemon_state(False) is None)
+check("daemon_state: answered -> True", HW.daemon_state(True) is True)
+check("daemon_state: control port refused -> None", HW.daemon_state(None) is None)
 
 print(f"\n{PASS} passed, {FAIL} failed"); sys.exit(1 if FAIL else 0)
