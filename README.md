@@ -171,7 +171,7 @@ than a broken install. Why OT *and* MCP is not one layer twice:
 - **Basilisk II**, **SheepShaver** and even a genuine 68kMac(!) on System 7 with a guest that boots. Nothing else — the
   host side is Python stdlib, so the system `/usr/bin/python3` is enough and there
   is nothing to build.
-- Claude Code, if you want the MCP tools. The bridge itself works without it.
+- An MCP client (Claude Code or Codex), if you want the MCP tools. The bridge itself works without it.
 
 **Guest (System 7):**
 - **System 7.0 or later on a 68020 or later** — any Mac with Color QuickDraw in
@@ -475,6 +475,28 @@ You: "Create a Hello World app"
 Claude: [Writes hello.c, compiles, links, launches]
 Result: Mac dialog showing "Hello, World!"
 ```
+
+### 6. Optional: connect Codex
+
+Complete steps 1–4 to get the AppleBridge host server and System 7 guest running.
+With the Codex CLI installed, run the following from the root of your AppleBridge
+checkout:
+
+```bash
+codex mcp add applebridge --env "PYTHONPATH=$PWD" -- /usr/bin/python3 -B -m mcp.server
+codex mcp list
+```
+
+The command registers AppleBridge in your user-level Codex configuration. The
+absolute checkout path in `PYTHONPATH` lets Codex launch the server from other
+directories. If you move the checkout, remove the registration with
+`codex mcp remove applebridge` and run the setup commands from its new location.
+
+Start a new Codex session and ask **“Check the System 7 guest status with
+AppleBridge.”** The `mac_status` response should show `host_server_running`,
+`daemon_connected`, and `daemon_responding` as `true`. MPW commands also require
+`toolserver_running` to be `true`. If the guest status check fails, see
+[Troubleshooting](TROUBLESHOOTING.md).
 
 ## Available MCP Tools
 
