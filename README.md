@@ -171,7 +171,7 @@ than a broken install. Why OT *and* MCP is not one layer twice:
 - **Basilisk II**, **SheepShaver** and even a genuine 68kMac(!) on System 7 with a guest that boots. Nothing else — the
   host side is Python stdlib, so the system `/usr/bin/python3` is enough and there
   is nothing to build.
-- Codex or Claude Code, if you want to use the MCP tools. Either client is optional.
+- An MCP client (Claude Code or Codex), if you want the MCP tools. The bridge itself works without it.
 
 **Guest (System 7):**
 - **System 7.0 or later on a 68020 or later** — any Mac with Color QuickDraw in
@@ -476,7 +476,7 @@ Claude: [Writes hello.c, compiles, links, launches]
 Result: Mac dialog showing "Hello, World!"
 ```
 
-### 6. Optional — connect Codex
+### 6. Optional: connect Codex
 
 Complete steps 1–4 to get the AppleBridge host server and System 7 guest running.
 With the Codex CLI installed, run the following from the root of your AppleBridge
