@@ -61,4 +61,41 @@ check("after the watcher's own kill (unarmed) the vanished process is not relaun
 v = run_dead([(None, None, None, None, True)] * 4)
 check("watcher started with the emulator already dead (old crash) -> quiet, no relaunch", set(v) == {"quiet"}, v)
 
+# DETACHED (2026-11-24): emulator alive, daemon gone (claudia 2026-11-23 17:26, 15 h unnoticed) -> one report, never a kill
+def run_det(steps, detached_s=900):
+    """steps: (pid, answered) one per minute -> the DetachJudge verdicts"""
+    j = HW.DetachJudge(detached_s)
+    return [j.observe(p, a, now=i * 60) for i, (p, a) in enumerate(steps)]
+
+v = run_det([(1, True)] + [(1, False)] * 20)
+check("detached: alive, no answer for 15 min -> one report at minute 15", v.count("detached") == 1 and v.index("detached") == 16, v)
+v = run_det([(1, True)] + [(1, False)] * 14)
+check("detached: not before the window is full", "detached" not in v, v)
+v = run_det([(1, True)] + [(1, False)] * 20 + [(1, True)] + [(1, False)] * 20)
+check("detached: the guest answers again -> 'back', a later loss is reported again", v.count("back") == 1 and v.count("detached") == 2, v)
+v = run_det([(1, True)] + [(1, False)] * 10 + [(1, True)] + [(1, False)] * 10)
+check("detached: one answer in between restarts the window", "detached" not in v, v)
+v = run_det([(1, False)] * 20)
+check("detached: a boot that never answers is reported too", v.count("detached") == 1, v)
+v = run_det([(1, True)] + [(1, None)] * 30)
+check("detached: control port refused (host server down) is no evidence", set(v) == {"ok"}, v)
+v = run_det([(1, True)] + [(1, False)] * 10 + [(2, False)] * 10)
+check("detached: a new emulator process starts a new window", "detached" not in v, v)
+v = run_det([(None, None)] * 30)
+check("detached: no emulator running -> nothing to report (HangJudge's case)", set(v) == {"ok"}, v)
+v = run_det([(1, True)] + [(1, False)] * 20 + [(1, True)] * 3)
+check("detached: 'back' is said once, then ok", v[-3:] == ["back", "ok", "ok"], v)
+v = run_det([(1, True)] + [(1, False)] * 5 + [(1, None)] * 20 + [(1, False)])
+check("detached: busy timeouts (None) neither start nor end a window", v.count("detached") == 1 and v[-1] == "detached", v)
+
+# daemon_state: only the host server's explicit refusal means "no daemon"; a busy guest's PROCLIST timeout is no evidence
+HW.LAST_REPLY[0] = b"STATUS:-1\rSTDOUT:0\rSTDERR:80\rMac daemon not connected - the emulator has not dialled in. \r\r"
+check("daemon_state: explicit 'not connected' refusal -> False", HW.daemon_state(False) is False)
+HW.LAST_REPLY[0] = b""
+check("daemon_state: timeout while the guest is busy (empty reply) -> None", HW.daemon_state(False) is None)
+HW.LAST_REPLY[0] = b"STATUS:0\rSTDOUT:12\rMPW Shell\r"
+check("daemon_state: a reply without Finder -> None (no evidence)", HW.daemon_state(False) is None)
+check("daemon_state: answered -> True", HW.daemon_state(True) is True)
+check("daemon_state: control port refused -> None", HW.daemon_state(None) is None)
+
 print(f"\n{PASS} passed, {FAIL} failed"); sys.exit(1 if FAIL else 0)

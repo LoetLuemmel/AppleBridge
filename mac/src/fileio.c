@@ -295,16 +295,48 @@ Boolean WriteFileVerb(ABConn *conn, char *request, long requestLen)
     FSClose(dataRef);
     if (serr != noErr) return false;
 
-    /* 4) resource fork (raw bytes via FSpOpenRF; skip if empty) */
+    /* 4) resource fork (raw bytes via FSpOpenRF; skip if empty).
+     *
+     * The fork's HEADER is written LAST. The first 16 bytes of a resource fork hold
+     * the offsets of its data and its map, and the map sits at the END. Written
+     * front to back into a fork pre-sized by SetEOF, the fork carries a header
+     * pointing at a map that is still stale disk contents for the whole transfer,
+     * and "many parts of the system software assume that a resource fork always
+     * contains resource data" (Inside Macintosh: Files, FSpOpenRF). So: zero the
+     * header first (a zero header is "no resource map", which readers refuse cleanly),
+     * stream the rest, then go back and write the real header. A transfer that fails
+     * half-way leaves a fork that reads as empty, not as a map of garbage.
+     * This is robustness, not the cure of the SE/30 freeze of 2026-11-28: that was
+     * suspected first and refuted by test; the cause was MacTCP's 8 KB receive
+     * buffer (transport_mactcp.c, kRcvBufSize). */
     if (rsrcLen > 0) {
+        char hdr[RSRC_HDR_BYTES];            /* stack, not static: the A5 near-data span is full */
+        long hdrLen = (rsrcLen < RSRC_HDR_BYTES) ? rsrcLen : RSRC_HDR_BYTES;
+        long n;
+
         if (FSpOpenRF(&spec, fsRdWrPerm, &rsrcRef) != noErr)
             return ReplyStatus(conn,
                 "STATUS:-1\rSTDOUT:0\rSTDERR:17\ropen rsrc fork err\r\r", true);
         SetEOF(rsrcRef, 0L);                     /* discard FSpCreateResFile's empty map */
         SetEOF(rsrcRef, rsrcLen);                /* pre-size to the raw fork length */
-        serr = StreamToFork(&ctx, rsrcRef, rsrcLen);
+
+        serr = StreamReadFull(&ctx, hdr, hdrLen);           /* hold the real header back */
+        if (serr != noErr) { FSClose(rsrcRef); return false; }
+        { long i; for (i = 0; i < hdrLen; i++) gChunk[i] = 0; }
+        n = hdrLen;
+        ferr = FSWrite(rsrcRef, &n, gChunk);                /* zero header at offset 0 */
+        if (ferr != noErr) { FSClose(rsrcRef); return false; }      /* body unread: drop the link */
+        serr = StreamToFork(&ctx, rsrcRef, rsrcLen - hdrLen);       /* the rest, from the mark */
+        if (serr == noErr) {
+            ferr = SetFPos(rsrcRef, fsFromStart, 0L);
+            n = hdrLen;
+            if (ferr == noErr) ferr = FSWrite(rsrcRef, &n, hdr);    /* now the real header */
+        }
         FSClose(rsrcRef);
         if (serr != noErr) return false;
+        if (ferr != noErr)
+            return ReplyStatus(conn,
+                "STATUS:-1\rSTDOUT:0\rSTDERR:18\rrsrc fork write err\r\r", true);
     }
 
     return ReplyStatus(conn, "STATUS:0\rSTDOUT:7\rWritten\rSTDERR:0\r\r", true);

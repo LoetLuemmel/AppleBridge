@@ -25,7 +25,13 @@
 #include <Errors.h>        /* noErr, memFullErr, userCanceledErr */
 #include <Events.h>        /* TickCount, SystemTask */
 
-#define kRcvBufSize        8192L     /* driver-owned stream receive buffer        */
+/* Driver-owned stream receive buffer. 32 KB, not 8 KB: the MacTCP Programmer's Guide (ch. 4,
+ * TCPCreate) sets the floor at 4N + 1024 bytes (N = MTU, 7024 on Ethernet), calls 8 KB the
+ * recommendation for CHARACTER-oriented use, recommends 16 KB for block-oriented transfer, and warns
+ * that too little memory makes the connection "behave unpredictably". At 8 KB a multi-megabyte
+ * WRITEFILE froze a Macintosh SE/30 every time (2026-11-28; MacTCP 2.0.4 after ~1 s when the host
+ * was throttled, 2.0.6 after 114 s, 2.1 after 64 s). */
+#define kRcvBufSize        32768L
 #define MT_CONNECT_TICKS   600       /* 10 s connect bound (matches the OT path)  */
 #define MT_VALID_TIMEOUTS  0xC0      /* validityFlags: ulpTimeoutValue+Action set */
 

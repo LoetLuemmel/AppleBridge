@@ -14,7 +14,7 @@ That makes it two things at once:
 - **A low-level remote-control plane for classic Mac OS.** No AI required: the bridge is a
   host server and a guest daemon speaking a plain TCP (or serial) protocol, and anything — a
   script, a CI job, `nc` on a command line — can control, monitor and manage System 7 with it.
-- **A full AI development environment.** 35 MCP tools expose the whole surface to Claude Code
+- **A full AI development environment.** 36 MCP tools expose the whole surface to Claude Code
   out of the box, but you can throw whatever model you want at the problem — frontier models
   already know MPW, THINK C and Inside Macintosh — so software can be written, compiled,
   linked, run and debugged on the Mac in natural language.
@@ -71,7 +71,7 @@ But back to MPW. It's syntax is based on Unix like commands and here the three S
 In total over 6 months of time I established AppleBridge in a bootstrap way. AppleBridge did some heritage from [ClaudeBridge](https://td5.390er.de/claudebridge/) .
 You can already see the REZ part in it and here the programming did really start.
 
-Step-by-step I established 35 MCP tools, that allow Claude Code to access the Macintosh System and almost all toggles of MPW, Think C or even Microsoft FoxPro and yes, you name it!\
+Step-by-step I established 36 MCP tools, that allow Claude Code to access the Macintosh System and almost all toggles of MPW, Think C or even Microsoft FoxPro and yes, you name it!\
 You can become creative yourself and build your own Macintosh software dream. Boundless, if there wouldn't be system limits like memsize or CPU speed.
 
 What doesn't work? - Initially I planned implementing a browser with TLS support, simply looking at modern https:// web pages.\
@@ -150,7 +150,7 @@ sequenceDiagram
 
 ### The four layers
 
-1. **MCP** — Claude Code ↔ `mcp/server.py` over stdio. **Optional**: it adds the 35 tools
+1. **MCP** — Claude Code ↔ `mcp/server.py` over stdio. **Optional**: it adds the 36 tools
    and natural language, and nothing below it depends on it.
 2. **Control** — `mcp/server.py` (or any socket client) ↔ `host_server.py` on `localhost:9001`.
 3. **Bridge** — the guest daemon ↔ `host_server.py` on `:9000`. **The daemon dials OUT**, so
@@ -171,12 +171,14 @@ than a broken install. Why OT *and* MCP is not one layer twice:
 - **Basilisk II**, **SheepShaver** and even a genuine 68kMac(!) on System 7 with a guest that boots. Nothing else — the
   host side is Python stdlib, so the system `/usr/bin/python3` is enough and there
   is nothing to build.
-- Claude Code, if you want the MCP tools. The bridge itself works without it.
+- An MCP client (Claude Code or Codex), if you want the MCP tools. The bridge itself works without it.
 
 **Guest (System 7):**
 - **System 7.0 or later on a 68020 or later** — any Mac with Color QuickDraw in
   ROM. Verified on 7.0, 7.0.1, 7.5, 7.5.3, 7.6.1 and Mac OS 9; 68000 Macs (Plus,
   SE, Classic) are not supported ([D-029](DECISIONS.md)).
+  Per release — what was measured, what Mac OS 8 is expected to need — in
+  [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 - **Open Transport** (7.5.3 and later) or **MacTCP** (2.0.6 runs on 7.0) — or no
   network stack at all, over a **Serial** line.
 - **RAM:** the installer sizes the daemon for the machine — 1,000 K on a Mac with
@@ -215,7 +217,7 @@ TCP/IP, or real Ethernet**. Everything else follows from that, AppleTalk include
 | Examples | the default `install_bridge.py` sets up | `etherhelper` on a Mac host; a tap device on a Linux bridge | a PowerBook Duo on Ethernet; an SE/30 on Ethernet or a serial cable |
 | What the guest sees | TCP/IP only — slirp is a router inside the emulator | real Ethernet on your LAN | real Ethernet, LocalTalk, or a serial line |
 | AppleTalk, AppleShare (`NBPLOOK`, `AFPMOUNT`) | **no** | **yes** (EtherTalk) | **yes** over Ethernet/LocalTalk; not over serial |
-| AppleTalk alert at every boot | **yes** if EtherTalk is selected — select **LocalTalk Built-in** in the Network control panel, or make AppleTalk **inactive** in the Chooser | no | no (serial only: make AppleTalk inactive) |
+| AppleTalk alert at every boot | **yes** while the Network control panel names an EtherTalk connection — click OK, it is harmless | no | no |
 | Setting up | one DHCP choice, no password | Mac host: two password prompts per launch and a second network interface ([D-015](DECISIONS.md)); Linux: a tap device and a bridge, once | the card or the cable; IP by hand or DHCP |
 | Guest reachable from the LAN | no (behind NAT) | yes, its own address | yes |
 
@@ -327,8 +329,11 @@ MacTCP, otherwise the serial port — so there is nothing to choose in AppleBrid
 
 On slirp, System 7.0 to 7.5 then reports at every boot that **no driver for the selected
 AppleTalk connection** was found and falls back to LocalTalk. That is harmless — slirp
-carries no AppleTalk, and TCP/IP is unaffected — and one setting silences it: **LocalTalk
-Built-in** in the Network control panel, or AppleTalk **Inactive** in the Chooser.
+carries no AppleTalk, and TCP/IP is unaffected — so **OK** is the whole answer. What the
+alert reads is the connection chosen in the **Network** control panel, which keeps it in
+parameter RAM; making AppleTalk *Inactive* in the Chooser does **not** silence it
+(measured on System 7.0, 2026-11-22: AppleTalk inactive, the alert at the next boot all the
+same). A minimal 7.0 or 7.1 install may not carry the Network control panel at all.
 
 Do this **before** running the installer. Nothing breaks if you don't — the
 daemon redials every 30 seconds and picks itself up — but an installer reporting
@@ -427,7 +432,7 @@ printf 'LISTDIR:<volume>:AppleBridge:\n\n' | nc localhost 9001
 `<volume>` is your guest's own boot volume — `DISKINFO` above prints it, which is why
 it comes first. It is not the same on two machines.
 
-What MCP adds is the **35 tools** below, and natural language on top of them.
+What MCP adds is the **36 tools** below, and natural language on top of them.
 
 **There is nothing to configure.** `.mcp.json` is committed at the root of this
 repository, Claude Code reads it when it starts in the project directory, and it
@@ -474,9 +479,31 @@ Claude: [Writes hello.c, compiles, links, launches]
 Result: Mac dialog showing "Hello, World!"
 ```
 
+### 6. Optional: connect Codex
+
+Complete steps 1–4 to get the AppleBridge host server and System 7 guest running.
+With the Codex CLI installed, run the following from the root of your AppleBridge
+checkout:
+
+```bash
+codex mcp add applebridge --env "PYTHONPATH=$PWD" -- /usr/bin/python3 -B -m mcp.server
+codex mcp list
+```
+
+The command registers AppleBridge in your user-level Codex configuration. The
+absolute checkout path in `PYTHONPATH` lets Codex launch the server from other
+directories. If you move the checkout, remove the registration with
+`codex mcp remove applebridge` and run the setup commands from its new location.
+
+Start a new Codex session and ask **“Check the System 7 guest status with
+AppleBridge.”** The `mac_status` response should show `host_server_running`,
+`daemon_connected`, and `daemon_responding` as `true`. MPW commands also require
+`toolserver_running` to be `true`. If the guest status check fails, see
+[Troubleshooting](TROUBLESHOOTING.md).
+
 ## Available MCP Tools
 
-**35 tools**, in two groups. The split matters more than the list: the *command*
+**36 tools**, in two groups. The split matters more than the list: the *command*
 tier needs MPW/ToolServer on the guest, everything else does not — so a guest
 with no compiler is still fully driveable.
 
@@ -487,6 +514,7 @@ with no compiler is still fully driveable.
 | **Drive the guest** | `mac_type`, `mac_key`, `mac_click`, `mac_menu`, `mac_menu_front`, `mac_host_click`, `mac_host_menu`, `mac_host_screenshot` |
 | **Network discovery** | `mac_appletalk_browse` |
 | **Toolbox reference** (no guest needed) | `mac_toolbox_lookup`, `mac_toolbox_search` — THINK C 7 headers, THINK Reference and Inside Macintosh through the Mac68k Reference API |
+| **Debug** (experimental; local x86_64 host, debug emulator build) | `mac_debug` — break in, break points (by address or trap name), registers, memory and 68K disassembly through cxmon inside Basilisk II, on a clone of the guest's disk — setup in [docs/MAC_DEBUG.md](docs/MAC_DEBUG.md) |
 | **Lifecycle & liveness** | `mac_status`, `bridge_doctor`, `mac_verbose_log`, `mac_reboot`, `mac_shutdown`, `mac_restart_toolserver`, `mac_update_daemon`, `run_applescript` |
 
 `mac_screenshot` reads the **emulated framebuffer** through the daemon, not the
@@ -515,7 +543,7 @@ AppleBridge/
 │   └── Makefile.68k              # MPW makefile
 ├── mcp/                          # Python MCP server (the MCP entry point)
 │   ├── server.py                 # `python -m mcp.server` (see .mcp.json)
-│   ├── tools.py                  # the 35 MCP tools
+│   ├── tools.py                  # the 36 MCP tools
 │   └── mac_connection.py         # talks to host_server.py on :9001
 ├── host/                         # Host server + utilities
 │   ├── host_server.py            # the bridge: :9000 daemon socket + :9001 control
@@ -555,7 +583,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d54 ("real-hardware screens") — the version the
+**Current daemon:** 0.8d56 ("real-hardware screens") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect
@@ -565,7 +593,7 @@ daemon itself reports, from `mac/vers.r`.
 - Application-level heartbeat + watchdog, so a host that goes away cannot freeze the guest
 - Apple Events command execution (ToolServer returns output; MPW Shell does not)
 - Remote compilation and linking
-- 35 MCP tools for Claude Code — optional, on top of the control port
+- 36 MCP tools for Claude Code — optional, on top of the control port
 - Encoding conversion (UTF-8/LF ↔ MacRoman/CR)
 - Screenshot capture: the emulated framebuffer, decoded to PNG on the host
 - Host server auto-start via launchd

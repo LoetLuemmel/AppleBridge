@@ -408,7 +408,11 @@ def cmd_geometry(args):
 def cmd_move(args):
     with Session(args.app, not args.no_activate, args.dry_run,
                  keep_front=args.keep_front) as s:
-        s.cliclick(["m:%d,%d" % s.point(args.x, args.y)])
+        # 2026-11-22 (claudia, macOS 10.15.8, cliclick 5.1): a cliclick call with ONE move is dropped - the host
+        # cursor does not move at all (12 of 12 tries); with the move twice in the same call it lands (6 of 6).
+        # mbp2013 (11.7.11) moves either way. The pointer then stayed in the window on claudia (W03 Stoppuhr T4).
+        pt = s.point(args.x, args.y)
+        s.cliclick(["m:%d,%d" % pt, "m:%d,%d" % pt])
     return 0
 
 

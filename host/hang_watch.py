@@ -137,6 +137,42 @@ class HangJudge:
         return "silent"
 
 
+DETACHED_S = float(local_env("APPLEBRIDGE_DETACHED_S", "900"))
+
+
+class DetachJudge:
+    """observe(pid, answered) -> "ok" | "detached" (once per episode) | "back" (the guest answers again after a report)
+
+    DETACHED (2026-11-24): on 2026-11-23 17:26 the claudia guest lost its daemon behind a "file server has closed down"
+    alert; the emulator kept running at low CPU, so HangJudge rightly said "quiet" - and nobody noticed for 15 hours
+    while every job sent there waited 45 min for "no daemon". This judge only REPORTS: the emulator process is alive and
+    the host server has said "no daemon connected" on every look for detached_s, booting included (a boot that never
+    finishes is the same problem). It never kills (a guest without a daemon may still be in someone's hands). answered
+    None is no evidence either way and neither starts nor ends a window: the control port refused (host server down) OR
+    a PROCLIST that timed out while the guest was busy with a job (daemon_state)."""
+
+    def __init__(self, detached_s=DETACHED_S):
+        self.detached_s = detached_s
+        self.pid, self.since, self.reported = None, None, False
+
+    def observe(self, pid, answered, now=None):
+        now = time.time() if now is None else now
+        if pid != self.pid:                      # a new (or no) emulator process: a new episode
+            self.pid, self.since, self.reported = pid, None, False
+        if pid is None or answered is None:
+            return "ok"
+        if answered:
+            back = self.reported
+            self.since, self.reported = None, False
+            return "back" if back else "ok"
+        if self.since is None:
+            self.since = now
+        if not self.reported and now - self.since >= self.detached_s:
+            self.reported = True
+            return "detached"
+        return "ok"
+
+
 # -- the machine the emulator runs on ----------------------------------------------------------------------------------
 def sh(argv, timeout=20):
     """argv on the emulator's machine -> CompletedProcess"""
@@ -169,6 +205,10 @@ def frame_hash():
         return None
 
 
+NO_DAEMON = b"Mac daemon not connected"     # host_server's refusal while no guest has dialled in
+LAST_REPLY = [b""]                          # the reply of the last bridge_answers() call, for daemon_state()
+
+
 def bridge_answers():
     """True / False / None (control port refused = host server down)
 
@@ -181,6 +221,7 @@ def bridge_answers():
 
 
 def _ask_proclist(req):
+    LAST_REPLY[0] = b""
     try:
         with socket.create_connection(("127.0.0.1", PORT), timeout=5) as s:
             s.settimeout(20)
@@ -191,6 +232,7 @@ def _ask_proclist(req):
                 if not d:
                     break
                 b += d
+                LAST_REPLY[0] = b
                 if b"Finder" in b:
                     return True
         return False
@@ -198,6 +240,17 @@ def _ask_proclist(req):
         return None
     except OSError:
         return False
+
+
+def daemon_state(answered):
+    """For DetachJudge: True (answered), False ONLY when the host server explicitly said no daemon is connected, None
+    otherwise - a PROCLIST that times out while the guest is busy with a job (2026-11-24: 20 s, queued behind the
+    build's own commands) says nothing about the link."""
+    if answered:
+        return True
+    if answered is False and NO_DAEMON in LAST_REPLY[0]:
+        return False
+    return None
 
 
 # -- acting ------------------------------------------------------------------------------------------------------------
@@ -309,7 +362,7 @@ def observe_once(judge):
 
 
 def main(argv):
-    judge = HangJudge()
+    judge = HangJudge(); detach = DetachJudge()
     if "--notify-test" in argv:                  # one test message, then exit
         return 0 if notify(" ".join(a for a in argv if a != "--notify-test") or "Testnachricht von hang_watch.") else 1
     if "--once" in argv:
@@ -323,6 +376,15 @@ def main(argv):
     while True:
         try:
             verdict, pid, answered, cpu, frame = observe_once(judge)
+            dv = detach.observe(pid, daemon_state(answered)) if verdict != "kill" else "ok"
+            if dv == "detached":
+                log(f"detached: emulator pid {pid} alive, the bridge has not answered for {DETACHED_S / 60:.0f} min")
+                notify(f"Gast ohne Verbindung: Basilisk läuft (pid {pid}), aber die Brücke antwortet seit "
+                       f"{DETACHED_S / 60:.0f} Minuten nicht. Jobs warten dort ins Leere. Bildschirm prüfen "
+                       f"(Dialog? z. B. 'file server has closed down'), dann guest_boot.py.")
+            elif dv == "back":
+                log("the bridge answers again after a detached report")
+                notify("Gast wieder verbunden - die Brücke antwortet wieder.")
             if verdict in ("silent", "kill"):
                 log(f"{verdict}: pid {pid} cpu {cpu} frame {'unreadable' if frame is None else frame[:8]} "
                     f"for {0 if judge.since is None else time.time() - judge.since:.0f} s")

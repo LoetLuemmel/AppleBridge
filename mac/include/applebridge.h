@@ -28,6 +28,7 @@
 #define MAX_RESPONSE_LENGTH 65536          /* (legacy) — no longer stack-allocated */
 #define MAX_DYNAMIC_RESPONSE (4L*1024L*1024L) /* 4 MB cap for command stdout (heap) */
 #define MAX_FILE_BYTES (8L*1024L*1024L)    /* per-fork cap for WRITEFILE/READFILE (streamed, not buffered) */
+#define RSRC_HDR_BYTES 256L                 /* WRITEFILE writes this much of a resource fork LAST (fileio.c) */
 #define SOCKET_BACKLOG 5
 #define RESP_SCRATCH 128                   /* small fixed verb/error replies; replaces the 64 KB stack frame */
 #define AE_SCRIPT_TIMEOUT (18000L)         /* ticks (~5 min) for the 'dosc' AESend; kAEDefaultTimeout (~60 s) gave spurious -1712 on long Link/SC */
