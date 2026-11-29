@@ -7,7 +7,7 @@ it, the source-build route, and the reference.
 
 AppleBridge connects Claude Code to a classic Mac System 7.6.1 environment via four layers:
 
-1. **MCP layer** — Claude Code ↔ `mcp/server.py` (stdio), which exposes the 35 MCP tools.
+1. **MCP layer** — Claude Code ↔ `mcp/server.py` (stdio), which exposes the 36 MCP tools.
 2. **Control layer** — `mcp/server.py` ↔ `host_server.py` over `localhost:9001`.
 3. **Bridge layer** — the Mac daemon ↔ `host_server.py` over `:9000`. The architecture is **NAT-reversed**: the emulator sits behind Basilisk II's MACNAT, so the **daemon dials OUT** to the host; the host never connects in.
 4. **Apple Events layer** — the daemon ↔ ToolServer / MPW Shell.
@@ -45,6 +45,7 @@ cd AppleBridge/host
 |---|---|---|
 | guest TCP/IP control panel | **`Configure: Using DHCP Server`** — slirp answers it and supplies all four | the **guest's own** |
 | …if your build does not | `10.0.2.15` / `255.255.255.0`, router `10.0.2.2`, name server **`10.0.2.3`** | the **guest's own** |
+| System 7.0–7.5.x, **MacTCP** control panel | Ethernet; More… → **Manually**, gateway `10.0.2.2`; IP `10.0.2.15` (measured on 7.0 and 7.0.1, 2026-11-22) | the **guest's own** |
 | `AppleBridge Prefs`, `IP=` | this machine's LAN address | the **host's** |
 
 Those two are the trap: the same word means opposite things three lines apart, and swapping them is silent.
@@ -307,4 +308,4 @@ caveats for real hardware are in [SERIAL_TRANSPORT.md](SERIAL_TRANSPORT.md).
 ---
 
 **Last Updated:** August 1, 2026
-**Target:** AppleBridge 0.8d50 (protocol v0.2), Python host via launchd, 35 MCP tools
+**Target:** AppleBridge 0.8d55 (protocol v0.2), Python host via launchd, 36 MCP tools

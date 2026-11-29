@@ -57,6 +57,31 @@ def test_daemon_dispatch_precedes_the_generic_command_parse():
         assert DAEMON_SRC.index(f"strncmp(request, {verb}") < parse_at
 
 
+# --- TREE (0.8d53): the folder tree walked in the daemon ---------------------
+def test_tree_is_routed_both_ways_before_the_mpw_fall_through():
+    # Unrouted, "TREE:MeinMac:" would reach ToolServer and come back STATUS:0
+    # with nothing — the silent-success failure this file exists to prevent.
+    for prefix in ('cmd.startswith("TREE:")', 'cmd.startswith("TREE/")'):
+        assert HOST_SRC.index(prefix) < _fallthrough_at(), prefix
+
+
+def test_tree_gets_the_long_read_deadline():
+    # A whole volume with /F is walked in the guest before the first byte is
+    # sent; the 15 s default would abandon a reply that is still coming.
+    route = HOST_SRC[HOST_SRC.index('cmd.startswith("TREE/")'):]
+    route = route[:route.index("elif ")]
+    assert "timeout=TREE_TIMEOUT" in route
+    assert host_server.TREE_TIMEOUT > host_server.DEFAULT_TIMEOUT
+    # the daemon answers a TREE after at most 45 s: the host must outwait that
+    assert host_server.TREE_TIMEOUT > 45
+
+
+def test_daemon_dispatches_tree_and_tree_f_before_the_command_parse():
+    parse_at = DAEMON_SRC.index("result = ParseCommand(request")
+    for verb in ("PROTO_TREE", "PROTO_TREEOPT"):
+        assert DAEMON_SRC.index(f"strncmp(request, {verb}") < parse_at, verb
+
+
 # --- the two window-manager traps this feature ran into ---------------------
 def test_show_path_does_not_move_the_window():
     """MoveWindow takes the STRUCTURE origin, the port gives the CONTENT origin.
@@ -161,6 +186,112 @@ def test_proclist_is_routed_before_the_mpw_fall_through():
     polling loop, and `MENUTREE` cost an hour spent believing a fresh daemon
     deploy had failed."""
     assert HOST_SRC.index('cmd == "PROCLIST"') < _fallthrough_at()
+
+
+def test_quiet_proclist_is_routed_too():
+    """PROCLIST/Q is the watchers' probe (2026-11-24). Unrouted, it would reach
+    ToolServer and come back STATUS:0 with no Finder in it — hang_watch would
+    count a healthy guest as silent."""
+    assert HOST_SRC.index('cmd == "PROCLIST/Q"') < _fallthrough_at()
+
+
+def test_only_the_quiet_proclist_is_hidden_on_the_console():
+    """A plain PROCLIST is somebody asking: bold line + table. Only /Q is a
+    liveness poll (kind 3, shown with Edit > Ping)."""
+    assert 'PROTO_PROCLIST "/Q", strlen(PROTO_PROCLIST) + 2' in DAEMON_SRC
+    fio = open(os.path.join(os.path.dirname(__file__), "..", "mac", "src",
+                            "fileio.c")).read()
+    body = fio.split("Boolean ProcListVerb(")[1].split("\n}\n")[0]
+    assert "if (!quiet) {" in body and 'StatusMessage("--- Processes ---")' in body
+
+
+def test_console_tables_are_padded_columns():
+    """Monaco is fixed width, so a table lines up only if every field is
+    padded (2026-11-24: two-space separators came out ragged)."""
+    fio = open(os.path.join(os.path.dirname(__file__), "..", "mac", "src",
+                            "fileio.c")).read()
+    body = fio.split("Boolean ProcListVerb(")[1].split("\n}\n")[0]
+    assert "ColPad(cl, &q, 21)" in body and "ColNum(cl, &q," in body
+    vol = DAEMON_SRC.split("static void ShowVolumeDetails(")[1].split("\n}\n")[0]
+    assert "ColPad(line, &p, 24)" in vol and "ColNum(line, &p," in vol
+
+
+def test_watchers_probe_with_the_quiet_proclist():
+    here = os.path.join(os.path.dirname(__file__), "..", "host")
+    for f in ("hang_watch.py", "dialog_watch.py"):
+        src = open(os.path.join(here, f)).read()
+        assert "PROCLIST/Q" in src, f
+
+
+def test_repeated_polls_count_up_instead_of_taking_slots():
+    """The console ring holds LOG_LINES; hidden polls used to fill it and push
+    visible output out (2026-11-24). A repeated kind-3 line counts up."""
+    add = DAEMON_SRC.split("static void AddLogLine(")[1].split("\n}\n")[0]
+    assert "if (kind == 3 && LogRepeat(msg)) return;" in add
+
+
+def _local_cmd_src():
+    return DAEMON_SRC.split("static void RunLocalCommand(void)")[1].split("\n}\n")[0]
+
+
+def test_console_command_line_runs_only_read_only_verbs():
+    """Typing into the console (2026-11-24) is limited to verbs that change
+    nothing: TREE, DISKINFO, PROCLIST, LISTDIR (+ HELP). A verb that writes,
+    deletes, launches, mounts or restarts must not appear in the allow list."""
+    body = _local_cmd_src()
+    for v in ('"TREE"', '"DISKINFO"', '"PROCLIST"', '"LISTDIR"', '"HELP"'):
+        assert v in body, v
+    for v in ("DELETE", "MKDIR", "WRITEFILE", "LAUNCH", "QUIT", "REBOOT", "SHUTDOWN",
+              "SWAPSELF", "AFPMOUNT", "AFPUNMOUNT", "KEY:", "TYPE:", "CLICK", "COMMAND"):
+        assert v not in body, v
+
+
+def test_console_command_never_runs_inside_a_hub_command():
+    """CheckUserAbort pumps events while a hub command runs; a Return there must
+    not start a nested ProcessRequest."""
+    assert "if (gReqBusy) {" in _local_cmd_src()
+    loop = DAEMON_SRC.split("int main(void)")[1]
+    i = loop.index("reqOk = ProcessRequest(conn, requestBuffer, bytesReceived);")
+    assert "gReqBusy = true;" in loop[i - 160:i] and "gReqBusy = false;" in loop[i:i + 140]
+
+
+def test_a_typed_command_answers_into_the_local_sink():
+    """ABSend(NULL, ...) is the console's sink; nothing else may pass NULL."""
+    tr = open(os.path.join(os.path.dirname(__file__), "..", "mac", "src", "transport.c")).read()
+    assert "if (c == NULL) { LocalSink(data, size); return noErr; }" in tr
+    assert "ok = ProcessRequest(NULL, req, (long)n);" in _local_cmd_src()
+
+
+def test_help_menu_shows_the_guide_from_a_resource():
+    """System 7: an app appends to the system Help menu; the guide is TEXT 128
+    so its words change without a compile (2026-11-24)."""
+    assert 'AppendMenu(hm, "\\pAppleBridge Help/?");' in DAEMON_SRC
+    assert "case kHMHelpMenuID:" in DAEMON_SRC and "GetResource('TEXT', 128)" in DAEMON_SRC
+    res = open(os.path.join(os.path.dirname(__file__), "..", "mac", "AppleBridge_res.r")).read()
+    assert "data 'TEXT' (128, \"AppleBridge Help\"" in res
+
+
+def test_fixed_reply_texts_declare_their_true_length():
+    """The host reads STDOUT/STDERR by DECLARED length. 'STDERR:21' on the
+    22-character 'Invalid command format' cut a character and left one behind
+    in the stream; 'Screenshot failed' (17) was declared 18 (2026-11-24)."""
+    import glob, re
+    bad = []
+    for f in glob.glob(os.path.join(os.path.dirname(__file__), "..", "mac", "src", "*.c")):
+        for i, line in enumerate(open(f, encoding="mac_roman"), 1):
+            for m in re.finditer(r'(STDOUT|STDERR):(\d+)\\n([^"\\]*)\\n', line):
+                if int(m.group(2)) != len(m.group(3)):
+                    bad.append(f"{os.path.basename(f)}:{i} {m.group(0)}")
+    assert not bad, bad
+
+
+def test_a_system_quit_takes_the_watchdog_along():
+    """A Shut Down that quit the daemon before the watchdog got the daemon
+    relaunched, which cancels the Shut Down (odroid-c2, 2026-11-24)."""
+    assert "gQuitByAE = true;" in DAEMON_SRC.split("HandleQuitApp(")[1].split("}")[0]
+    cleanup = DAEMON_SRC.split("/* Cleanup */")[1][:200]
+    assert "if (gQuitByAE) QuitWatchdogFirst();" in cleanup
+    assert "QuitAppBySignature('ABwd')" in DAEMON_SRC
 
 
 def test_daemon_dispatches_proclist_before_the_generic_parse():

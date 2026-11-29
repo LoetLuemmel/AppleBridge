@@ -2785,3 +2785,71 @@ took the front and gave it back, and changed nothing. The host server now
   error file.** All 33 items of a backup "succeeded" with `STATUS:0` in 1.5 minutes;
   the `≥≥` file held 33 × `OS error -46` (`volLockErr`). 100 MB over 10 Mbit Ethernet in
   90 seconds is the tell. Check the error file and the target, never the status.
+
+## 2026-11-22 — rebuilding the daemon by hand on dev2019 (0.8d51)
+
+* **`≥>` is not an MPW redirect.** A `Rez vers.r … ≥> :obj:rez.err` meant as "append
+  stderr" made the whole command line do nothing past that point: no error, empty
+  output, and a daemon without a `'vers'` resource. Append is `≥≥`. A missing `'vers'`
+  is invisible in the Finder size column — read the resources of the fetched MacBinary
+  (`macresources.parse_file`) before believing a build.
+* **ILink leaves the file size unchanged across a code change.** Three different
+  builds of `main.c` all came out at 118,828 bytes: ILink is incremental and pads the
+  CODE segments for the next link. An identical size is not evidence that the old
+  object was linked — check the object's creation time and a marker in the source on
+  the guest (`Search -q <token> :src:main.c`), then the behaviour.
+* **Hold the build guest's lock while building.** `wunsch_build.py` takes
+  `/tmp/applebridge_build.lock` (9001) non-blocking and skips a busy guest, so a manual
+  build that holds it (`fcntl.flock` in a small Python holder) keeps wish jobs off the
+  guest without stopping the wish server.
+* **`start_stack.sh` restarts EVERY guest's host server**, not only the one it starts:
+  its deploy step kicks all `de.390er.applebridge-host*` agents. Bringing dev2019 back
+  dropped mbp2013, claudia and the Duo for 30 s and cost one wish job its compile
+  evidence. To start only the dev emulator, launch it and run `guest_boot.py`.
+* **A pump inside a verb must answer `updateEvt`/`activateEvt`.** The clipboard's front
+  round trip pumped `WaitNextEvent(everyEvent…)` and dropped what came back. An update
+  that is never answered with `BeginUpdate`/`EndUpdate` is posted again on every call,
+  and the switch back to the Finder stalled: never on System 7.0, 10–12 s on the Duo.
+  It passed for a System 7.0 limit until the events were answered (`ServiceWindowEvent`)
+  — then 10–13 ticks on 7.0. Asking `SetFrontProcess` again does not help; it restarts
+  a switch already under way.
+* **`mac_update_daemon` throws away the installer's memory profile.** SWAPSELF replaces
+  the whole file, and a freshly linked daemon carries the built-in SIZE (12 MB preferred,
+  8 MB minimum) instead of the 1,000 K the installer wrote into SIZE 0 on the 12 MB Duo.
+  The new daemon then took all memory: ToolServer would not open (-108, "768K needed, 3K
+  available — quit AppleBridge"), and after `QUITDAEMON` the watchdog could not relaunch
+  it, which looked like a watchdog fault for two rounds. With SIZE 0 set back to
+  1,000 K / 600 K in the staged binary the watchdog relaunched it within seconds.
+  Until `mac_update_daemon` carries the installed SIZE 0 over (ledger), patch it into
+  the MacBinary before staging on any machine the installer sized.
+
+
+* **On a slow Mac the Verbose console was the bottleneck, not the network.** Every
+  command on the Duo took up to 7.8 s in a long `LISTDIR` walk — it looked like
+  MacTCP. It was `SyncLogTE`: after each command it rebuilt the whole field, restyled
+  every command line with its own `TESetStyle` and repainted the body; with the ring
+  full that is seconds at 33 MHz on a 1152×870 screen. Measured, 40× `LISTDIR` of the
+  root: 1.0 → 3.3 s per call with the console shown, flat 1.0 s hidden (`MONITOR:0`).
+  0.8d52 appends only the new lines in their own style (`TEStyleInsert`) and drops the
+  oldest: flat 0.7–0.9 s with the console shown. If a command is slow on a real Mac,
+  time it once with `MONITOR:0` before suspecting the transport.
+* **A tool run on a real Mac must yield and carry a time limit.** `ListApps` v1 walked
+  the Duo's disk with `PBGetCatInfo` and never yielded: on dev2019 it took 0.9 s, on the
+  Duo's 1993 disk minutes — and for those minutes the whole Mac was frozen (System 7
+  multitasks cooperatively), ⌘-. could not stop it, and no other program ran, the daemon
+  included. There is no remote kill to fall back on: System 7 has no call that ends
+  another process (`KillProcess` came later). So an MPW tool calls `SpinCursor`
+  regularly (that yields and makes ⌘-. work), stops itself after a fixed time, and is
+  tried on dev2019 first only as a smoke test — its speed there says nothing about a
+  real disk. Recovery when it happens anyway: wait, or `REBOOT` once the daemon answers
+  again (2026-11-22, the Duo came back unaided in 1:45).
+* **"The update did not take" — check which file the Startup Items alias opens.** On
+  `odroid-c2` (2026-11-22) a daemon update was swapped in, the guest rebooted, and the
+  old binary came back: the Startup Items alias pointed at a copy outside `HOME=`, and
+  `SWAPSELF` (then still renaming) moved that running file's ID to `AppleBridge old` —
+  an alias follows the file ID, not the name. Before 0.8d52 the About box said
+  `v0.7.0` in every build, so nothing on screen told the builds apart. Now: the About
+  box and the console's first line name the running version, and `SWAPSELF` exchanges
+  contents instead of renaming. When a guest reports a version you did not install,
+  read the alias's original (Finder → Get Info) before anything else; an old build
+  also tends to drop `TCPPORT=`/`NAME=` from the prefs on its next save.

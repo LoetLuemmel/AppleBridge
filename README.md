@@ -14,20 +14,20 @@ That makes it two things at once:
 - **A low-level remote-control plane for classic Mac OS.** No AI required: the bridge is a
   host server and a guest daemon speaking a plain TCP (or serial) protocol, and anything — a
   script, a CI job, `nc` on a command line — can control, monitor and manage System 7 with it.
-- **A full AI development environment.** 35 MCP tools expose the whole surface to Claude Code
+- **A full AI development environment.** 36 MCP tools expose the whole surface to Claude Code
   out of the box, but you can throw whatever model you want at the problem — frontier models
   already know MPW, THINK C and Inside Macintosh — so software can be written, compiled,
   linked, run and debugged on the Mac in natural language.
 
-![A System 7.5.3 desktop with only AppleBridge running: its Verbose console listing DISKINFO, directory listings, a file read and the Startup Items folder, with a NET OT / RX 175 / TX 175 / ERR 0 footer](docs/images/daemon-verbose-0.8d33.png)
+![The AppleBridge Verbose console on System 7.6.1, classic: a strip with the activity LED, the current command and a half-moon button, a scroller on the left, a Files listing and a greeting in the log, and a NET OT / RX / TX / ERR / LAST footer](docs/images/daemon-verbose-0.8d52.png) ![The same console in night mode: light text on a dark well, the same strip and footer](docs/images/daemon-verbose-0.8d52-night.png)
 
-*A whole System 7.5.3 screen with nothing running but AppleBridge — a session of ordinary
-system work arriving over the bridge: volumes, directory listings, the installer's own log,
-the Startup Items folder, and the footer carrying the transport, the RX/TX counters and the
-error count. The daemon itself is **faceless**; it normally has no window at all, and this
-**Verbose** console is optional, toggled with `MONITOR:1`. The image was captured by the
-daemon out of the emulated framebuffer, streamed over the bridge, and decoded to PNG on the
-host — so it is the guest's own screen, not a picture of a window on someone's Mac.*
+*The guest's side of a session, in daemon 0.8d52's console: what arrives over the bridge —
+`LISTDIR`, a ToolServer `Files` listing, `DISKINFO` — and the footer carrying the transport,
+the RX/TX counters, the error count and the last round trip. The half moon at the top right
+switches to night mode (right); the choice is kept in the prefs. The daemon itself is
+**faceless**; this **Verbose** console is optional (`MONITOR:0`/`MONITOR:1`), and its first
+line names the version that is actually running. Captured from the emulator's framebuffer,
+so it is the guest's own screen, not a picture of a window on someone's Mac.*
 
 ## What You Can Do
 
@@ -71,7 +71,7 @@ But back to MPW. It's syntax is based on Unix like commands and here the three S
 In total over 6 months of time I established AppleBridge in a bootstrap way. AppleBridge did some heritage from [ClaudeBridge](https://td5.390er.de/claudebridge/) .
 You can already see the REZ part in it and here the programming did really start.
 
-Step-by-step I established 35 MCP tools, that allow Claude Code to access the Macintosh System and almost all toggles of MPW, Think C or even Microsoft FoxPro and yes, you name it!\
+Step-by-step I established 36 MCP tools, that allow Claude Code to access the Macintosh System and almost all toggles of MPW, Think C or even Microsoft FoxPro and yes, you name it!\
 You can become creative yourself and build your own Macintosh software dream. Boundless, if there wouldn't be system limits like memsize or CPU speed.
 
 What doesn't work? - Initially I planned implementing a browser with TLS support, simply looking at modern https:// web pages.\
@@ -91,7 +91,7 @@ flowchart TB
     end
 
     subgraph BAII["Emulator (Basilisk II / SheepShaver) — or real 68k hardware"]
-        subgraph Mac["Classic Mac (System 7.5.3+ / Mac OS 9)"]
+        subgraph Mac["Classic Mac, 68020+ (System 7.0+ / Mac OS 9)"]
             AppleBridge["AppleBridge Daemon\n(C, 68k)"]
             OT["OpenTransport / MacTCP\n(or Serial)"]
             ToolServer["ToolServer\n'MPSX'"]
@@ -150,7 +150,7 @@ sequenceDiagram
 
 ### The four layers
 
-1. **MCP** — Claude Code ↔ `mcp/server.py` over stdio. **Optional**: it adds the 35 tools
+1. **MCP** — Claude Code ↔ `mcp/server.py` over stdio. **Optional**: it adds the 36 tools
    and natural language, and nothing below it depends on it.
 2. **Control** — `mcp/server.py` (or any socket client) ↔ `host_server.py` on `localhost:9001`.
 3. **Bridge** — the guest daemon ↔ `host_server.py` on `:9000`. **The daemon dials OUT**, so
@@ -174,9 +174,16 @@ than a broken install. Why OT *and* MCP is not one layer twice:
 - Claude Code, if you want the MCP tools. The bridge itself works without it.
 
 **Guest (System 7):**
-- System 7.5.3 or later with **Open Transport** (verified on 7.5.3, 7.6.1 and
-  Mac OS 9) or **MacTCP** — or no network stack at all, over a **Serial** line.
-- **12 MB of RAM**, which is what the installer's preflight checks for.
+- **System 7.0 or later on a 68020 or later** — any Mac with Color QuickDraw in
+  ROM. Verified on 7.0, 7.0.1, 7.5, 7.5.3, 7.6.1 and Mac OS 9; 68000 Macs (Plus,
+  SE, Classic) are not supported ([D-029](DECISIONS.md)).
+  Per release — what was measured, what Mac OS 8 is expected to need — in
+  [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+- **Open Transport** (7.5.3 and later) or **MacTCP** (2.0.6 runs on 7.0) — or no
+  network stack at all, over a **Serial** line.
+- **RAM:** the installer sizes the daemon for the machine — 1,000 K on a Mac with
+  up to 16 MB, 2,000 K up to 32 MB — so a 12 MB PowerBook runs it with room to
+  spare; updates through `mac_update_daemon` keep that size.
 - **A real Macintosh works too.** Validated on a 68030 **SE/30**, where the link
   runs over **RS-422 serial** rather than Ethernet — the transport is a seam, not
   an assumption (`NET=Serial`; see [docs/SERIAL_TRANSPORT.md](docs/SERIAL_TRANSPORT.md)).
@@ -200,6 +207,23 @@ here. Fully worked example with more screenshots: [docs/SETUP.md](docs/SETUP.md)
 But I don't know, if this applies to all of you, as my chap Claude was my co developer and might have READ.ME files, you are missing.\
 Simply give it a try and tell us about your experience.
 
+### Which network setup?
+
+What decides it is not the tool that makes the network but **what the guest sees: only
+TCP/IP, or real Ethernet**. Everything else follows from that, AppleTalk included.
+
+| | **Emulator + slirp** (what ships) | **Emulator + Ethernet bridge** | **Real Apple hardware** |
+|---|---|---|---|
+| Examples | the default `install_bridge.py` sets up | `etherhelper` on a Mac host; a tap device on a Linux bridge | a PowerBook Duo on Ethernet; an SE/30 on Ethernet or a serial cable |
+| What the guest sees | TCP/IP only — slirp is a router inside the emulator | real Ethernet on your LAN | real Ethernet, LocalTalk, or a serial line |
+| AppleTalk, AppleShare (`NBPLOOK`, `AFPMOUNT`) | **no** | **yes** (EtherTalk) | **yes** over Ethernet/LocalTalk; not over serial |
+| AppleTalk alert at every boot | **yes** if EtherTalk is selected — select **LocalTalk Built-in** in the Network control panel, or make AppleTalk **inactive** in the Chooser | no | no (serial only: make AppleTalk inactive) |
+| Setting up | one DHCP choice, no password | Mac host: two password prompts per launch and a second network interface ([D-015](DECISIONS.md)); Linux: a tap device and a bridge, once | the card or the cable; IP by hand or DHCP |
+| Guest reachable from the LAN | no (behind NAT) | yes, its own address | yes |
+
+Start with slirp unless you need AppleShare: it is the branch this guide installs and the
+one that starts unattended. A real Mac is described in [docs/SERIAL_TRANSPORT.md](docs/SERIAL_TRANSPORT.md)
+(serial) and needs nothing special on Ethernet beyond the host address in AppleBridgeConfig.
 
 ### 1. Configure the host
 
@@ -267,13 +291,46 @@ not ship; the config panel on the guest needs nothing.
 
 ### 3. In the guest: network first, then the installer
 
-**TCP/IP control panel** — these are the *guest's own* values, and slirp answers
+![The whole installation on System 7.0 with MacTCP 2.0.6: the kit folder, the installer's preflight with every check OK, Install, Restart, the watchdog starting the daemon, "AppleBridge is installed and running", live bridge traffic in the console, and About This Macintosh](docs/images/s7-70-install.gif)
+
+*The whole installation on **System 7.0**, the oldest System it supports — 33 seconds
+of a real run on the **slirp** setup, recorded from the emulator's framebuffer. The alert
+at the restart, that no driver for the selected AppleTalk connection was found, is that
+setup speaking, not the installer: see* [Which network setup?](#which-network-setup)
+
+The network setting depends on the System — these are the *guest's own* values:
+
+**System 7.5.3 and later — Open Transport, the TCP/IP control panel.** slirp answers
 DHCP itself:
 
 ```
 Connect via   Ethernet
 Configure     Using DHCP Server
 ```
+
+**System 7.0 to 7.5.x — MacTCP, the MacTCP control panel** (MacTCP 2.0.6 runs on
+7.0; System 7.0 and 7.1 do not include it). Select **Ethernet**, click **More…**,
+choose **Obtain Address: Manually** and enter the gateway; then **OK** and the IP
+address in the main panel:
+
+```
+Ethernet
+More…  Obtain Address   Manually
+       Gateway Address  10.0.2.2
+IP Address              10.0.2.15
+```
+
+![MacTCP's More… dialog on System 7.0.1: Obtain Address Manually, gateway 10.0.2.2](docs/images/installer-guest-mactcp-more.png) ![The MacTCP panel: Ethernet selected, IP address 10.0.2.15, version 2.0.6](docs/images/installer-guest-mactcp-ip.png)
+
+Measured on System 7.0 and 7.0.1 under Basilisk II's slirp: no restart was needed,
+and the daemon connected with the class-A default mask MacTCP proposes. The
+installer picks the transport by itself — Open Transport if it is there, otherwise
+MacTCP, otherwise the serial port — so there is nothing to choose in AppleBridge.
+
+On slirp, System 7.0 to 7.5 then reports at every boot that **no driver for the selected
+AppleTalk connection** was found and falls back to LocalTalk. That is harmless — slirp
+carries no AppleTalk, and TCP/IP is unaffected — and one setting silences it: **LocalTalk
+Built-in** in the Network control panel, or AppleTalk **Inactive** in the Chooser.
 
 Do this **before** running the installer. Nothing breaks if you don't — the
 daemon redials every 30 seconds and picks itself up — but an installer reporting
@@ -287,7 +344,9 @@ suite, and installs the autostart so the bridge comes up on every boot.
 ![The installer's preflight screen: System 7.0 or later, Apple Events, network transport, 32-bit addressing and RAM all OK, ToolServer marked optional](docs/images/installer-preflight-0.8d33.png)
 
 It says what it found before it does anything, and it names its own version so a
-screenshot is answerable. A `?` is not a failure — `ToolServer` is optional, and
+screenshot is answerable. On a Mac with 32 MB or less it also sizes the daemon for
+it — 1,000 K up to 16 MB, 2,000 K up to 32 MB — and an update through
+`mac_update_daemon` keeps that size. A `?` is not a failure — `ToolServer` is optional, and
 says so. If a **required** check fails, the Install button stays disabled rather
 than letting you start something that cannot finish.
 
@@ -315,7 +374,7 @@ The daemon is **faceless** — it runs as a service with no window — so everyt
 human needs to change about it lives in **AppleBridgeConfig**, installed alongside
 it. Open it from the installation folder whenever you need to look:
 
-![AppleBridgeConfig: daemon status and autostart, an editable host address with a Set button, the three networking radios with the serial options dimmed, the helper-app list, and the four buttons](docs/images/config-panel-0.8d33.png)
+![AppleBridgeConfig: daemon status and autostart, an editable host address with a Set button, the three networking radios with the serial options dimmed, the helper-app list, and the four buttons](docs/images/config-panel-0.8d52.png)
 
 | | |
 |---|---|
@@ -325,6 +384,7 @@ it. Open it from the installation folder whenever you need to look:
 | **Serial port / Baud** | dimmed unless Serial is selected. Read at startup, not hot-swapped, so they take effect on the next launch — and the host must be set to the same baud, as there is no autobaud |
 | **Add Helper App…** | appends an `APP=` line; the daemon chain-launches these at startup, ToolServer first |
 | **Install Autostart** / **Remove Autostart** | writes (or deletes) the Startup Items alias. It points at the *watchdog*, not the daemon, because the watchdog owns the daemon's lifecycle |
+| *Not on the panel* | the daemon keeps its own settings in the same prefs file: `WIN=` (the console's position), `CONSOLE=classic\|dark` (the half moon, or **View → Night mode**; **File → Close** ⌘W hides the console, **View → Console** brings it back — there is deliberately no Quit). **Typing into the console:** click the window, type one of the daemon's own read-only commands and press Return — `TREE <path>` (`/F` files, `/D` to disk), `DISKINFO [vol]`, `PROCLIST`, `LISTDIR <folder>`, `HELP`; a bare volume name (`TREE MeinMac`) means the volume, ↑ recalls the last line. Nothing that writes, launches, mounts or restarts runs from there, and, by hand, `FONT=<name> <size>` for the console log (default Monaco 9). It applies `CONSOLE=` and `FONT=` live. Not saved: **View → Show details** (the AE trace and a volume list) and **View → Ping** (Cmd-P: the `PING`/`STAT` heartbeat and the watchdogs' `PROCLIST/Q` polls, hidden by default; a repeat counts up, `PING (x7)`) — [mac/config/README.md](mac/config/README.md) |
 | **Quit** | quits the panel — not the daemon |
 
 There are deliberately **no Launch/Stop buttons**. The daemon is meant to run
@@ -369,7 +429,7 @@ printf 'LISTDIR:<volume>:AppleBridge:\n\n' | nc localhost 9001
 `<volume>` is your guest's own boot volume — `DISKINFO` above prints it, which is why
 it comes first. It is not the same on two machines.
 
-What MCP adds is the **35 tools** below, and natural language on top of them.
+What MCP adds is the **36 tools** below, and natural language on top of them.
 
 **There is nothing to configure.** `.mcp.json` is committed at the root of this
 repository, Claude Code reads it when it starts in the project directory, and it
@@ -418,7 +478,7 @@ Result: Mac dialog showing "Hello, World!"
 
 ## Available MCP Tools
 
-**35 tools**, in two groups. The split matters more than the list: the *command*
+**36 tools**, in two groups. The split matters more than the list: the *command*
 tier needs MPW/ToolServer on the guest, everything else does not — so a guest
 with no compiler is still fully driveable.
 
@@ -429,6 +489,7 @@ with no compiler is still fully driveable.
 | **Drive the guest** | `mac_type`, `mac_key`, `mac_click`, `mac_menu`, `mac_menu_front`, `mac_host_click`, `mac_host_menu`, `mac_host_screenshot` |
 | **Network discovery** | `mac_appletalk_browse` |
 | **Toolbox reference** (no guest needed) | `mac_toolbox_lookup`, `mac_toolbox_search` — THINK C 7 headers, THINK Reference and Inside Macintosh through the Mac68k Reference API |
+| **Debug** (experimental; local x86_64 host, debug emulator build) | `mac_debug` — break in, break points (by address or trap name), registers, memory and 68K disassembly through cxmon inside Basilisk II, on a clone of the guest's disk — setup in [docs/MAC_DEBUG.md](docs/MAC_DEBUG.md) |
 | **Lifecycle & liveness** | `mac_status`, `bridge_doctor`, `mac_verbose_log`, `mac_reboot`, `mac_shutdown`, `mac_restart_toolserver`, `mac_update_daemon`, `run_applescript` |
 
 `mac_screenshot` reads the **emulated framebuffer** through the daemon, not the
@@ -457,7 +518,7 @@ AppleBridge/
 │   └── Makefile.68k              # MPW makefile
 ├── mcp/                          # Python MCP server (the MCP entry point)
 │   ├── server.py                 # `python -m mcp.server` (see .mcp.json)
-│   ├── tools.py                  # the 35 MCP tools
+│   ├── tools.py                  # the 36 MCP tools
 │   └── mac_connection.py         # talks to host_server.py on :9001
 ├── host/                         # Host server + utilities
 │   ├── host_server.py            # the bridge: :9000 daemon socket + :9001 control
@@ -497,7 +558,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d50 ("heap watermark") — the version the
+**Current daemon:** 0.8d55 ("MacTCP 32 KB receive buffer") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect
@@ -507,13 +568,14 @@ daemon itself reports, from `mac/vers.r`.
 - Application-level heartbeat + watchdog, so a host that goes away cannot freeze the guest
 - Apple Events command execution (ToolServer returns output; MPW Shell does not)
 - Remote compilation and linking
-- 35 MCP tools for Claude Code — optional, on top of the control port
+- 36 MCP tools for Claude Code — optional, on top of the control port
 - Encoding conversion (UTF-8/LF ↔ MacRoman/CR)
 - Screenshot capture: the emulated framebuffer, decoded to PNG on the host
 - Host server auto-start via launchd
 
-Validated on Basilisk II (System 7.5.3 and 7.6.1), SheepShaver (Mac OS 9), and real
-hardware — a Macintosh SE/30 over RS-422.
+Validated on Basilisk II (System 7.0, 7.0.1, 7.5.3 and 7.6.1), SheepShaver (Mac OS 9),
+and real hardware — a Macintosh SE/30 over RS-422 and a PowerBook Duo 230 (System 7.5,
+12 MB) over MacTCP. The floor is System 7.0 on a 68020 ([D-029](DECISIONS.md)).
 
 ## Credits
 

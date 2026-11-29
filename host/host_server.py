@@ -88,7 +88,11 @@ LONG_CMDS = {
     "catenate", "files", "print",
 }
 DEFAULT_TIMEOUT = 15.0
+TREE_TIMEOUT = 120.0   # TREE, walked in the guest (0.8d53): the daemon answers
+                       # within ~45 s (plain: stops; /D: goes on in the background)
 LONG_TIMEOUT = 240.0   # multi-MB transfers (large DumpFile/Catenate) over OT
+WRITEFILE_SLICE = 65536    # put_file sends its frame in slices of this size ...
+WRITEFILE_STALL_S = 60.0   # ... and gives up when one slice cannot leave in this long (the daemon's own stall clock is 30 s)
 SCREENSHOT_TIMEOUT = 30.0   # full-screen pixmap transfer + decode
 # NBP always runs its full retry window before answering (it cannot know when
 # the last reply has arrived), so the daemon needs ~3 s of protocol time before
@@ -267,7 +271,7 @@ def guest_front_app(server, ask=None):
     # Same shape as the two AESEND dialects the parallel session hit the same
     # day: one string, two senders, two meanings — and the wrong one fails
     # QUIETLY, because an unrouted verb is a perfectly good MPW no-op.
-    reply = (ask or server.send_raw)("PROCLIST")
+    reply = (ask or server.send_raw)("PROCLIST/Q")   # /Q: a probe, not shown on the console
     if not reply:
         log("guest_front_app: PROCLIST returned nothing")
         return None
@@ -359,7 +363,7 @@ ROUTED_VERBS = ("PING", "STATUS-via-mac_status", "DISKINFO", "LISTDIR", "MONITOR
                 "PROCLIST", "SCREENSHOT", "NBPLOOK", "AFPMOUNT", "AFPUNMOUNT",
                 "CLIPGET", "CLIPSET", "LAUNCH:", "QUIT:", "KEY:", "TYPE:",
                 "CLICK:", "REBOOT", "SHUTDOWN", "SWAPSELF", "QUITDAEMON",
-                "DELETE:", "MKDIR:")
+                "DELETE:", "MKDIR:", "TREE:", "TREE/")
 
 
 def looks_like_verb(cmd):
@@ -1884,8 +1888,22 @@ class AppleBridgeServer:
         creator_hex = bytes(creator_bytes[:4].ljust(4, b" ")).hex()
         header = (f"WRITEFILE:{len(path_bytes)}:{type_hex}:{creator_hex}:"
                   f"{len(data)}:{len(rsrc)}\n").encode("ascii")
+        # Sent in slices, each with its own stall bound: one unbounded sendall of a
+        # multi-MB frame blocked this server for good when the guest stopped reading
+        # (a Macintosh SE/30 on MacTCP with an 8 KB receive buffer froze mid-transfer,
+        # 2026-11-28) - every later command on the control port then hung behind it.
+        # A slice that cannot leave within WRITEFILE_STALL_S means the guest has
+        # stopped draining; the frame is half-sent, so the link is torn down.
+        frame = memoryview(header + path_bytes + data + rsrc)
         try:
-            self.client_socket.sendall(header + path_bytes + data + rsrc)
+            self.client_socket.settimeout(WRITEFILE_STALL_S)
+            for off in range(0, len(frame), WRITEFILE_SLICE):
+                self.client_socket.sendall(frame[off:off + WRITEFILE_SLICE])
+        except socket.timeout:
+            self._mark_disconnected(
+                f"WRITEFILE stalled: guest read nothing for {WRITEFILE_STALL_S:.0f} s "
+                f"after {off} of {len(frame)} B")
+            return None
         except OSError as e:
             self._mark_disconnected(f"send failed: {e}")
             return None
@@ -2637,6 +2655,13 @@ def run_control_server(server):
                         args = cmd[len("NBPLOOK:"):] if ":" in cmd else ""
                         resp = server.nbp_lookup(args)
                         out = resp if resp is not None else "No response"
+                    elif cmd.startswith("TREE:") or cmd.startswith("TREE/"):
+                        # TREE[/F][/D]:<path> -> folder tree walked in the daemon
+                        # (0.8d53). The daemon answers within ~45 s: a plain TREE
+                        # stops there, a TREE/D finishes its file in the background.
+                        log(f"verb: {cmd[:60]!r}")
+                        resp = server.send_raw(cmd, timeout=TREE_TIMEOUT)
+                        out = resp if resp is not None else "No response"
                     elif cmd == "DISKINFO" or cmd.startswith("DISKINFO:"):
                         # DISKINFO[:<volume>] -> name/vRefNum/total/free per line
                         resp = server.send_raw(cmd)
@@ -2699,7 +2724,7 @@ def run_control_server(server):
                           or cmd == "CPINSTALL" or cmd == "CPARM" or cmd == "CPDISARM"
                           or cmd == "CPREAD" or cmd == "CPUNINSTALL"
                           or cmd == "CPJINSTALL" or cmd == "CPJUNINSTALL"
-                          or cmd == "PROCLIST" or cmd == "KEYSTAT"
+                          or cmd == "PROCLIST" or cmd == "PROCLIST/Q" or cmd == "KEYSTAT"
                           or cmd.startswith("LAUNCH:") or cmd.startswith("QUIT:")
                           or cmd.startswith("KEY:") or cmd.startswith("TYPE:")
                           or cmd.startswith("CLICK:")

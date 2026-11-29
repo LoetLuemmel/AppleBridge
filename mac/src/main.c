@@ -23,6 +23,7 @@
 #include <ToolUtils.h>
 #include <Aliases.h>
 #include <AppleEvents.h>
+#include <Balloons.h>      /* HMGetHelpMenuHandle: our item in the system Help menu */
 #include <Gestalt.h>
 #include <Shutdown.h>
 #include <OSUtils.h>
@@ -59,6 +60,10 @@ QDGlobals qd;
  * File-scope (not on main's stack) since AppPrefs is ~2 KB. */
 static AppPrefs gPrefs;
 
+/* The install folder (HOME=, ends in ':'), for files the daemon writes itself
+ * (TREE/D). Empty on a legacy setup. */
+const char *DaemonHome(void) { return gPrefs.home; }
+
 /* The port this daemon dials: TCPPORT= from the prefs, else BRIDGE_PORT. One port per guest lets n guests
  * share the hub's one address (D-028). */
 static unsigned short BridgePort(void)
@@ -78,6 +83,7 @@ static char    gDaemonNonceHex[17] = "";  /* nonce we handed the host; AUTH2 pro
 #define APPLE_MENU_ID   128
 #define FILE_MENU_ID    129
 #define EDIT_MENU_ID    130
+#define VIEW_MENU_ID    131    /* the console's switches (2026-11-24; were under Edit) */
 
 /* Monaco's well-known fixed font ID (not in this older Fonts.h). Monospace, so
  * command/response columns line up in the monitor log. */
@@ -85,10 +91,19 @@ static char    gDaemonNonceHex[17] = "";  /* nonce we handed the host; AUTH2 pro
 
 /* Menu items */
 #define ABOUT_ITEM      1
-#define QUIT_ITEM       1
-#define COPY_ITEM       1
-#define DETAILS_ITEM    3      /* Edit: Copy(1), (divider 2), Show details(3) */
-#define CONSOLE_ITEM    4      /* Edit: Console(4) — show/hide the Verbose window */
+#define CLOSE_ITEM      1      /* File: Close (Cmd-W) hides the console. There is NO Quit:
+                                * quitting tears down Open Transport and can take the host's
+                                * emulator with it, and the daemon is meant to run on. */
+/* Edit is the standard System 7 menu - Undo(1), -(2), Cut(3), Copy(4),
+ * Paste(5), Clear(6) - in that order because a desk accessory is handed its
+ * edit commands by POSITION (SystemEdit takes item-1). Only Copy acts on the
+ * console; the rest stay dimmed for it and serve a DA in front. */
+#define COPY_ITEM       4
+/* View: the console's switches, a menu of their own as System 7 has it. */
+#define DETAILS_ITEM    1      /* Show details - the Apple Event trace */
+#define PING_ITEM       2      /* Ping - the liveness polls (PING/STAT/PROCLIST/Q) */
+#define CONSOLE_ITEM    3      /* Console - show/hide the Verbose window */
+#define NIGHT_ITEM      4      /* Night mode - CONSOLE=dark, saved in "AppleBridge Window" */
 
 /* Declared here, not beside the definitions: HandleMenuCommand calls them ~900
  * lines earlier, and MPW C takes an undeclared call as `int f()` — so the real
@@ -142,9 +157,15 @@ static Boolean gMenuInstalled = false;   /* minimal Apple menu, installed lazily
 #define CONSOLE_MAX_LINES 120
 static char  gLog[LOG_LINES][LOG_W];
 /* Per-line kind: 0 = primary ("> command" + its output), 1 = detail (the AE
- * trace). Both are always stored; the monitor can collapse the detail lines. */
+ * trace), 2 = command (bold), 3 = liveness poll (PING/STAT heartbeat and the
+ * hub watchdogs' PROCLIST, every few seconds). All are always stored; the
+ * monitor collapses kind 1 unless View > Show details and kind 3 unless View > Ping. */
 static unsigned char gLogKind[LOG_LINES];
 static Boolean gShowDetails = false;   /* collapsed by default (clean log) */
+static Boolean gShowPing    = false;   /* polls hidden by default (2026-11-23) */
+/* Is ring line idx hidden by the current toggles? */
+#define LOG_HIDDEN(idx) ((!gShowDetails && gLogKind[idx] == 1) || \
+                         (!gShowPing    && gLogKind[idx] == 3))
 static short gLogHead = 0;   /* next slot to write */
 static short gLogN    = 0;   /* lines currently stored */
 /* The body is a real TextEdit field so the user can mouse-select and copy log
@@ -153,9 +174,14 @@ static short gLogN    = 0;   /* lines currently stored */
  * ring is flattened into for TESetText (LOG_LINES*LOG_W ~ under TE's 32 KB cap). */
 static TEHandle gLogTE = NULL;
 static ControlHandle gScroll = NULL;   /* vertical scrollbar for the log */
+static short gLogFont = kLogFontID;     /* the log's font and size: FONT= (2026-11-22) */
+static short gLogSize = 9;
 static short gLineHeight = 11;          /* log line height; a STYLED TERec reports
                                         * lineHeight as -1, so we keep our own. */
 static char     gTEBuf[LOG_LINES * LOG_W];
+static short    gLogAdded = 0;     /* lines AddLogLine stored since the last sync */
+static Boolean  gLogFull = true;   /* structural change: rebuild the TE wholesale */
+static short    gTELines = 0;      /* lines currently in the TE (fast path's count) */
 static Boolean gLogDirty = false;  /* redraw the body from ShowAlive's good
                                     * context (drawing from ProcessRequest, right
                                     * after an OT receive, doesn't render) */
@@ -174,6 +200,9 @@ static long gStartTick = 0;   /* daemon launch tick (for Alive uptime) */
 static MenuHandle gAppleMenu;
 static MenuHandle gFileMenu;
 static MenuHandle gEditMenu;
+static MenuHandle gViewMenu;
+static short      gHelpItem = 0;   /* "AppleBridge Help" in the system Help menu, 0 = none */
+static void ShowAppHelp(void);
 
 /* JSF: the SFGetFile dlgHook redirects the journal to a dialog item's real
  * GUEST-global center, so we never guess coordinates. gSFBlk is the journal
@@ -209,65 +238,407 @@ static char gActivity[256] = "ready";
 /* Footer telemetry line (defined after the StatDec/StatStr number helpers it
  * uses; called from ShowAlive above them). */
 static void DrawTelemetry(void);
+static void DrawInputLine(void);
 
 /*
  * HOST IP - Change this to your host's IP address!
  */
 #define DEFAULT_HOST_IP "192.168.1.100"
 
+/* ---- The console's NeXT-style chrome (0.8d52) -------------------------------
+ * Four grays, bevels (light top-left / dark bottom-right = raised, the reverse =
+ * sunken), a raised activity strip, the scroller on the LEFT with both arrows
+ * together at the bottom, a sunken text area and a footer of sunken fields.
+ * CONSOLE= picks the text area: classic (white) or dark. On a 1-bit screen (an
+ * SE/30) the panels stay white and only the scroller track and the meter use a
+ * gray pattern - text over a dithered gray is not readable at 9 pt. */
+#define kStripH  24        /* activity strip */
+#define kFootH   22        /* footer */
+#define kInH     16        /* the command line above the footer (2026-11-24) */
+#define kSbW     16        /* scroller width */
+#define kChromeFont 3      /* Geneva: present on every System 7 */
+
+enum { kShBlack = 0, kShDark, kShLight, kShWhite };
+static Boolean gMono = false;     /* set in OpenMonitor: no Color QuickDraw or a 1-bit screen */
+static Boolean ScreenIsMono(void);
+
+static void PenShade(short s)
+{
+    static RGBColor k[4] = { {0, 0, 0}, {0x5555, 0x5555, 0x5555},
+                             {0xAAAA, 0xAAAA, 0xAAAA}, {0xFFFF, 0xFFFF, 0xFFFF} };
+    if (gMono) RGBForeColor(s <= kShDark ? &k[kShBlack] : &k[kShWhite]);
+    else       RGBForeColor(&k[s]);
+}
+
+static void Shade(const Rect *r, short s)
+{
+    if (gMono && s == kShDark) {                  /* the one gray a 1-bit screen keeps */
+        RGBColor b = { 0, 0, 0 };
+        RGBForeColor(&b);
+        FillRect(r, &qd.gray);
+    } else {
+        PenShade(s);
+        PaintRect(r);
+    }
+    PenShade(kShBlack);
+}
+
+static void Bevel(const Rect *r, Boolean raised)
+{
+    short l = r->left, tp = r->top, rr = r->right - 1, b = r->bottom - 1;
+    PenShade(raised ? kShWhite : kShDark);
+    MoveTo(l, b); LineTo(l, tp); LineTo(rr, tp);
+    PenShade(raised ? kShBlack : kShWhite);
+    MoveTo(l, b); LineTo(rr, b); LineTo(rr, tp);
+    PenShade(kShBlack);
+}
+
+/* Text-area colours for CONSOLE=classic|dark: background, output, commands. */
+static void ConsoleColors(RGBColor *bg, RGBColor *out, RGBColor *cmd)
+{
+    Boolean dark = (gPrefs.console == 1);
+    bg->red = bg->green = bg->blue = dark ? (gMono ? 0x0000 : 0x1010) : 0xFFFF;
+    /* without bold, commands and output differ by brightness alone - so far apart */
+    out->red = out->green = out->blue = dark ? (gMono ? 0xFFFF : 0xA0A0) : (gMono ? 0x0000 : 0x5555);
+    cmd->red = cmd->green = cmd->blue = dark ? 0xFFFF : 0x0000;
+}
+
+static void ConsoleBack(void)
+{
+    RGBColor bg, o, c;
+    ConsoleColors(&bg, &o, &c);
+    RGBBackColor(&bg);
+}
+
+/* The four areas of the window, from its current size. */
+static void ConsoleRects(Rect *strip, Rect *track, Rect *frame, Rect *foot)
+{
+    short w = gStatusWindow->portRect.right - gStatusWindow->portRect.left;
+    short h = gStatusWindow->portRect.bottom - gStatusWindow->portRect.top;
+    SetRect(strip, 0, 0, w, kStripH);
+    SetRect(foot,  0, (short)(h - kFootH), (short)(w - 15), h);   /* stops before the size box */
+    SetRect(track, 4, kStripH + 4, 4 + kSbW, (short)(h - kFootH - kInH - 4));
+    /* the frame stops above the horizontal scroller (2026-11-23), which stops
+     * above the command line (2026-11-24) */
+    SetRect(frame, 4 + kSbW + 4, kStripH + 4, (short)(w - 4),
+            (short)(h - kFootH - kInH - 4 - kSbW - 3));
+}
+
+/* The command line: one sunken row between the horizontal scroller and the footer. */
+static void InputRect(Rect *r)
+{
+    short w = gStatusWindow->portRect.right - gStatusWindow->portRect.left;
+    short h = gStatusWindow->portRect.bottom - gStatusWindow->portRect.top;
+    SetRect(r, 4, (short)(h - kFootH - kInH - 1), (short)(w - 4), (short)(h - kFootH - 2));
+}
+
+/* The night-mode button at the right end of the top strip (2026-11-22). */
+static void NightButtonRect(Rect *r)
+{
+    Rect strip, tr, fr, ft;
+    ConsoleRects(&strip, &tr, &fr, &ft);
+    SetRect(r, (short)(strip.right - 25), 4, (short)(strip.right - 7), (short)(strip.bottom - 4));
+}
+
+/* A half moon on a NeXT button: raised in classic, pressed in when night mode is on. */
+static void DrawNightButton(void)
+{
+    Rect r, moon;
+    Boolean on = (gPrefs.console == 1);
+    NightButtonRect(&r);
+    Shade(&r, on ? kShDark : kShLight);
+    SetRect(&moon, (short)(r.left + 4), (short)(r.top + 3), (short)(r.left + 14), (short)(r.top + 13));
+    PenShade(on ? kShWhite : kShBlack);
+    PaintOval(&moon);
+    OffsetRect(&moon, 3, -2);                     /* carve the crescent with the button face */
+    PenShade(on ? kShDark : kShLight);
+    PaintOval(&moon);
+    Bevel(&r, !on);
+    PenShade(kShBlack);
+}
+
+/* Paint the text area's well (inside the sunken frame) in the console background. */
+static void ClearTextArea(void)
+{
+    Rect s, tr, fr, ft;
+    ConsoleRects(&s, &tr, &fr, &ft);
+    InsetRect(&fr, 2, 2);
+    ConsoleBack();
+    EraseRect(&fr);
+}
+
 /*
- * Top bar: one round green "Active" LED + the current activity (the command/verb
- * being processed) on a single line. RX/TX always move together, so a single
- * Active indicator says all the old two-LED pair did.
+ * Activity strip: a raised panel with a sunken LED well (black while data moves,
+ * dark gray when idle) and the current activity on one line.
+ */
+static Boolean gChromeForce = true;   /* DrawConsole: repaint strip and footer in full */
+static Boolean gInUpdate = false;     /* inside BeginUpdate: draw, but do not record what was
+                                       * drawn - only the invalid part reaches the screen, so the
+                                       * caches must keep describing what is on screen elsewhere */
+
+/* Text with its background in one pass (srcCopy), then the rest of the slot
+ * filled in the panel colour - no erase-then-draw, which flickers on a real
+ * screen when it happens 8x a second (Duo 230, 2026-11-22). */
+static void DrawSlot(const Rect *slot, short x, short baseline, ConstStr255Param s, short fg)
+{
+    Rect rest;
+    Point pen;
+    RGBColor bg;
+    PenShade(kShLight);
+    GetForeColor(&bg);
+    if (gMono) { bg.red = bg.green = bg.blue = 0xFFFF; }
+    RGBBackColor(&bg);
+    TextMode(srcCopy);
+    PenShade(fg);
+    MoveTo(x, baseline);
+    {
+        /* never past the slot: a narrow window let "err:badreq" run into the
+         * size box (operator screenshot, 2026-11-24) - cut it to fit instead */
+        Str255 t;
+        short  k;
+        for (k = 0; k <= s[0]; k++) t[k] = s[k];
+        while (t[0] > 0 && x + StringWidth(t) > slot->right) t[0]--;
+        DrawString(t);
+        pen.h = (short)(x + StringWidth(t));
+    }
+    rest = *slot;
+    if (pen.h > rest.left) rest.left = pen.h;
+    if (rest.right > rest.left) EraseRect(&rest);   /* in the panel colour: no visible flash */
+    {
+        Rect lead = *slot;
+        lead.right = x;
+        if (lead.right > lead.left) EraseRect(&lead);
+    }
+    TextMode(srcOr);
+    PenShade(kShBlack);
+}
+
+/*
+ * Activity strip: a raised panel with a sunken LED well (black while data moves,
+ * dark gray when idle) and the current activity on one line. The panel is
+ * painted only on a full update; LED and text only when they change.
  */
 void DrawLEDs(void)
 {
-    Rect statusArea, led;
+    static Boolean lastActive = 2;
+    static char    lastAct[256];
+    Rect strip, track, frame, foot, led, slot;
     Str255 pstr;
-    short i, w;
+    short i;
     long now;
-    Boolean active;
-    RGBColor ledBright = { 0x1000, 0xE000, 0x1000 };  /* bright green: data moving */
-    RGBColor ledIdle   = { 0x0000, 0x5800, 0x0000 };  /* dim green: connected, idle */
-    RGBColor cBlack = { 0, 0, 0 };
-    RGBColor cWhite = { 0xFFFF, 0xFFFF, 0xFFFF };
+    Boolean active, full;
 
     if (gStatusWindow == NULL) return;
 
     SetPort(gStatusWindow);
     PenNormal();
-    w = gStatusWindow->portRect.right - gStatusWindow->portRect.left;
-
-    /* Clear the top bar (white background, framed) — full window width */
-    SetRect(&statusArea, 0, 0, w, 18);
-    RGBBackColor(&cWhite);
-    RGBForeColor(&cBlack);
-    EraseRect(&statusArea);
-    FrameRect(&statusArea);
-
-    /* LED brightness = traffic: bright green while a command was received or a
-     * response sent within LED_FLASH_DURATION ticks, dim green when connected
-     * but idle. ShowAlive's ~8x/sec refresh catches the flash and reverts it,
-     * so the dot now shows data actually flowing instead of being always lit. */
+    ConsoleRects(&strip, &track, &frame, &foot);
     now = TickCount();
     active = (now - gLastRX < LED_FLASH_DURATION) ||
              (now - gLastTX < LED_FLASH_DURATION);
-    SetRect(&led, 8, 3, 22, 17);
-    RGBForeColor(active ? &ledBright : &ledIdle);
-    PaintOval(&led);
-    RGBForeColor(&cBlack);
-    FrameOval(&led);
+    full = gChromeForce;
+    if (!full && active == lastActive && strcmp(lastAct, gActivity) == 0) return;
 
-    /* state label + the live activity text, same line */
+    TextFont(kChromeFont);
     TextSize(9);
-    MoveTo(28, 13);
-    DrawString(active ? "\pActive  " : "\pIdle    ");
-
-    for (i = 0; gActivity[i] && i < 250; i++) pstr[i + 1] = gActivity[i];
-    pstr[0] = (unsigned char)i;
-    DrawString(pstr);
-
+    if (full) {
+        Shade(&strip, kShLight);
+        Bevel(&strip, true);
+        SetRect(&led, 8, 5, 22, 19);
+        Shade(&led, kShWhite);
+        Bevel(&led, false);
+        DrawNightButton();
+    }
+    if (full || active != lastActive) {
+        SetRect(&led, 11, 8, 19, 16);
+        if (active && !gMono) {
+            /* green while traffic flows: black against dark gray could not be
+             * told apart at a glance (operator, 2026-11-22) */
+            RGBColor g;
+            g.red = 0x0000; g.green = 0xC000; g.blue = 0x0000;
+            RGBForeColor(&g);
+            PaintRect(&led);
+            ForeColor(blackColor);
+        } else {
+            Shade(&led, active ? kShBlack : kShDark);
+        }
+        SetRect(&slot, 28, 4, 70, (short)(strip.bottom - 3));
+        TextFace(bold);
+        DrawSlot(&slot, 30, 16, active ? "\pActive" : "\pIdle", kShBlack);
+    }
+    if (full || strcmp(lastAct, gActivity) != 0) {
+        for (i = 0; gActivity[i] && i < 250; i++) pstr[i + 1] = gActivity[i];
+        pstr[0] = (unsigned char)i;
+        SetRect(&slot, 70, 4, (short)(strip.right - 30), (short)(strip.bottom - 3));   /* the night button sits right */
+        TextFace(0);
+        DrawSlot(&slot, 72, 16, pstr, kShDark);
+    }
+    if (!gInUpdate) {
+        lastActive = active;
+        strncpy(lastAct, gActivity, sizeof(lastAct) - 1);
+        lastAct[sizeof(lastAct) - 1] = '\0';
+    }
+    TextFace(0);
+    TextFont(0);
     TextSize(12);
+    ConsoleBack();
+}
+
+/* The scroller, drawn by us: the ControlHandle only holds value and maximum
+ * (it is hidden), and clicks are hit-tested geometrically in the event loop. */
+static void ScrollerParts(Rect *track, Rect *up, Rect *down, Rect *area)
+{
+    Rect s, f, ft;
+    ConsoleRects(&s, track, &f, &ft);
+    SetRect(down, (short)(track->left + 1), (short)(track->bottom - 17),
+                  (short)(track->right - 1), (short)(track->bottom - 1));
+    SetRect(up,   down->left, (short)(down->top - 16), down->right, down->top);
+    SetRect(area, (short)(track->left + 1), (short)(track->top + 1),
+                  (short)(track->right - 1), up->top);
+}
+
+static void Arrow(const Rect *b, Boolean pointUp)
+{
+    short cx = (short)((b->left + b->right) / 2), cy = (short)((b->top + b->bottom) / 2), i;
+    PenShade(kShBlack);
+    for (i = 0; i < 4; i++) {
+        short y = pointUp ? (short)(cy - 2 + i) : (short)(cy + 2 - i);
+        MoveTo((short)(cx - i), y);
+        LineTo((short)(cx + i), y);
+    }
+}
+
+/* ---- horizontal scroller (2026-11-23) -------------------------------------
+ * The log no longer wraps (TE crOnly): a long line runs on to the right and
+ * this scroller moves the view sideways. Same NeXT look as the vertical one;
+ * both arrows at its LEFT end, so all four sit together in the corner by the
+ * vertical scroller's arrows. Its range is the longest line now in the log,
+ * not LOG_W, so it never scrolls into empty space. */
+static short gColW  = 6;                 /* log font's character width */
+static short gTextW = LOG_W * 6 + 8;     /* TE destRect width: the longest possible line */
+
+static void HScrollerParts(Rect *track, Rect *left, Rect *right, Rect *area)
+{
+    Rect s, tr, f, ft;
+    ConsoleRects(&s, &tr, &f, &ft);
+    SetRect(track, f.left, (short)(f.bottom + 3), f.right, (short)(f.bottom + 3 + kSbW));
+    SetRect(left,  (short)(track->left + 1), (short)(track->top + 1),
+                   (short)(track->left + 17), (short)(track->bottom - 1));
+    SetRect(right, left->right, left->top, (short)(left->right + 16), left->bottom);
+    SetRect(area,  right->right, (short)(track->top + 1),
+                   (short)(track->right - 1), (short)(track->bottom - 1));
+}
+
+static void ArrowH(const Rect *b, Boolean pointLeft)
+{
+    short cx = (short)((b->left + b->right) / 2), cy = (short)((b->top + b->bottom) / 2), i;
+    PenShade(kShBlack);
+    for (i = 0; i < 4; i++) {
+        short x = pointLeft ? (short)(cx - 2 + i) : (short)(cx + 2 - i);
+        MoveTo(x, (short)(cy - i));
+        LineTo(x, (short)(cy + i));
+    }
+}
+
+/* Longest line now shown, in pixels of the log font. */
+static short LogContentW(void)
+{
+    short line, idx, k, mx = 0;
+    for (line = 0; line < gLogN; line++) {
+        idx = (short)((gLogHead - gLogN + line + 2 * LOG_LINES) % LOG_LINES);
+        if (LOG_HIDDEN(idx)) continue;
+        for (k = 0; gLog[idx][k]; k++) ;
+        if (k > mx) mx = k;
+    }
+    return (short)(mx * gColW + 8);
+}
+
+static short LogHPos(void)
+{
+    short v;
+    if (gLogTE == NULL) return 0;
+    v = (short)((**gLogTE).viewRect.left - (**gLogTE).destRect.left);
+    return (v < 0) ? 0 : v;
+}
+
+static short LogHMax(void)
+{
+    short m;
+    if (gLogTE == NULL) return 0;
+    m = (short)(LogContentW() - ((**gLogTE).viewRect.right - (**gLogTE).viewRect.left));
+    return (m < 0) ? 0 : m;
+}
+
+static void DrawHScroller(void)
+{
+    Rect track, lA, rA, area, knob;
+    short mx, v, vis, kw, span;
+
+    if (gStatusWindow == NULL || gLogTE == NULL) return;
+    SetPort(gStatusWindow);
+    HScrollerParts(&track, &lA, &rA, &area);
+    Shade(&track, kShDark);
+    Bevel(&track, false);
+    Shade(&lA, kShLight); Bevel(&lA, true); ArrowH(&lA, true);
+    Shade(&rA, kShLight); Bevel(&rA, true); ArrowH(&rA, false);
+
+    vis  = (short)((**gLogTE).viewRect.right - (**gLogTE).viewRect.left);
+    mx   = LogHMax();
+    v    = LogHPos();
+    if (v > mx) v = mx;
+    span = (short)(area.right - area.left);
+    kw = (mx <= 0) ? span : (short)(((long)span * vis) / (vis + mx));
+    if (kw < 14) kw = 14;
+    if (kw > span) kw = span;
+    knob = area;
+    knob.left  = (short)(area.left + ((mx <= 0) ? 0 : ((long)(span - kw) * v) / mx));
+    knob.right = (short)(knob.left + kw);
+    Shade(&knob, kShLight);
+    Bevel(&knob, true);
+    PenShade(kShDark);
+    MoveTo((short)((knob.left + knob.right) / 2), (short)(knob.top + 3));
+    LineTo((short)((knob.left + knob.right) / 2), (short)(knob.bottom - 4));
+    PenShade(kShBlack);
+    ConsoleBack();
+}
+
+static void DrawScroller(void)
+{
+    Rect track, up, down, area, knob;
+    short mx, v, vis, kh, span;
+
+    if (gStatusWindow == NULL || gScroll == NULL) return;
+    SetPort(gStatusWindow);
+    ScrollerParts(&track, &up, &down, &area);
+    Shade(&track, kShDark);
+    Bevel(&track, false);
+    Shade(&up, kShLight);   Bevel(&up, true);   Arrow(&up, true);
+    Shade(&down, kShLight); Bevel(&down, true); Arrow(&down, false);
+
+    /* From the TE itself - what is on screen - not from the hidden control: on
+     * the Duo the knob sat at the top while the view showed the newest lines. */
+    vis = (gLogTE != NULL) ? (short)(((**gLogTE).viewRect.bottom - (**gLogTE).viewRect.top) / gLineHeight) : 1;
+    if (vis < 1) vis = 1;
+    mx = (gLogTE != NULL) ? (short)((**gLogTE).nLines - vis) : 0;
+    if (mx < 0) mx = 0;
+    v  = (gLogTE != NULL) ? (short)(((**gLogTE).viewRect.top - (**gLogTE).destRect.top) / gLineHeight) : 0;
+    if (v < 0) v = 0;
+    if (v > mx) v = mx;
+    span = (short)(area.bottom - area.top);
+    kh = (mx <= 0) ? span : (short)(((long)span * vis) / (vis + mx));
+    if (kh < 14) kh = 14;
+    if (kh > span) kh = span;
+    knob = area;
+    knob.top    = (short)(area.top + ((mx <= 0) ? 0 : ((long)(span - kh) * v) / mx));
+    knob.bottom = (short)(knob.top + kh);
+    Shade(&knob, kShLight);
+    Bevel(&knob, true);
+    PenShade(kShDark);
+    MoveTo((short)(knob.left + 3), (short)((knob.top + knob.bottom) / 2));
+    LineTo((short)(knob.right - 4), (short)((knob.top + knob.bottom) / 2));
+    PenShade(kShBlack);
+    ConsoleBack();
+    DrawHScroller();                     /* the two always change together */
 }
 
 /*
@@ -295,7 +666,10 @@ void SetActivity(const char *msg)
     gActivity[i] = '\0';
     if (i == 0) { gActivity[0] = 'i'; gActivity[1] = 'd'; gActivity[2] = 'l';
                   gActivity[3] = 'e'; gActivity[4] = '\0'; }
-    DrawLEDs();
+    /* No drawing here: this runs inside command processing, where drawing does
+     * not reliably reach the screen (see SyncLogTE). The strip remembers what it
+     * drew, so a paint lost here was never repeated - it showed "CON" of
+     * "CONNECTED ..." for good (0.8d52). ShowAlive redraws within 8 ticks. */
 }
 
 /* The log body's rectangle in the window's local coords: full width, between the
@@ -303,11 +677,9 @@ void SetActivity(const char *msg)
  * window. Inset 2px so text doesn't touch the frame. */
 void MonitorBodyRect(Rect *r)
 {
-    short w = gStatusWindow->portRect.right - gStatusWindow->portRect.left;
-    short h = gStatusWindow->portRect.bottom - gStatusWindow->portRect.top;
-    /* Leave 15px on the right for the scrollbar and 15px at the bottom for the
-     * Alive line + grow box. */
-    SetRect(r, 2, 20, w - 15, h - 15);
+    Rect s, tr, ft;
+    ConsoleRects(&s, &tr, r, &ft);
+    InsetRect(r, 5, 4);          /* the TE text, inside the frame's 2 px bevel + margin */
 }
 
 /* Scroll the log so display line `topLine` sits at the top of the view. */
@@ -317,6 +689,7 @@ static void ScrollLogTo(short topLine)
     if (gLogTE == NULL) return;
     curTop = (short)(((**gLogTE).viewRect.top - (**gLogTE).destRect.top) / gLineHeight);
     delta = (short)((curTop - topLine) * gLineHeight);
+    ConsoleBack();
     if (delta != 0) TEScroll(0, delta, gLogTE);
 }
 
@@ -330,12 +703,135 @@ static short LogMaxScroll(void)
     return (n - vis < 0) ? 0 : (short)(n - vis);
 }
 
+/* Holding the mouse on the scroller (2026-11-23). A click used to move one line
+ * and holding did nothing more. The repeat is NOT a StillDown loop in the click
+ * handler: that would keep ProcessRequest from running for as long as the
+ * button is held, the starvation a held-open menu causes (the link drops after
+ * ~30 s). Instead the click arms gScrollHold and ServiceScrollHold, called from
+ * CheckUserAbort on every main-loop pass (<= 2 ticks), does the repeat while
+ * Button() stays down — so the bridge keeps being served in between.
+ *   +1/-1: an arrow, one line per kScrollRepeat ticks after kScrollDelay
+ *   2:     the track, the view follows the pointer (drag)
+ *   +3/-3, 4: the same on the horizontal scroller (2 characters a step) */
+#define kScrollDelay  18                 /* ~0.3 s before the repeat starts */
+#define kScrollRepeat 3                  /* then ~20 lines/s */
+static short gScrollHold = 0;
+static long  gScrollNext = 0;
+
+/* Where the view really is (from the TE, as DrawScroller reads it). */
+static short LogScrollPos(void)
+{
+    short v, mx = LogMaxScroll();
+    if (gLogTE == NULL) return 0;
+    v = (short)(((**gLogTE).viewRect.top - (**gLogTE).destRect.top) / gLineHeight);
+    if (v < 0) v = 0;
+    if (v > mx) v = mx;
+    return v;
+}
+
+static void ScrollLogSet(short v)
+{
+    short mx = LogMaxScroll();
+    if (v < 0) v = 0;
+    if (v > mx) v = mx;
+    if (gScroll != NULL) { SetControlMaximum(gScroll, mx); SetControlValue(gScroll, v); }
+    ScrollLogTo(v);
+    DrawScroller();
+}
+
+/* Track hit at local point pt -> the line that belongs at the top. */
+static short ScrollTrackValue(Point pt)
+{
+    Rect sbR, upR, downR, areaR;
+    short trackH, trackY;
+    ScrollerParts(&sbR, &upR, &downR, &areaR);
+    trackH = (short)(areaR.bottom - areaR.top);
+    trackY = (short)(pt.v - areaR.top);
+    if (trackY < 0) trackY = 0;
+    if (trackY > trackH) trackY = trackH;
+    return (trackH > 0) ? (short)(((long)trackY * LogMaxScroll()) / trackH) : 0;
+}
+
+static void ScrollLogHSet(short px)
+{
+    short mx = LogHMax(), cur = LogHPos();
+    if (px > mx) px = mx;
+    if (px < 0) px = 0;
+    ConsoleBack();
+    if (px != cur) TEScroll((short)(cur - px), 0, gLogTE);
+    DrawHScroller();
+}
+
+static short HScrollTrackValue(Point pt)
+{
+    Rect tr, lA, rA, area;
+    short w, x;
+    HScrollerParts(&tr, &lA, &rA, &area);
+    w = (short)(area.right - area.left);
+    x = (short)(pt.h - area.left);
+    if (x < 0) x = 0;
+    if (x > w) x = w;
+    return (w > 0) ? (short)(((long)x * LogHMax()) / w) : 0;
+}
+
+/* The TE's rectangles from the window: view = the body, dest = as wide as the
+ * longest possible line, so crOnly text never wraps. Back to the left edge. */
+static void SetLogTERects(void)
+{
+    Rect body, dest;
+    if (gLogTE == NULL) return;
+    MonitorBodyRect(&body);
+    dest = body;
+    dest.right = (short)(body.left + gTextW);
+    (**gLogTE).viewRect = body;
+    (**gLogTE).destRect = dest;
+    gLogDirty = gLogFull = true;
+}
+
+/* The log font's character width (the port's font is restored after). */
+static void MeasureLogCol(void)
+{
+    short f = qd.thePort->txFont, z = qd.thePort->txSize;
+    TextFont(gLogFont);
+    TextSize(gLogSize);
+    gColW = CharWidth('M');
+    if (gColW < 1) gColW = 6;
+    gTextW = (short)(LOG_W * gColW + 8);
+    TextFont(f);
+    TextSize(z);
+}
+
+static void ServiceScrollHold(void)
+{
+    GrafPtr save;
+    if (gScrollHold == 0) return;
+    if (gStatusWindow == NULL || gLogTE == NULL || !Button()) { gScrollHold = 0; return; }
+    GetPort(&save);
+    SetPort(gStatusWindow);
+    if (gScrollHold == 2 || gScrollHold == 4) {
+        Point pt;
+        GetMouse(&pt);                       /* local to gStatusWindow */
+        if (gScrollHold == 2) {
+            if (ScrollTrackValue(pt) != LogScrollPos()) ScrollLogSet(ScrollTrackValue(pt));
+        } else if (HScrollTrackValue(pt) != LogHPos()) {
+            ScrollLogHSet(HScrollTrackValue(pt));
+        }
+    } else if (TickCount() >= gScrollNext) {
+        if (gScrollHold == 1 || gScrollHold == -1)
+            ScrollLogSet((short)(LogScrollPos() + gScrollHold));
+        else                                 /* +-3: two characters a step */
+            ScrollLogHSet((short)(LogHPos() + (gScrollHold / 3) * 2 * gColW));
+        gScrollNext = TickCount() + kScrollRepeat;
+    }
+    SetPort(save);
+}
+
 /* Flatten the ring into the TextEdit field so its text mirrors the log, then
  * pin the view to the bottom (newest visible). Rebuilding wholesale resets any
  * in-progress mouse selection, but only fires on NEW traffic (gLogDirty) — while
  * the bridge is idle (the usual time you read/copy a result) the selection is
  * stable. */
-void SyncLogTE(void)
+static void SyncLogTEFull(void)
 {
     short line, idx, k;
     long n = 0;
@@ -350,15 +846,17 @@ void SyncLogTE(void)
     wasAtBottom = (gScroll == NULL) ||
                   (GetControlValue(gScroll) >= GetControlMaximum(gScroll));
 
+    gTELines = 0;
     for (line = 0; line < gLogN; line++) {
         long lineStart;
         idx = (gLogHead - gLogN + line + 2 * LOG_LINES) % LOG_LINES;
-        if (!gShowDetails && gLogKind[idx] == 1) continue;  /* collapsed: hide details only */
+        if (LOG_HIDDEN(idx)) continue;          /* collapsed detail / hidden poll */
         lineStart = n;
         for (k = 0; gLog[idx][k] && k < LOG_W - 1; k++) gTEBuf[n++] = gLog[idx][k];
         if (gLogKind[idx] == 2 && nCmd < LOG_LINES) {       /* a command line -> bold */
             cmdS[nCmd] = lineStart; cmdE[nCmd] = n; nCmd++;
         }
+        gTELines++;
         gTEBuf[n++] = '\n';                       /* TE line break: MPW C '\n' is
                                                    * 0x0D (CR), the char TextEdit
                                                    * breaks on; '\r' is 0x0A (LF),
@@ -366,18 +864,30 @@ void SyncLogTE(void)
     }
     TESetText(gTEBuf, n, gLogTE);
 
-    /* Style: everything plain, then bold each command line. */
+    /* Style: everything plain in the output colour, then each command line bold
+     * in the command colour (CONSOLE=classic|dark). */
     {
         TextStyle ts;
+        RGBColor  bg, outC, cmdC;
         short c;
+        ConsoleColors(&bg, &outC, &cmdC);
         ts.tsFace = 0;
+        ts.tsColor = outC;
+        ts.tsFont = gLogFont;
+        ts.tsSize = gLogSize;
         TESetSelect(0, n, gLogTE);
-        TESetStyle(doFace, &ts, false, gLogTE);
-        ts.tsFace = bold;
+        TESetStyle(doFont + doSize + doFace + doColor, &ts, false, gLogTE);
+        ts.tsFace = 0;          /* commands by brightness, not bold: Monaco 9 bold smears */
+        ts.tsColor = cmdC;
         for (c = 0; c < nCmd; c++) {
             TESetSelect(cmdS[c], cmdE[c], gLogTE);
-            TESetStyle(doFace, &ts, false, gLogTE);
+            TESetStyle(doFace + doColor, &ts, false, gLogTE);
         }
+        /* TESetText laid the text out in the PORT's font - after the strip was
+         * drawn that is Chicago 12, 16 px a line - and TESetStyle without a
+         * redraw does not lay it out again: the log stood 16 px apart after a
+         * night-mode switch (2026-11-22). Recompute the line breaks/heights. */
+        TECalText(gLogTE);
     }
 
     /* Match the scrollbar to the new line count, then either follow the bottom
@@ -399,12 +909,110 @@ void SyncLogTE(void)
      * first line (drawn via OpenMonitor's InvalRect) would ever appear. */
     {
         Rect body;
-        RGBColor cWhite = { 0xFFFF, 0xFFFF, 0xFFFF };
         MonitorBodyRect(&body);
-        RGBBackColor(&cWhite);
-        EraseRect(&body);
+        ClearTextArea();
         TEUpdate(&body, gLogTE);
     }
+    DrawScroller();
+}
+
+/* Append ONE ring line to the end of the TE in its own style, in one call.
+ * TEStyleInsert carries the style with the text, so nothing is restyled and
+ * TextEdit redraws only the new line. */
+static void TEAppendLine(const char *s, Boolean isCommand)
+{
+    TextStyle    ts;
+    short        lh, asc, k;
+    long         end;
+    StScrpHandle st;
+    char         buf[LOG_W + 1];
+
+    for (k = 0; s[k] && k < LOG_W - 1; k++) buf[k] = s[k];
+    buf[k++] = '\n';                              /* TE line break (0x0D in MPW C) */
+    end = (**gLogTE).teLength;
+    TEGetStyle(0, &ts, &lh, &asc, gLogTE);        /* the field's font, size, colour */
+    st = (StScrpHandle)NewHandle(sizeof(StScrpRec));
+    if (st == NULL) return;
+    (**st).scrpNStyles = 1;
+    (**st).scrpStyleTab[0].scrpStartChar = 0;
+    (**st).scrpStyleTab[0].scrpHeight    = lh;
+    (**st).scrpStyleTab[0].scrpAscent    = asc;
+    (**st).scrpStyleTab[0].scrpFont      = ts.tsFont;
+    (**st).scrpStyleTab[0].scrpFace      = 0;   /* no synthetic bold: Monaco 9 smears (2026-11-22) */
+    (**st).scrpStyleTab[0].scrpSize      = ts.tsSize;
+    {
+        RGBColor bg, outC, cmdC;
+        ConsoleColors(&bg, &outC, &cmdC);
+        (**st).scrpStyleTab[0].scrpColor = isCommand ? cmdC : outC;
+    }
+    TESetSelect(end, end, gLogTE);
+    TEStyleInsert(buf, (long)k, st, gLogTE);
+    DisposeHandle((Handle)st);
+    gTELines++;
+}
+
+/* Remove the oldest line from the top of the TE. */
+static void TEDropFirstLine(void)
+{
+    long  n = (**gLogTE).teLength, i;
+    char *p;
+    HLock((**gLogTE).hText);
+    p = *(**gLogTE).hText;
+    for (i = 0; i < n && p[i] != '\n'; i++) ;
+    HUnlock((**gLogTE).hText);
+    TESetSelect(0, (i < n) ? i + 1 : n, gLogTE);
+    TEDelete(gLogTE);
+    gTELines--;
+}
+
+/* Bring the TE in step with the ring after new traffic.
+ *
+ * It used to rebuild the whole field every time (SyncLogTEFull): set all 60
+ * ring lines again, restyle the whole text and then each command line with its
+ * own TESetStyle, and repaint the body. On a PowerBook Duo 230 (33 MHz, a
+ * 1152x870 screen) that grew with the ring's fill to 3.3 s per command, and to
+ * 7.8 s per LISTDIR in a long walk; with the console hidden the same command
+ * stayed at 1.0 s (2026-11-22). Now only the new lines are appended in their
+ * own style and the oldest dropped; a wholesale rebuild remains for structural
+ * changes (open, show, resize, details on/off) and for a burst larger than the
+ * field. */
+void SyncLogTE(void)
+{
+    short   j, idx, add;
+    Boolean wasAtBottom;
+
+    if (gLogTE == NULL) return;
+    add = gLogAdded;
+    if (gLogFull || add > LOG_LINES / 2 || gTELines == 0) {
+        SyncLogTEFull();
+        gLogFull = false;
+        gLogAdded = 0;
+        return;
+    }
+    wasAtBottom = (gScroll == NULL) ||
+                  (GetControlValue(gScroll) >= GetControlMaximum(gScroll));
+    ConsoleBack();                                 /* TE draws on the port's background */
+    for (j = add - 1; j >= 0; j--) {               /* oldest new line first */
+        idx = (short)((gLogHead - 1 - j + 2 * LOG_LINES) % LOG_LINES);
+        if (LOG_HIDDEN(idx)) continue;              /* collapsed detail / hidden poll */
+        TEAppendLine(gLog[idx], (Boolean)(gLogKind[idx] == 2));
+    }
+    while (gTELines > LOG_LINES) TEDropFirstLine();
+    gLogAdded = 0;
+
+    {
+        short mx = LogMaxScroll();
+        if (gScroll != NULL) SetControlMaximum(gScroll, mx);
+        if (wasAtBottom) {
+            long n = (**gLogTE).teLength;
+            TESetSelect(n, n, gLogTE);
+            TESelView(gLogTE);
+            if (gScroll != NULL) SetControlValue(gScroll, mx);
+        } else if (gScroll != NULL) {
+            ScrollLogTo(GetControlValue(gScroll));
+        }
+    }
+    DrawScroller();
 }
 
 /* Redraw the log body. With the TE field present (window open) this is a
@@ -412,14 +1020,54 @@ void SyncLogTE(void)
 void RedrawLog(void)
 {
     Rect body;
-    RGBColor cWhite = { 0xFFFF, 0xFFFF, 0xFFFF };
 
     if (gStatusWindow == NULL || gLogTE == NULL) return;
     SetPort(gStatusWindow);
     MonitorBodyRect(&body);
-    RGBBackColor(&cWhite);
-    EraseRect(&body);
+    ClearTextArea();
     TEUpdate(&body, gLogTE);
+}
+
+/* The whole window: gray ground, strip, sunken text frame, log, scroller, footer. */
+static void DrawConsole(void)
+{
+    Rect strip, track, frame, foot, inner;
+    if (gStatusWindow == NULL) return;
+    SetPort(gStatusWindow);
+    PenNormal();
+    Shade(&gStatusWindow->portRect, kShLight);
+    gChromeForce = true;
+    DrawLEDs();
+    ConsoleRects(&strip, &track, &frame, &foot);
+    Bevel(&frame, false);
+    inner = frame; InsetRect(&inner, 1, 1);
+    Bevel(&inner, false);
+    RedrawLog();
+    DrawScroller();
+    DrawTelemetry();
+    DrawInputLine();
+    gChromeForce = false;
+    {
+        /* The size box, only here - on a real update, drawn as a NeXT button
+         * of our own: DrawGrowIcon erased it to a WHITE square whenever the
+         * window was inactive - a bright spot in the gray frame (C2,
+         * 2026-11-22). Same look active or not; the footer stops 15 px short,
+         * so no footer redraw touches it. */
+        short w = gStatusWindow->portRect.right - gStatusWindow->portRect.left;
+        short h = gStatusWindow->portRect.bottom - gStatusWindow->portRect.top;
+        Rect grow, big, small;
+        SetRect(&grow, (short)(w - 15), (short)(h - 15), w, h);
+        Shade(&grow, kShLight);
+        Bevel(&grow, true);
+        SetRect(&big,   (short)(w - 10), (short)(h - 10), (short)(w - 3), (short)(h - 3));
+        SetRect(&small, (short)(w - 12), (short)(h - 12), (short)(w - 6), (short)(h - 6));
+        PenShade(kShDark);
+        FrameRect(&big);
+        Shade(&small, kShLight);
+        PenShade(kShDark);
+        FrameRect(&small);
+        PenShade(kShBlack);
+    }
 }
 
 /* Copy the current selection to the clipboard so it can be pasted into any app.
@@ -435,11 +1083,48 @@ void DoCopyLog(void)
     TEToScrap();
 }
 
-/* Append one log line of the given kind (0=primary, 1=detail) to the ring. */
+/* A poll line (kind 3) that repeats one of the trailing poll lines counts up
+ * in place - "PING (x50)" - instead of taking a new slot. The ring holds only
+ * LOG_LINES, and hidden polls took slots like visible lines, so an idle
+ * console slowly lost a printed table to heartbeats nobody could see
+ * (2026-11-24). Looks back over the run of poll lines at the end of the ring
+ * (at most 4: PING, STAT and PROCLIST/Q interleave). True = counted. */
+static Boolean LogRepeat(const char *msg)
+{
+    short j, idx, n, d;
+    char *line;
+    unsigned long cnt;
+
+    for (j = 0; j < 4 && j < gLogN; j++) {
+        idx  = (short)((gLogHead - 1 - j + LOG_LINES) % LOG_LINES);
+        if (gLogKind[idx] != 3) return false;      /* the run of polls ended */
+        line = gLog[idx];
+        for (n = 0; msg[n] && msg[n] == line[n]; n++) ;
+        if (msg[n] != '\0' || n > LOG_W - 16) continue;
+        cnt = 1;
+        if (line[n] == ' ' && line[n + 1] == '(' && line[n + 2] == 'x') {
+            cnt = 0;
+            for (d = n + 3; line[d] >= '0' && line[d] <= '9'; d++)
+                cnt = cnt * 10 + (unsigned long)(line[d] - '0');
+        } else if (line[n] != '\0') continue;    /* a longer, different line */
+        if (cnt < 999999UL) cnt++;
+        d = n;
+        line[d++] = ' '; line[d++] = '('; line[d++] = 'x';
+        ColNum(line, &d, cnt, 1, ')');
+        line[d] = '\0';
+        if (gShowPing) gLogDirty = gLogFull = true;   /* visible: redraw it */
+        return true;
+    }
+    return false;
+}
+
+/* Append one log line of the given kind (0=primary, 1=detail, 2=command,
+ * 3=liveness poll) to the ring. */
 static void AddLogLine(const char *msg, short kind)
 {
     short k;
     if (gStatusWindow == NULL) return;
+    if (kind == 3 && LogRepeat(msg)) return;
 
     for (k = 0; msg[k] && k < LOG_W - 1; k++) gLog[gLogHead][k] = msg[k];
     gLog[gLogHead][k] = '\0';
@@ -447,6 +1132,7 @@ static void AddLogLine(const char *msg, short kind)
     gLogHead = (short)((gLogHead + 1) % LOG_LINES);
     if (gLogN < LOG_LINES) gLogN++;
 
+    if (gLogAdded < 32000) gLogAdded++;
     gLogDirty = true;   /* ShowAlive redraws the body from a context that renders */
 }
 
@@ -457,23 +1143,15 @@ void StatusMessage(const char *msg) { AddLogLine(msg, 0); }
  * Called from command.c's Trace(). */
 void StatusDetail(const char *msg) { AddLogLine(msg, 1); }
 
-/* Append a small unsigned decimal to a C string at *p — no StdCLib/NumToString
- * dependency (the daemon's minimal link has bitten NumToString before). */
-static void AB_appendNum(char *buf, short *p, unsigned long n)
-{
-    char  tmp[12];
-    short t = 0;
-    if (n == 0) { buf[(*p)++] = '0'; return; }
-    while (n > 0) { tmp[t++] = (char)('0' + (short)(n % 10)); n /= 10; }
-    while (t > 0) buf[(*p)++] = tmp[--t];
-}
-
 /* Dump the mounted volumes to the Verbose console — the same figures DISKINFO
  * reports (PBHGetVInfoSync, no ToolServer), but on screen. Called when "Show
- * details" is switched on, so the menu item actually surfaces something: each
- * line is "<name>  <free>/<total> KB  (vRefNum)". free == 0 marks a read-only
- * CD. Lines are kind-0 so they stay visible regardless of the details flag. */
-static void ShowVolumeDetails(void)
+ * details" is switched on, so the menu item actually surfaces something, and
+ * after every DISKINFO, so the console shows what the host was told (before
+ * 2026-11-23 it logged only the word "DISKINFO"). Each line is
+ * a padded table: name, free K, total K, vRefNum. free == 0 marks a read-only CD.
+ * Lines are kind-0 so they stay visible regardless of the details flag.
+ * only: a Pascal volume name (no colon) to print just that one; NULL = all. */
+static void ShowVolumeDetails(ConstStr255Param only)
 {
     HParamBlockRec pb;
     Str63          nm;
@@ -481,31 +1159,46 @@ static void ShowVolumeDetails(void)
     unsigned long  blk, total, freeb;
     char           line[LOG_W];
 
-    StatusMessage("--- Mounted volumes (name  free/total KB) ---");
+    StatusMessage("--- Mounted volumes ---");
+    StatusMessage("Volume                      Free     Total   Ref");
     for (i = 1; ; i++) {
         for (k = 0; k < (short)sizeof(pb); k++) ((char *)&pb)[k] = 0;
         pb.volumeParam.ioNamePtr  = nm;
         pb.volumeParam.ioVRefNum  = 0;
         pb.volumeParam.ioVolIndex = i;        /* walk every mounted volume */
         if (PBHGetVInfoSync(&pb) != noErr) break;   /* past the last one */
+        if (only != NULL && !EqualString(nm, only, false, true)) continue;
 
         blk   = (unsigned long)pb.volumeParam.ioVAlBlkSiz;
         total = (unsigned long)((unsigned short)pb.volumeParam.ioVNmAlBlks) * blk;
         freeb = (unsigned long)((unsigned short)pb.volumeParam.ioVFrBlk) * blk;
 
+        /* a table in the fixed-width log font (2026-11-24): name cut at 23 */
         p = 0;
         len = nm[0];
-        for (k = 0; k < len && p < LOG_W - 40; k++) line[p++] = (char)nm[k + 1];
-        line[p++] = ' '; line[p++] = ' ';
-        AB_appendNum(line, &p, freeb / 1024UL);
-        line[p++] = '/';
-        AB_appendNum(line, &p, total / 1024UL);
-        line[p++] = ' '; line[p++] = 'K'; line[p++] = ' '; line[p++] = '(';
-        AB_appendNum(line, &p, (unsigned long)(-pb.volumeParam.ioVRefNum));
-        line[p++] = ')';
+        for (k = 0; k < len && k < 23; k++) line[p++] = (char)nm[k + 1];
+        ColPad(line, &p, 24);
+        ColNum(line, &p, freeb / 1024UL, 7, 'K');
+        ColNum(line, &p, total / 1024UL, 9, 'K');
+        ColNum(line, &p, (unsigned long)(-pb.volumeParam.ioVRefNum), 6, 0);
         line[p]   = '\0';
         StatusMessage(line);
     }
+}
+
+/* DISKINFO[:<vol>] -> the same volumes in the console. Its own function, not
+ * inline in ProcessRequest: that frame sits at the 68K 32 KB edge, and the
+ * Str63 here would count against it (docs/OPERATING_NOTES.md, 2026-08-30). */
+static void ShowDiskInfoRequest(const char *request)
+{
+    Str63 vn;
+    short a = (short)strlen(PROTO_DISKINFO), n = 0;
+    if (request[a] == ':') a++;
+    while (request[a] && request[a] != ':' && request[a] != '\r' &&
+           request[a] != '\n' && n < 63)
+        vn[++n] = (unsigned char)request[a++];
+    vn[0] = (unsigned char)n;
+    ShowVolumeDetails(n > 0 ? vn : NULL);
 }
 
 /* Show alive indicator with LEDs */
@@ -531,6 +1224,68 @@ void ShowAlive(void)
     /* Sync the TE field from the ring if new lines arrived (from this good
      * context — TESetText draws, which doesn't render in the OT-receive path). */
     if (gLogDirty) { SyncLogTE(); gLogDirty = false; }
+}
+
+/* Switch the console between classic (0) and night mode (1): tick the menu,
+ * repaint in the new colours, and - for a choice made in the menu - keep it as
+ * CONSOLE= in the shared prefs (SaveWinPrefs touches only WIN= and CONSOLE=). */
+static short gPrefsConsoleSeen = 0;   /* CONSOLE= in the shared prefs as last read */
+static char  gPrefsFontSeen[PREFS_NAME_LEN];  /* FONT= as last read, name ... */
+static short gPrefsFontSizeSeen = 0;          /* ... and size */
+
+/* FONT= -> gLogFont/gLogSize and the matching line height. A name the Font
+ * Manager does not know (GetFNum answers 0, the system font) keeps Monaco. */
+static void ResolveLogFont(void)
+{
+    short id = kLogFontID, k;
+    if (gPrefs.font[0]) {
+        Str255 pn;
+        for (k = 0; gPrefs.font[k] && k < 254; k++) pn[k + 1] = gPrefs.font[k];
+        pn[0] = (unsigned char)k;
+        GetFNum(pn, &id);
+        if (id == 0) id = kLogFontID;
+    }
+    gLogFont = id;
+    gLogSize = (gPrefs.fontSize > 0) ? gPrefs.fontSize : 9;
+    if (gStatusWindow != NULL) {
+        GrafPtr  save;
+        short    f, s;
+        FontInfo fi;
+        GetPort(&save);
+        SetPort(gStatusWindow);
+        f = gStatusWindow->txFont; s = gStatusWindow->txSize;
+        TextFont(gLogFont); TextSize(gLogSize);
+        GetFontInfo(&fi);
+        gLineHeight = fi.ascent + fi.descent + fi.leading;
+        if (gLineHeight < 1) gLineHeight = 11;
+        TextFont(f); TextSize(s);
+        SetPort(save);
+    }
+}
+
+/* Switch the log font live: the next full sync restyles every line. */
+static void ApplyLogFont(void)
+{
+    ResolveLogFont();
+    if (gStatusWindow != NULL) {
+        SetPort(gStatusWindow);
+        MeasureLogCol();                 /* the H scroller's unit follows the font */
+        SetLogTERects();
+        InvalRect(&gStatusWindow->portRect);
+        gLogDirty = gLogFull = true;
+    }
+}
+
+static void SetConsoleTheme(short v, Boolean save)
+{
+    gPrefs.console = v;
+    if (gViewMenu != NULL) CheckItem(gViewMenu, NIGHT_ITEM, v == 1);
+    if (gStatusWindow != NULL) {
+        SetPort(gStatusWindow);
+        InvalRect(&gStatusWindow->portRect);
+        gLogDirty = gLogFull = true;
+    }
+    if (save) (void)SaveWinPrefs(&gPrefs);
 }
 
 /* About-box logo: PICT 128 (the AppleBridge suspension-bridge icon) with data
@@ -652,6 +1407,35 @@ static Boolean ScreenIsMono(void)
 
 /* Plain monochrome About box: text + a hand-drawn 1-bit suspension bridge, all
  * basic (1-bit-safe) QuickDraw -- no RGBForeColor, no colour PICT, no animation. */
+/* This build's short version ("0.8d52"), from its OWN 'vers' 1 resource - the
+ * About box said "v0.7.0", hard-coded, for months, so it could never answer
+ * "is the new build running?" (2026-11-22). Empty if the resource is missing. */
+static void AppVersion(char *out, short max)
+{
+    short   save = CurResFile(), k, n;
+    Handle  h;
+    out[0] = '\0';
+    UseResFile(LMGetCurApRefNum());
+    h = Get1Resource('vers', 1);
+    UseResFile(save);
+    if (h == NULL || GetHandleSize(h) < 8) return;
+    n = (short)(unsigned char)(*h)[6];
+    for (k = 0; k < n && k < max - 1; k++) out[k] = (*h)[7 + k];
+    out[k] = '\0';
+}
+
+/* "AppleBridge 0.8d52" as a Pascal string for the About boxes. */
+static void AboutTitle(Str255 s)
+{
+    char v[32];
+    const char *base = "AppleBridge ";
+    short i = 0, k;
+    AppVersion(v, sizeof(v));
+    for (k = 0; base[k]; k++) s[++i] = base[k];
+    for (k = 0; v[k]; k++) s[++i] = v[k];
+    s[0] = (unsigned char)i;
+}
+
 static void ShowAboutBoxMono(void)
 {
     DialogPtr dialog;
@@ -672,7 +1456,7 @@ static void ShowAboutBoxMono(void)
     LineTo(100,46);  LineTo(124,96);
 
     MoveTo(148, 46); TextSize(14); TextFace(bold);
-    DrawString("\pAppleBridge v0.7.0");
+    { Str255 ttl; AboutTitle(ttl); DrawString(ttl); }
     MoveTo(148, 70); TextSize(10); TextFace(0);
     DrawString("\pBuilt by Pit with Love");
     MoveTo(148, 86);
@@ -714,7 +1498,7 @@ void ShowAboutBox(void)
         SetRect(&logo, 20, 45, 120, 145);       /* 100x100 logo on the left */
 
         MoveTo(130, 30); TextSize(14); TextFace(bold);
-        DrawString("\pAppleBridge v0.7.0");
+        { Str255 ttl; AboutTitle(ttl); DrawString(ttl); }
         MoveTo(130, 55); TextSize(10); TextFace(0);
         DrawString("\pBuilt by Pit with Love");
         MoveTo(130, 75);
@@ -751,6 +1535,10 @@ void HandleMenuCommand(long menuResult)
     menuItem = LoWord(menuResult);
 
     switch (menuID) {
+        case kHMHelpMenuID:
+            if (gHelpItem != 0 && menuItem == gHelpItem) ShowAppHelp();
+            break;
+
         case APPLE_MENU_ID:
             if (menuItem == ABOUT_ITEM) {
                 ShowAboutBox();
@@ -769,25 +1557,32 @@ void HandleMenuCommand(long menuResult)
             break;
 
         case FILE_MENU_ID:
-            if (menuItem == QUIT_ITEM) {
-                gRunning = false;
-            }
+            if (menuItem == CLOSE_ITEM) SetMonitorVisible(false);   /* back: View > Console */
             break;
 
         case EDIT_MENU_ID:
-            if (menuItem == COPY_ITEM) {
-                DoCopyLog();
-            } else if (menuItem == CONSOLE_ITEM) {
+            if (SystemEdit((short)(menuItem - 1))) break;   /* a DA in front */
+            if (menuItem == COPY_ITEM) DoCopyLog();
+            break;
+
+        case VIEW_MENU_ID:
+            if (menuItem == CONSOLE_ITEM) {
                 /* The way back from MONITOR:0 without a socket — and the way to
                  * get the console OUT OF THE WAY without one either. Both
                  * directions, because a user who can only hide via the control
                  * port is as stuck as one who can only show. */
                 SetMonitorVisible(!MonitorVisible());
+            } else if (menuItem == NIGHT_ITEM) {
+                SetConsoleTheme((short)(gPrefs.console == 1 ? 0 : 1), true);
             } else if (menuItem == DETAILS_ITEM) {
                 gShowDetails = !gShowDetails;
-                CheckItem(gEditMenu, DETAILS_ITEM, gShowDetails);
-                gLogDirty = true;   /* re-sync to expand/collapse detail lines */
-                if (gShowDetails) ShowVolumeDetails();  /* surface the mounted volumes */
+                CheckItem(gViewMenu, DETAILS_ITEM, gShowDetails);
+                gLogDirty = gLogFull = true;   /* re-sync to expand/collapse detail lines */
+                if (gShowDetails) ShowVolumeDetails(NULL);  /* surface the mounted volumes */
+            } else if (menuItem == PING_ITEM) {
+                gShowPing = !gShowPing;
+                CheckItem(gViewMenu, PING_ITEM, gShowPing);
+                gLogDirty = gLogFull = true;   /* re-sync to show/hide the poll lines */
             }
             break;
     }
@@ -796,32 +1591,37 @@ void HandleMenuCommand(long menuResult)
 }
 
 /*
- * Initialize menus
- */
-void InitMenuBar(void)
-{
-    gAppleMenu = NewMenu(APPLE_MENU_ID, "\p\024");
-    AppendMenu(gAppleMenu, "\pAbout AppleBridge...;(-");
-    AppendResMenu(gAppleMenu, 'DRVR');
-    InsertMenu(gAppleMenu, 0);
-
-    gFileMenu = NewMenu(FILE_MENU_ID, "\pFile");
-    AppendMenu(gFileMenu, "\pQuit/Q");
-    InsertMenu(gFileMenu, 0);
-
-    DrawMenuBar();
-}
-
-/*
  * Inbound kAEQuitApplication handler. A faceless app has no window close box
  * or Quit menu, so this is how the Finder / a system shutdown stops it cleanly
  * (otherwise an invisible app could stall shutdown). Just signals the loop.
  */
+static Boolean gQuitByAE = false;   /* the system (a Shut Down) asked us to quit */
+
 static pascal OSErr HandleQuitApp(const AppleEvent *evt, AppleEvent *reply, long refcon)
 {
 #pragma unused(evt, reply, refcon)
     gRunning = false;
+    gQuitByAE = true;
     return noErr;
+}
+
+/* A Shut Down quits the applications one by one. When we go before the
+ * watchdog ('ABwd'), it sees us gone within its 3 s check, relaunches us, and
+ * the launch cancels the Shut Down: the Mac simply stays on (odroid-c2,
+ * 2026-11-24, reproduced 50 s after a start - a fresh console banner after the
+ * Shut Down click). c2watch's clean restarts therefore fell back to hard kills
+ * all day, and one left a Sad Mac. So: ask the watchdog to quit first, and do
+ * not leave before it has (at most ~2 s). */
+static void QuitWatchdogFirst(void)
+{
+    EventRecord e;
+    long until;
+    if (!IsAppRunning('ABwd')) return;
+    StatusMessage("shutting down - asking the watchdog to quit first");
+    if (QuitAppBySignature('ABwd') != noErr) return;
+    until = TickCount() + 120;
+    while (IsAppRunning('ABwd') && TickCount() < until)
+        (void)WaitNextEvent(0, &e, 3L, NULL);          /* yield: let it go */
 }
 
 /*
@@ -934,7 +1734,7 @@ static void SaveMonitorBounds(void)
     gPrefs.winL = tl.h;
     gPrefs.winB = (short)(tl.v + (pr.bottom - pr.top));
     gPrefs.winR = (short)(tl.h + (pr.right - pr.left));
-    SaveWinPrefs(&gPrefs);       /* its own file: the shared prefs stay untouched */
+    SaveWinPrefs(&gPrefs);       /* only WIN=/CONSOLE= in the shared file; the rest is kept as is */
 }
 
 static void DrawWelcome(void)
@@ -1044,26 +1844,52 @@ void OpenMonitor(void)
         AppendMenu(gAppleMenu, "\pAbout AppleBridge...;(-");
         AppendResMenu(gAppleMenu, 'DRVR');
         InsertMenu(gAppleMenu, 0);
-        /* Edit menu so Copy (Cmd-C) is discoverable; the system also routes the
-         * standard Cut/Copy/Paste keys here. We only act on Copy. */
+        /* The standard Edit menu (Copy is the console's one edit command), and
+         * View for the console's switches - their place in System 7, not Edit
+         * (2026-11-24). The Command keys are unchanged. */
+        gFileMenu = NewMenu(FILE_MENU_ID, "\pFile");   /* System 7 order: File, Edit, View */
+        AppendMenu(gFileMenu, "\pClose/W");
+        InsertMenu(gFileMenu, 0);
         gEditMenu = NewMenu(EDIT_MENU_ID, "\pEdit");
-        AppendMenu(gEditMenu, "\pCopy/C;(-;Show details/D;Console/K");
-        CheckItem(gEditMenu, DETAILS_ITEM, gShowDetails);
+        /* Dim with DisableItem, NOT the '(' metacharacter: built as
+         * "(Undo/Z;(-;(Cut/X;..." the menu opened EMPTY on C2 - right size,
+         * separator drawn, no item text at all (2026-11-24, framebuffer). */
+        AppendMenu(gEditMenu, "\pUndo/Z;(-;Cut/X;Copy/C;Paste/V;Clear");
+        DisableItem(gEditMenu, 1); DisableItem(gEditMenu, 3);   /* dimmed for */
+        DisableItem(gEditMenu, 5); DisableItem(gEditMenu, 6);   /* the console */
         InsertMenu(gEditMenu, 0);
+        gViewMenu = NewMenu(VIEW_MENU_ID, "\pView");
+        AppendMenu(gViewMenu, "\pShow details/D;Ping/P;Console/K;Night mode/N");
+        CheckItem(gViewMenu, DETAILS_ITEM, gShowDetails);
+        CheckItem(gViewMenu, PING_ITEM, gShowPing);
+        CheckItem(gViewMenu, NIGHT_ITEM, gPrefs.console == 1);
+        InsertMenu(gViewMenu, 0);
+        /* System 7 gives an application no Help menu of its own: it appends to
+         * the system's (the "?" at the right), which carries it while we are
+         * in front (2026-11-24). */
+        {
+            MenuHandle hm = NULL;
+            if (HMGetHelpMenuHandle(&hm) == noErr && hm != NULL) {
+                AppendMenu(hm, "\pAppleBridge Help/?");
+                gHelpItem = CountMItems(hm);
+            }
+        }
         DrawMenuBar();
         gMenuInstalled = true;
     }
 
     SelectWindow(gStatusWindow);
     SetPort(gStatusWindow);
+    gMono = ScreenIsMono();           /* 1-bit or no Color QuickDraw: panels stay white */
 
     /* The body is a TextEdit field (monospace 9pt) so the log is mouse-
      * selectable and copyable. Monaco reads well for command/response text. */
     {
         Rect body;
         MonitorBodyRect(&body);
-        TextFont(kLogFontID);
-        TextSize(9);
+        ResolveLogFont();                 /* FONT= (Monaco 9 without it) */
+        TextFont(gLogFont);
+        TextSize(gLogSize);
         TextFace(0);                      /* default run = plain; commands get bold per-line */
         {
             FontInfo fi;
@@ -1071,8 +1897,16 @@ void OpenMonitor(void)
             gLineHeight = fi.ascent + fi.descent + fi.leading;
             if (gLineHeight < 1) gLineHeight = 11;
         }
-        gLogTE = TEStyleNew(&body, &body); /* styled record so command lines can be bold */
+        gColW = CharWidth('M');          /* the log font is set on the port here */
+        if (gColW < 1) gColW = 6;
+        gTextW = (short)(LOG_W * gColW + 8);
+        {
+            Rect dest = body;
+            dest.right = (short)(body.left + gTextW);   /* never wrap: see crOnly */
+            gLogTE = TEStyleNew(&dest, &body); /* styled record so command lines can be bold */
+        }
         if (gLogTE != NULL) {
+            (**gLogTE).crOnly = -1;       /* break at CR only; the H scroller pans */
             TEAutoView(true, gLogTE);     /* let TESelView scroll to the bottom */
             TEActivate(gLogTE);           /* show selection highlight */
         }
@@ -1086,12 +1920,21 @@ void OpenMonitor(void)
         short w = gStatusWindow->portRect.right - gStatusWindow->portRect.left;
         short h = gStatusWindow->portRect.bottom - gStatusWindow->portRect.top;
         SetRect(&sb, w - 15, 19, w + 1, h - 14);
-        gScroll = NewControl(gStatusWindow, &sb, "\p", true, 0, 0, 0,
+        gScroll = NewControl(gStatusWindow, &sb, "\p", false, 0, 0, 0,
                              scrollBarProc, 0);
+        /* Invisible: it only holds value and maximum. The NeXT-style scroller is
+         * drawn by DrawScroller, on the LEFT, and hit-tested in the event loop. */
     }
 
-    StatusMessage("--- Verbose: live bridge traffic ---");
-    gLogDirty = true;
+    {
+        char line[64], v[32];
+        AppVersion(v, sizeof(v));
+        strcpy(line, "--- AppleBridge ");
+        strcat(line, v);
+        strcat(line, " - live bridge traffic ---");
+        StatusMessage(line);
+    }
+    gLogDirty = gLogFull = true;
     gTickCounter = 0;                 /* force the next ShowAlive to redraw */
     InvalRect(&gStatusWindow->portRect);
 }
@@ -1101,6 +1944,46 @@ void OpenMonitor(void)
  * open (or re-foreground) the monitor window when it changes. Cheap: one deref
  * and compare. No-op when the MenuLED INIT isn't installed (gMonReqCell NULL).
  */
+/* The two window events every pump must answer -- the main loop AND the short
+ * pumps inside a verb (the clipboard's front round trip). An updateEvt left
+ * without BeginUpdate/EndUpdate is posted again on every WaitNextEvent, so a
+ * pump that swallows it never idles; the Process Manager then held the switch
+ * back to the Finder for 10-12 s on the Duo 230 (2026-11-22, the first 0.8d51
+ * build). */
+static void ServiceWindowEvent(EventRecord *event)
+{
+    if (event->what == activateEvt) {
+        if ((WindowPtr)event->message == gStatusWindow) {
+            Boolean act = (event->modifiers & activeFlag) != 0;
+            if (gLogTE != NULL) { if (act) TEActivate(gLogTE);
+                                  else      TEDeactivate(gLogTE); }
+            /* Keep the scrollbar always active (hilite 0) so it remains
+             * clickable even while this background app's window is not the
+             * system-frontmost — a deactivated control is skipped by
+             * FindControl, which made clicks do nothing. */
+            if (gScroll != NULL) HiliteControl(gScroll, 0);
+        }
+    } else if (event->what == updateEvt) {
+        BeginUpdate((WindowPtr)event->message);
+        /* Guarded by window. DrawLEDs/RedrawLog paint the MONITOR's
+         * contents; they used to run for any update event, which was
+         * harmless only while the daemon had exactly one window. The
+         * welcome window made that assumption false. */
+        if ((WindowPtr)event->message == gStatusWindow) {
+            /* Inside BeginUpdate only the invalid part can be painted. Draw it all,
+             * but leave the caches alone: the next ShowAlive then redraws exactly
+             * the fields whose value differs from what is on screen - no second
+             * full paint, no static part repainted. */
+            gInUpdate = true;
+            DrawConsole();   /* strip, text frame + log, scroller, footer, size box */
+            gInUpdate = false;
+        } else if ((WindowPtr)event->message == gWelcomeWindow) {
+            DrawWelcome();
+        }
+        EndUpdate((WindowPtr)event->message);
+    }
+}
+
 void PollMonitorRequest(void)
 {
     if (gMonReqCell == NULL) return;
@@ -1113,6 +1996,256 @@ void PollMonitorRequest(void)
 /*
  * Check for user interrupt and process events
  */
+/* ---- The console's command line (2026-11-24) -------------------------------
+ *
+ * Somebody at the Mac (a Duo, an SE/30, a demo) can type the daemon's OWN verbs
+ * into the console: click into the window, type, Return. The command runs
+ * through ProcessRequest exactly as if the hub had sent it; the reply goes to
+ * a local sink instead of the network (ABSend with a NULL connection, see
+ * transport.c) and, where a verb does not already print to the console, is
+ * shown here. First step: read-only verbs plus HELP - nothing that writes,
+ * deletes, launches, mounts or restarts.
+ *
+ * Never nested: CheckUserAbort pumps events WHILE a hub command runs, and a
+ * Return then would start a second ProcessRequest inside the first. gReqBusy
+ * (set around the main loop's call and around ours) refuses it with a line. */
+#define IN_MAX    200
+#define LOCAL_CAP 8192L
+static char    gIn[IN_MAX + 1];
+static short   gInLen = 0;
+static char    gInLast[IN_MAX + 1];
+static Boolean gReqBusy = false;
+static Ptr     gLocalOut = NULL;       /* the local sink while a typed command runs */
+static long    gLocalLen = 0;
+static Boolean gLocalCut = false;
+
+Boolean ProcessRequest(ABConn *conn, char *request, long requestLen);
+
+/* fileio.c asks, to word what it says about output that did not fit the console */
+Boolean LocalCommandRunning(void) { return gLocalOut != NULL; }
+
+/* transport.c: ABSend(NULL, ...) lands here. Outside a typed command, dropped. */
+void LocalSink(const char *data, long size)
+{
+    long n;
+    if (gLocalOut == NULL) return;
+    n = LOCAL_CAP - gLocalLen;
+    if (size > n) { size = n; gLocalCut = true; }
+    if (size > 0) { BlockMoveData(data, gLocalOut + gLocalLen, size); gLocalLen += size; }
+}
+
+static void DrawInputLine(void)
+{
+    Rect    r, in;
+    RGBColor bg, out, cmd;
+    short   f, z, avail, start = 0;
+    if (gStatusWindow == NULL) return;
+    SetPort(gStatusWindow);
+    InputRect(&r);
+    Bevel(&r, false);
+    in = r; InsetRect(&in, 1, 1);
+    ConsoleColors(&bg, &out, &cmd);
+    RGBBackColor(&bg);
+    EraseRect(&in);
+    f = gStatusWindow->txFont; z = gStatusWindow->txSize;
+    TextFont(gLogFont); TextSize(gLogSize);
+    RGBForeColor(&cmd);
+    avail = (short)(in.right - in.left - 8 - CharWidth('>') * 3);
+    while (start < gInLen && TextWidth(gIn, start, (short)(gInLen - start)) > avail) start++;
+    MoveTo((short)(in.left + 3), (short)(in.bottom - 4));
+    DrawString("\p> ");
+    DrawText(gIn, start, (short)(gInLen - start));
+    DrawChar('_');                                  /* the caret */
+    TextFont(f); TextSize(z);
+    PenShade(kShBlack);
+    BackColor(whiteColor);
+}
+
+static void LocalHelp(void)
+{
+    StatusMessage("--- Commands (click here, type, Return) ---");
+    StatusMessage("TREE <path>        folders, e.g. TREE MeinMac:");
+    StatusMessage("TREE/F <path>      folders and files");
+    StatusMessage("TREE/D <path>      also saved to TREE: (date in name)");
+    StatusMessage("DISKINFO [volume]  mounted volumes, free and total");
+    StatusMessage("PROCLIST           running processes");
+    StatusMessage("LISTDIR <folder>   one folder, e.g. LISTDIR MeinMac:");
+    StatusMessage("HELP               this list");
+    StatusMessage("Up arrow: last command   Esc: clear the line");
+    StatusMessage("The guide: Help menu (?) > AppleBridge Help, or Cmd-?");
+}
+
+/* Help menu > AppleBridge Help: the guide, from 'TEXT' 128 (AppleBridge_res.r),
+ * into the console - a resource, so the words change without a compile. */
+static void ShowAppHelp(void)
+{
+    Handle h;
+    long   n, i, start;
+    char   line[LOG_W];
+    SetMonitorVisible(true);
+    h = GetResource('TEXT', 128);
+    if (h == NULL) { StatusMessage("AppleBridge Help: the help text is missing"); return; }
+    HLock(h);
+    n = GetHandleSize(h);
+    for (i = 0, start = 0; i <= n; i++) {
+        if (i == n || (*h)[i] == 0x0D || (*h)[i] == 0x0A) {
+            long len = i - start, k;
+            if (len > LOG_W - 1) len = LOG_W - 1;
+            for (k = 0; k < len; k++) line[k] = (*h)[start + k];
+            line[len] = '\0';
+            if (i < n || len > 0) StatusMessage(line);
+            start = i + 1;
+        }
+    }
+    HUnlock(h);
+    ReleaseResource(h);
+}
+
+/* The reply frame STATUS:n\rSTDOUT:len\r<out>\rSTDERR:len\r<err>\r\r, shown for
+ * the verbs that do not print themselves (LISTDIR), and for every failure. */
+static void LocalShow(Boolean printOut)
+{
+    char  line[LOG_W];
+    long  i = 0, olen = 0, st = 0;
+    short k, shown = 0;
+    Boolean neg = false;
+    char *b = gLocalOut;
+    if (gLocalLen < 8 || strncmp(b, "STATUS:", 7) != 0) return;
+    i = 7;
+    if (b[i] == '-') { neg = true; i++; }
+    while (i < gLocalLen && b[i] >= '0' && b[i] <= '9') st = st * 10 + (b[i++] - '0');
+    if (neg) st = -st;
+    while (i < gLocalLen && b[i] != ':') i++;          /* ...STDOUT: */
+    i++;
+    while (i < gLocalLen && b[i] >= '0' && b[i] <= '9') olen = olen * 10 + (b[i++] - '0');
+    i++;                                               /* the \r after the length */
+    if (st != 0) {                                     /* the error is in STDERR */
+        long e = i + olen, elen = 0;
+        while (e < gLocalLen && b[e] != ':') e++;
+        e++;
+        while (e < gLocalLen && b[e] >= '0' && b[e] <= '9') elen = elen * 10 + (b[e++] - '0');
+        e++;
+        strcpy(line, "error: ");
+        for (k = 7; k < LOG_W - 1 && elen > 0 && e < gLocalLen; k++, e++, elen--)
+            line[k] = (b[e] == '\r' || b[e] == '\n') ? ' ' : b[e];
+        line[k] = '\0';
+        StatusMessage(line);
+        return;
+    }
+    if (!printOut) return;
+    while (olen > 0 && i < gLocalLen) {
+        k = 0;
+        while (olen > 0 && i < gLocalLen && b[i] != '\r' && b[i] != '\n') {
+            if (k < LOG_W - 3) {
+                if (b[i] == '\t') { line[k++] = ' '; line[k++] = ' '; } else line[k++] = b[i];
+            }
+            i++; olen--;
+        }
+        if (olen > 0) { i++; olen--; }                 /* the line end */
+        line[k] = '\0';
+        if (shown < 60) StatusMessage(line);
+        shown++;
+    }
+    if (shown > 60) {
+        strcpy(line, "... ");
+        k = 4; ColNum(line, &k, (unsigned long)(shown - 60), 1, 0);
+        strcpy(line + k, " more lines");
+        StatusMessage(line);
+    }
+    if (gLocalCut) StatusMessage("... (reply longer than 8 KB, cut)");
+}
+
+static void RunLocalCommand(void)
+{
+    char    req[IN_MAX + 8];
+    short   i, n = 0, verbEnd;
+    Boolean ok, printOut, savedAuth;
+
+    while (gInLen > 0 && gIn[gInLen - 1] == ' ') gInLen--;
+    for (i = 0; i < gInLen && gIn[i] == ' '; i++) ;
+    if (i >= gInLen) return;
+    BlockMoveData(gIn, gInLast, gInLen); gInLast[gInLen] = '\0';
+    for (; i < gInLen; i++) req[n++] = gIn[i];
+    req[n] = '\0';
+    /* the verb: upper case; "TREE MeinMac:" means "TREE:MeinMac:" */
+    for (verbEnd = 0; verbEnd < n && req[verbEnd] != ':' && req[verbEnd] != ' '; verbEnd++)
+        if (req[verbEnd] >= 'a' && req[verbEnd] <= 'z') req[verbEnd] -= 32;
+    if (verbEnd < n && req[verbEnd] == ' ') {
+        short j = verbEnd + 1;
+        while (j < n && req[j] == ' ') j++;
+        req[verbEnd] = ':';
+        BlockMoveData(req + j, req + verbEnd + 1, n - j + 1);
+        n = (short)(n - (j - verbEnd - 1));
+    }
+    /* a bare volume name ("MeinMac") means the volume: without the colon the
+     * File Manager looks for a FILE of that name (CLAUDE.md, DISKINFO notes) */
+    if (verbEnd < n && req[verbEnd] == ':' && verbEnd + 1 < n) {
+        short c;
+        for (c = (short)(verbEnd + 1); c < n && req[c] != ':'; c++) ;
+        if (c == n && n < IN_MAX + 6) { req[n++] = ':'; req[n] = '\0'; }
+    }
+    gInLen = 0;
+    DrawInputLine();
+
+    /* TREE and LISTDIR need a place to look: say so instead of the daemon's
+     * bare "Invalid command format" (operator screenshot, 2026-11-24) */
+    if (((strncmp(req, "TREE", 4) == 0 && (verbEnd == 4 || req[4] == '/')) ||
+         (strncmp(req, "LISTDIR", 7) == 0 && verbEnd == 7)) &&
+        (verbEnd >= n - 1)) {
+        AddLogLine(req, 2);
+        StatusMessage(req[0] == 'T' ? "TREE needs a path - e.g. TREE MeinMac"
+                                    : "LISTDIR needs a folder - e.g. LISTDIR MeinMac");
+        return;
+    }
+
+    if (strncmp(req, "HELP", 4) == 0 && (verbEnd == 4)) {
+        AddLogLine("HELP", 2);
+        LocalHelp();
+        return;
+    }
+    printOut = (strncmp(req, "LISTDIR", 7) == 0 && verbEnd == 7);
+    if (!(strncmp(req, "TREE", 4) == 0 && (verbEnd == 4 || req[4] == '/')) &&
+        !(strncmp(req, "DISKINFO", 8) == 0 && verbEnd == 8) &&
+        !(strncmp(req, "PROCLIST", 8) == 0 && verbEnd == 8) && !printOut) {
+        char m[LOG_W];
+        AddLogLine(req, 2);
+        strcpy(m, "not available here - HELP lists what is");
+        StatusMessage(m);
+        return;
+    }
+    if (gReqBusy) {                                     /* a hub command is running */
+        StatusMessage("busy - a bridge command is running; Return again in a moment");
+        return;
+    }
+    gLocalOut = NewPtr(LOCAL_CAP);
+    if (gLocalOut == NULL) { StatusMessage("out of memory"); return; }
+    gLocalLen = 0; gLocalCut = false;
+    gReqBusy = true;
+    savedAuth = gAuthed; gAuthed = true;                /* the person at the Mac needs no token */
+    ok = ProcessRequest(NULL, req, (long)n);
+    gAuthed = savedAuth;
+    gReqBusy = false;
+    LocalShow(printOut);
+    DisposePtr(gLocalOut); gLocalOut = NULL;
+    (void)ok;
+}
+
+/* A key for the console (the daemon is front: somebody clicked its window). */
+static void ConsoleKey(char ch, short code)
+{
+    /* 0x0D, not '\r': MPW C swaps them ('\r' is 0x0A) - the first build ignored Return */
+    if (ch == 0x0D || ch == 0x03) { RunLocalCommand(); return; }
+    if (ch == 0x08) { if (gInLen > 0) gInLen--; }
+    else if (ch == 0x1B) gInLen = 0;
+    else if (ch == 0x1E || code == 0x7E) {             /* up arrow: the last command */
+        gInLen = (short)strlen(gInLast);
+        BlockMoveData(gInLast, gIn, gInLen);
+    }
+    else if ((unsigned char)ch >= 0x20 && ch != 0x7F && gInLen < IN_MAX) gIn[gInLen++] = ch;
+    else return;
+    DrawInputLine();
+}
+
 Boolean CheckUserAbort(void)
 {
     EventRecord event;
@@ -1131,6 +2264,8 @@ Boolean CheckUserAbort(void)
      * per call, so the connect poll and reconnect wait IDLE instead of spinning
      * at 100% — Basilisk's idlewait then throttles host CPU and the Finder stays
      * reachable. It also delivers our window/menu events like GetNextEvent did. */
+    ServiceScrollHold();   /* a held scroller arrow/track keeps scrolling */
+    TreeService();         /* a TREE/D past 45 s goes on here, a few ticks a pass */
     if (WaitNextEvent(everyEvent, &event, 2L, NULL)) {
         switch (event.what) {
             case kHighLevelEvent:
@@ -1207,13 +2342,7 @@ Boolean CheckUserAbort(void)
                                 }
                                 /* Reflow the TE field to the new body; the next
                                  * ShowAlive re-wraps + re-pins to the bottom. */
-                                if (gLogTE != NULL) {
-                                    Rect body;
-                                    MonitorBodyRect(&body);
-                                    (**gLogTE).viewRect = body;
-                                    (**gLogTE).destRect = body;
-                                    gLogDirty = true;
-                                }
+                                SetLogTERects();
                                 InvalRect(&window->portRect);
                                 SaveMonitorBounds();
                             }
@@ -1234,13 +2363,7 @@ Boolean CheckUserAbort(void)
                                 MoveControl(gScroll, w2 - 15, 19);
                                 SizeControl(gScroll, 16, (h2 - 14) - 19);
                             }
-                            if (gLogTE != NULL) {
-                                Rect body;
-                                MonitorBodyRect(&body);
-                                (**gLogTE).viewRect = body;
-                                (**gLogTE).destRect = body;
-                                gLogDirty = true;
-                            }
+                            SetLogTERects();
                             InvalRect(&window->portRect);
                             SaveMonitorBounds();
                         }
@@ -1251,35 +2374,59 @@ Boolean CheckUserAbort(void)
                          * text selection. */
                         if (window == gStatusWindow) {
                             Point pt = event.where;
-                            Rect sbR;
-                            short w = window->portRect.right - window->portRect.left;
-                            short h = window->portRect.bottom - window->portRect.top;
+                            Rect sbR, upR, downR, areaR;
                             SetPort(window);
                             GlobalToLocal(&pt);
-                            SetRect(&sbR, w - 15, 19, w + 1, h - 14);
-                            /* Hit-test the scrollbar GEOMETRICALLY (not FindControl/
-                             * TrackControl, which don't engage for this faceless
-                             * app's window). Top/bottom 16px = arrows (±1 line); the
-                             * rest of the track = proportional jump to that spot. */
-                            if (gScroll != NULL && PtInRect(pt, &sbR)) {
-                                short v    = GetControlValue(gScroll);
-                                short mx   = GetControlMaximum(gScroll);
-                                short relY = pt.v - sbR.top;
-                                short hgt  = sbR.bottom - sbR.top;
-                                if (relY < 16) {
-                                    v -= 1;
-                                } else if (relY > hgt - 16) {
-                                    v += 1;
-                                } else {
-                                    short trackY = relY - 16;
-                                    short trackH = hgt - 32;
-                                    if (trackH > 0)
-                                        v = (short)(((long)trackY * mx) / trackH);
+                            ScrollerParts(&sbR, &upR, &downR, &areaR);
+                            {
+                                Rect nb;
+                                NightButtonRect(&nb);
+                                if (PtInRect(pt, &nb)) {     /* the half moon: night mode */
+                                    SetConsoleTheme(gPrefs.console == 1 ? 0 : 1, true);
+                                    break;
                                 }
-                                if (v < 0) v = 0;
-                                if (v > mx) v = mx;
-                                SetControlValue(gScroll, v);
-                                ScrollLogTo(v);
+                            }
+                            /* Hit-test the scroller GEOMETRICALLY (not FindControl/
+                             * TrackControl, which don't engage for this faceless
+                             * app's window). NeXT layout: both arrows together at
+                             * the bottom (±1 line), the rest of the track = a
+                             * proportional jump to that spot. */
+                            {
+                                Rect hTr, hL, hR, hA;
+                                HScrollerParts(&hTr, &hL, &hR, &hA);
+                                if (gLogTE != NULL && PtInRect(pt, &hTr)) {
+                                    if (PtInRect(pt, &hL)) {
+                                        ScrollLogHSet((short)(LogHPos() - 2 * gColW));
+                                        gScrollHold = -3;
+                                        gScrollNext = TickCount() + kScrollDelay;
+                                    } else if (PtInRect(pt, &hR)) {
+                                        ScrollLogHSet((short)(LogHPos() + 2 * gColW));
+                                        gScrollHold = 3;
+                                        gScrollNext = TickCount() + kScrollDelay;
+                                    } else if (PtInRect(pt, &hA)) {
+                                        ScrollLogHSet(HScrollTrackValue(pt));
+                                        gScrollHold = 4;
+                                    }
+                                    break;
+                                }
+                            }
+                            if (gScroll != NULL && PtInRect(pt, &sbR)) {
+                                /* One step now; holding repeats it from the
+                                 * main loop (ServiceScrollHold). The position
+                                 * comes from the TE, not the hidden control,
+                                 * which can lag behind it. */
+                                if (PtInRect(pt, &upR)) {
+                                    ScrollLogSet((short)(LogScrollPos() - 1));
+                                    gScrollHold = -1;
+                                    gScrollNext = TickCount() + kScrollDelay;
+                                } else if (PtInRect(pt, &downR)) {
+                                    ScrollLogSet((short)(LogScrollPos() + 1));
+                                    gScrollHold = 1;
+                                    gScrollNext = TickCount() + kScrollDelay;
+                                } else {
+                                    ScrollLogSet(ScrollTrackValue(pt));
+                                    gScrollHold = 2;   /* drag: follow the pointer */
+                                }
                             } else if (window != FrontWindow()) {
                                 SelectWindow(window);
                             } else if (gLogTE != NULL) {
@@ -1305,37 +2452,15 @@ Boolean CheckUserAbort(void)
                         return true;
                     }
                     HandleMenuCommand(MenuKey(key));
+                } else if (gStatusWindow != NULL && FrontWindow() == gStatusWindow) {
+                    ConsoleKey((char)(event.message & charCodeMask),
+                               (short)((event.message & keyCodeMask) >> 8));
                 }
                 break;
 
             case activateEvt:
-                if ((WindowPtr)event.message == gStatusWindow) {
-                    Boolean act = (event.modifiers & activeFlag) != 0;
-                    if (gLogTE != NULL) { if (act) TEActivate(gLogTE);
-                                          else      TEDeactivate(gLogTE); }
-                    /* Keep the scrollbar always active (hilite 0) so it remains
-                     * clickable even while this background app's window is not the
-                     * system-frontmost — a deactivated control is skipped by
-                     * FindControl, which made clicks do nothing. */
-                    if (gScroll != NULL) HiliteControl(gScroll, 0);
-                }
-                break;
-
             case updateEvt:
-                BeginUpdate((WindowPtr)event.message);
-                /* Guarded by window. DrawLEDs/RedrawLog paint the MONITOR's
-                 * contents; they used to run for any update event, which was
-                 * harmless only while the daemon had exactly one window. The
-                 * welcome window made that assumption false. */
-                if ((WindowPtr)event.message == gStatusWindow) {
-                    DrawLEDs();    /* top bar (activity) */
-                    RedrawLog();   /* console body (TEUpdate) — else updates wipe it */
-                    DrawControls(gStatusWindow);   /* the scrollbar */
-                    DrawGrowIcon(gStatusWindow);   /* size box / bottom frame */
-                } else if ((WindowPtr)event.message == gWelcomeWindow) {
-                    DrawWelcome();
-                }
-                EndUpdate((WindowPtr)event.message);
+                ServiceWindowEvent(&event);
                 break;
         }
     }
@@ -1644,90 +2769,124 @@ static void DoFileVerb(const char *request, char *out)
  */
 static void DrawTelemetry(void)
 {
-    Rect     foot, bar;
+    static long lastRX = -1, lastTX = -1, lastErr = -1, lastMs = -1, lastW = -1;
+    static char lastTag[48], lastNet[16];
+    Rect     strip, track, frame, foot, fld, meter, slot;
     Str255   s;
-    char     buf[96];
-    char    *b = buf;
-    short    w, h, i;
+    char     buf[48], tag[48];
+    short    w, h, i, k, x;
     long     ms, barw;
-    Point    pen;
-    RGBColor cBlack = { 0, 0, 0 };
-    RGBColor cWhite = { 0xFFFF, 0xFFFF, 0xFFFF };
-    RGBColor saveF, cHealth;
+    Boolean  full;
+    /* label, widest value it has to hold - fixed widths keep the layout still */
+    static const char *labels[5]  = { "NET", "RX", "TX", "ERR", "LAST" };
+    static const char *widest[5]  = { "Serial", "999999", "999999", "9999", "99999 ms" };
 
     if (gStatusWindow == NULL) return;
     SetPort(gStatusWindow);
-    GetForeColor(&saveF);
     w = gStatusWindow->portRect.right - gStatusWindow->portRect.left;
     h = gStatusWindow->portRect.bottom - gStatusWindow->portRect.top;
-
+    ConsoleRects(&strip, &track, &frame, &foot);
     ms = gLastLat * 1000 / 60;      /* ticks -> ms (read-only; set in ProcessRequest) */
-
-    SetRect(&foot, 0, (short)(h - 15), (short)(w - 15), h);
-    RGBBackColor(&cWhite);
-    RGBForeColor(&cBlack);
-    EraseRect(&foot);
-
-    /* Rule between the log body and the footer. Without it the last log line
-     * runs straight into the telemetry strip, which reads as a clipped window
-     * rather than as two areas (noticed 2026-07-25). */
-    MoveTo(0, (short)(h - 16));
-    LineTo((short)(w - 15), (short)(h - 16));
-
-    /* The grow box shares the bottom-right corner with the footer, so redraw it
-     * here too — otherwise the corner stays blank after anything that repaints
-     * this strip without a full window update. */
-    DrawGrowIcon(gStatusWindow);
-
-    /* --- active transport + counters + latency number --- */
-    b = StatStr(b, "NET ");    b = StatStr(b, ABTransportName());  b = StatStr(b, "  ");
-    b = StatStr(b, "RX ");     b = StatDec(b, gRXCount);
-    b = StatStr(b, "  TX ");   b = StatDec(b, gTXCount);
-    b = StatStr(b, "  ERR ");  b = StatDec(b, gErrCount);
-    b = StatStr(b, "  last "); b = StatDec(b, ms);
-    b = StatStr(b, "ms ");
-    *b = '\0';
-    for (i = 0; buf[i] && i < 250; i++) s[i + 1] = buf[i];
-    s[0] = (unsigned char)i;
-    TextSize(9);
-    MoveTo(6, (short)(h - 4));
-    DrawString(s);
-    GetPen(&pen);                   /* where the text ended -> bar starts here */
-
-    /* --- analog health bar: colour by latency band, length scaled + capped --- */
-    if (ms < 200)       { cHealth.red = 0x1000; cHealth.green = 0xC000; cHealth.blue = 0x1000; } /* green: healthy */
-    else if (ms < 1000) { cHealth.red = 0xF000; cHealth.green = 0xB000; cHealth.blue = 0x0000; } /* amber: slow    */
-    else                { cHealth.red = 0xE000; cHealth.green = 0x1000; cHealth.blue = 0x1000; } /* red: unhealthy */
-    barw = ms / 25;                 /* 1200ms -> 48px full scale */
-    if (barw > 48) barw = 48;
-    if (barw < 3)  barw = 3;        /* a small stub even at ~0ms (idle = green/healthy) */
-    bar.left   = (short)(pen.h + 2);
-    bar.top    = (short)(h - 12);
-    bar.right  = (short)(pen.h + 2 + barw);
-    bar.bottom = (short)(h - 4);
-    RGBForeColor(&cHealth);
-    PaintRect(&bar);
-    RGBForeColor(&cBlack);
-    FrameRect(&bar);
-
-    /* --- last error tag (identification), only once something has failed ---
-     * and only for ten minutes after it. A footer that kept "err:launch" for the
-     * rest of the session was read on the Duo as a CURRENT fault (2026-11-21);
-     * the count stays in ERR n and in STAT's lasterr for anyone who wants history. */
+    tag[0] = '\0';
     if (gErrCount > 0 && gLastErr[0] && TickCount() - gLastErrTick < 36000L) {
-        char  eb[80];
-        char *ep = eb;
-        ep = StatStr(ep, "  err:");
-        ep = StatStr(ep, gLastErr);
-        *ep = '\0';
-        for (i = 0; eb[i] && i < 250; i++) s[i + 1] = eb[i];
-        s[0] = (unsigned char)i;
-        MoveTo((short)(bar.right + 4), (short)(h - 4));
-        DrawString(s);
+        char *b = StatStr(tag, "err:");
+        b = StatStr(b, gLastErr);
+        *b = '\0';
+    }
+    full = gChromeForce || w != lastW;
+    if (!full && gRXCount == lastRX && gTXCount == lastTX && gErrCount == lastErr &&
+        ms == lastMs && strcmp(tag, lastTag) == 0 && strcmp(ABTransportName(), lastNet) == 0)
+        return;                                       /* nothing changed: draw nothing */
+
+    TextFont(kChromeFont);
+    TextSize(9);
+    if (full) {
+        Shade(&foot, kShLight);
+        Bevel(&foot, true);
     }
 
-    RGBForeColor(&saveF);
+    x = 4;
+    for (i = 0; i < 5; i++) {
+        short lw, vw;
+        long  val;
+        Boolean changed;
+        char *b = buf;
+        for (k = 0; labels[i][k]; k++) s[k + 1] = labels[i][k];
+        s[0] = (unsigned char)k;
+        TextFace(0);
+        lw = StringWidth(s);
+        for (k = 0; widest[i][k]; k++) s[k + 1] = widest[i][k];
+        s[0] = (unsigned char)k;
+        TextFace(bold);
+        vw = StringWidth(s);
+        SetRect(&fld, x, (short)(h - kFootH + 3), (short)(x + lw + vw + 14), (short)(h - 3));
+        if (fld.right > w - 70) break;               /* narrow window: drop what does not fit */
+        if (full) {
+            Bevel(&fld, false);
+            for (k = 0; labels[i][k]; k++) s[k + 1] = labels[i][k];
+            s[0] = (unsigned char)k;
+            TextFace(0);
+            PenShade(kShDark);
+            MoveTo((short)(x + 5), (short)(h - 8));
+            DrawString(s);
+            PenShade(kShBlack);
+        }
+        val = (i == 1) ? gRXCount : (i == 2) ? gTXCount : (i == 3) ? gErrCount : ms;
+        changed = full || (i == 0 && strcmp(ABTransportName(), lastNet) != 0) ||
+                  (i == 1 && val != lastRX) || (i == 2 && val != lastTX) ||
+                  (i == 3 && val != lastErr) || (i == 4 && val != lastMs);
+        if (changed) {
+            if (i == 0) b = StatStr(b, ABTransportName());
+            else      { b = StatDec(b, val); if (i == 4) b = StatStr(b, " ms"); }
+            *b = '\0';
+            for (k = 0; buf[k] && k < 40; k++) s[k + 1] = buf[k];
+            s[0] = (unsigned char)k;
+            SetRect(&slot, (short)(x + 7 + lw), (short)(fld.top + 2), (short)(fld.right - 2), (short)(fld.bottom - 2));
+            TextFace(bold);
+            DrawSlot(&slot, (short)(x + 9 + lw), (short)(h - 8), s, kShBlack);
+        }
+        x = (short)(fld.right + 4);
+    }
+
+    /* Latency meter: dark part and light part painted side by side - no erase. */
+    SetRect(&meter, x, (short)(h - kFootH + 3), (short)(x + 54), (short)(h - 3));
+    if (meter.right < w - 18) {
+        Rect lit, unlit;
+        if (full) Bevel(&meter, false);
+        barw = ms / 25;
+        if (barw > 48) barw = 48;
+        if (barw < 2)  barw = 2;
+        SetRect(&lit,   (short)(meter.left + 3), (short)(meter.top + 4),
+                        (short)(meter.left + 3 + barw), (short)(meter.bottom - 4));
+        SetRect(&unlit, lit.right, lit.top, (short)(meter.right - 3), lit.bottom);
+        Shade(&lit, kShDark);
+        if (unlit.right > unlit.left) Shade(&unlit, gMono ? kShWhite : kShLight);
+        x = (short)(meter.right + 6);
+    }
+
+    /* Last error tag, for ten minutes after it (a footer that kept "err:launch"
+     * all session was read on the Duo as a CURRENT fault, 2026-11-21). */
+    if (full || strcmp(tag, lastTag) != 0) {
+        SetRect(&slot, x, (short)(foot.top + 3), (short)(foot.right - 3), (short)(foot.bottom - 3));
+        if (slot.right > slot.left) {
+            for (k = 0; tag[k] && k < 40; k++) s[k + 1] = tag[k];
+            s[0] = (unsigned char)k;
+            TextFace(0);
+            DrawSlot(&slot, x, (short)(h - 8), s, kShBlack);
+        }
+    }
+    TextFace(0);
+    TextFont(0);
     TextSize(12);
+
+    if (!gInUpdate) {
+        lastRX = gRXCount; lastTX = gTXCount; lastErr = gErrCount; lastMs = ms; lastW = w;
+        strcpy(lastTag, tag);
+        strncpy(lastNet, ABTransportName(), sizeof(lastNet) - 1);
+        lastNet[sizeof(lastNet) - 1] = '\0';
+    }
+    PenShade(kShBlack);
+    ConsoleBack();
 }
 
 /* Parse exactly 8 hex digits into an OSType (4 bytes), for the AESEND verb. */
@@ -1794,13 +2953,13 @@ static void SetMonitorVisible(Boolean show)
             SetWTitle(gStatusWindow, "\pAppleBridge - Verbose");
             SetPort(gStatusWindow);
             InvalRect(&gStatusWindow->portRect);
-            gLogDirty = true;
+            gLogDirty = gLogFull = true;
             gTickCounter = 0;              /* force the next ShowAlive to redraw */
         }
     } else {
         if (gStatusWindow != NULL) HideWindow(gStatusWindow);
     }
-    if (gEditMenu != NULL) CheckItem(gEditMenu, CONSOLE_ITEM, MonitorVisible());
+    if (gViewMenu != NULL) CheckItem(gViewMenu, CONSOLE_ITEM, MonitorVisible());
 }
 
 
@@ -2504,7 +3663,7 @@ static Boolean ScreenshotVerb(ABConn *conn)
     ScreenshotData screenshot;
     Boolean ok = true;
     BridgeResult result;
-    static const char kFail[] = "STATUS:-1\nSTDOUT:0\n\nSTDERR:18\nScreenshot failed\n\n";
+    static const char kFail[] = "STATUS:-1\nSTDOUT:0\n\nSTDERR:17\nScreenshot failed\n\n";
 
     SetActivity("SCREENSHOT");          /* daemon activity -> top bar */
     result = CaptureScreenshot(&screenshot);
@@ -2531,7 +3690,7 @@ static Boolean Screenshot2Verb(ABConn *conn, const char *request)
     long  v[6];
     short k;
     BridgeResult result;
-    static const char kFail[] = "STATUS:-1\nSTDOUT:0\n\nSTDERR:18\nScreenshot failed\n\n";
+    static const char kFail[] = "STATUS:-1\nSTDOUT:0\n\nSTDERR:17\nScreenshot failed\n\n";
 
     for (k = 0; k < 6; k++) {
         v[k] = 0;
@@ -2559,36 +3718,86 @@ static Boolean Screenshot2Verb(ABConn *conn, const char *request)
  * lands in the daemon's own layer and the front application never sees it --
  * measured 2026-08-30: after CLIPSET the daemon's GetScrap returned the text
  * while the front app read scrap size 0 (the "Clipboard holds no text" WebPeek
- * defect). So after writing, take the front for an instant and hand it back:
- * two major switches, and the scrap travels with them. SetFrontProcess is
- * asynchronous (see JSF above), so each leg is pumped and bounded (~2 s). */
-static short gPropFront, gPropBack, gPropTicks;   /* diagnostics for the CLIPSET reply */
-static Boolean PropagateScrapToFront(void)
+ * defect). So CLIPSET takes the front for an instant, writes, and hands it
+ * back: the scrap travels with the switch away. SetFrontProcess is
+ * asynchronous (see JSF above), so each leg is pumped and bounded (~2 s).
+ *
+ * READING has the same constraint the other way round (2026-11-22, System 7.0
+ * guest on the odroid C2 and the real Duo 230 on 7.5, both with the Finder in
+ * front): the daemon's own layer is EMPTY once its scrap has moved on to the
+ * front app, and it never holds what the user copied in another application.
+ * CLIPGET came back "" every time -- it only ever worked while the daemon
+ * itself was front. So a read takes the front too: the front application's
+ * scrap arrives with the major switch, is read, and the front goes back.
+ * The two legs are separate functions so CLIPSET and CLIPGET share them; each
+ * leg waits up to kPropWait ticks for the switch to land (b=1 in the CLIPSET
+ * reply; 0: it did not land in time). Both pumps answer the window events
+ * (ServiceWindowEvent): with them swallowed, the way back stalled -- on System
+ * 7.0 it never landed, on the Duo it took 10-12 s; answered, 10-13 ticks on 7.0
+ * (2026-11-22). Asking again does not help: it restarts a switch under way. */
+static short gPropFront, gPropBack, gPropTicks;   /* diagnostics for the CLIPSET/CLIPGET reply */
+static ProcessSerialNumber gPropPrev;             /* whom ScrapTakeFront took the front from */
+static Boolean gPropOwed;                         /* true: ScrapGiveBack has a front to return */
+static unsigned long gPropT0;                     /* TickCount at ScrapTakeFront */
+
+#define kPropWait 120UL                           /* ticks (~2 s) each leg may take */
+
+static Boolean ScrapTakeFront(void)
 {
-    ProcessSerialNumber selfPSN, prevPSN, frontPSN;
-    Boolean same = false, gotBack = false;
-    short guard;
-    OSErr e1, e2;
+    ProcessSerialNumber selfPSN, frontPSN;
+    Boolean same = false;
+    OSErr e1;
     EventRecord ev;
-    unsigned long t0 = TickCount();
-    gPropFront = gPropBack = 0; gPropTicks = 0;
-    if (GetCurrentProcess(&selfPSN) != noErr || GetFrontProcess(&prevPSN) != noErr) { gPropFront = -1; return false; }
-    SameProcess(&prevPSN, &selfPSN, &same);
-    if (same) { gPropFront = gPropBack = 2; return true; }   /* we ARE front: nothing to propagate */
+    gPropFront = gPropBack = 0; gPropTicks = 0; gPropT0 = TickCount(); gPropOwed = false;
+    if (GetCurrentProcess(&selfPSN) != noErr || GetFrontProcess(&gPropPrev) != noErr) { gPropFront = -1; return false; }
+    SameProcess(&gPropPrev, &selfPSN, &same);
+    if (same) { gPropFront = gPropBack = 2; return true; }   /* we ARE front: the scrap is already ours */
+    gPropOwed = true;
     e1 = SetFrontProcess(&selfPSN);
-    for (guard = 0, same = false; guard < 120 && !same; guard++) {
-        WaitNextEvent(everyEvent, &ev, 1L, NULL);
+    /* Bounded by TIME, not by iterations: with events pending WaitNextEvent
+     * returns at once, and 120 iterations were gone in 6 ticks -- long before
+     * the switch landed (System 7.0, 2026-11-22). */
+    for (same = false; !same && TickCount() - gPropT0 < kPropWait; ) {
+        if (WaitNextEvent(everyEvent, &ev, 1L, NULL)) ServiceWindowEvent(&ev);
         if (GetFrontProcess(&frontPSN) == noErr) SameProcess(&frontPSN, &selfPSN, &same);
     }
     gPropFront = same ? 1 : (e1 ? (short)e1 : 0);
-    e2 = SetFrontProcess(&prevPSN);
-    for (guard = 0; guard < 120 && !gotBack; guard++) {
-        WaitNextEvent(everyEvent, &ev, 1L, NULL);
-        if (GetFrontProcess(&frontPSN) == noErr) SameProcess(&frontPSN, &prevPSN, &gotBack);
+    return same;
+}
+
+static Boolean ScrapGiveBack(void)
+{
+    ProcessSerialNumber frontPSN;
+    Boolean gotBack = false;
+    unsigned long t0;
+    OSErr e2;
+    EventRecord ev;
+    if (!gPropOwed) { gPropTicks = (short)(TickCount() - gPropT0); return gPropFront == 2; }
+    gPropOwed = false;
+    e2 = SetFrontProcess(&gPropPrev);
+    /* ONE request. Asking again restarts a switch that is still under way: on the
+     * Duo (7.5) a re-ask every 30 ticks kept the Finder from ever landing inside
+     * the wait (b=0 after 160 ticks), where a single request lands in ~30. */
+    t0 = TickCount();
+    while (!gotBack && TickCount() - t0 < kPropWait) {
+        if (WaitNextEvent(everyEvent, &ev, 1L, NULL)) ServiceWindowEvent(&ev);
+        if (GetFrontProcess(&frontPSN) == noErr) SameProcess(&frontPSN, &gPropPrev, &gotBack);
     }
     gPropBack = gotBack ? 1 : (e2 ? (short)e2 : 0);
-    gPropTicks = (short)(TickCount() - t0);
-    return same && gotBack;
+    gPropTicks = (short)(TickCount() - gPropT0);
+    return gotBack;
+}
+
+/* CLIPGET's read: the front application's TEXT scrap, fetched by a round trip
+ * through the front (see above). Returns GetScrap's result: >= 0 length, or a
+ * negative error (noTypeErr: the scrap holds no TEXT). */
+static long ReadFrontScrap(Handle h)
+{
+    long off = 0, n;
+    (void)ScrapTakeFront();
+    n = GetScrap(h, 'TEXT', &off);
+    (void)ScrapGiveBack();
+    return n;
 }
 
 /* STAT, in its own function (0.8d50): the heap fields made its buffers larger,
@@ -2649,7 +3858,7 @@ Boolean ProcessRequest(ABConn *conn, char *request, long requestLen)
     gLastWasReal = (strncmp(request, "PING", 4) != 0 &&
                     strncmp(request, PROTO_STAT, strlen(PROTO_STAT)) != 0);
     if (gMenuLED) *gMenuLED = gLastRX;   /* flash the menu-bar LED (if installed) */
-    DrawLEDs();   /* light RX immediately */
+    /* The console's LED follows from ShowAlive (render-safe), not from here. */
 
     request[requestLen] = '\0';
 
@@ -2660,9 +3869,12 @@ Boolean ProcessRequest(ABConn *conn, char *request, long requestLen)
      * bar, which only ever shows the LAST verb. Two carve-outs:
      *   - COMMAND (MPW/ToolServer) has its own richer "> cmd" + per-line
      *     output logging further down, so skip it here (avoid a double line).
-     *   - Heartbeats (PING / STAT) fire constantly, so log them as kind 1
-     *     (detail), which the console already hides unless gShowDetails is on
-     *     -- full coverage, no flood. Everything else is kind 2 (bold verb),
+     *   - Liveness polls fire constantly: the heartbeat (PING / STAT) and the
+     *     hub watchdogs' PROCLIST/Q (every 30 s per hang/c2 watch; a plain
+     *     PROCLIST is somebody asking and is shown, 2026-11-24). Log them as
+     *     kind 3, which the console hides unless View > Ping is ticked -- full
+     *     coverage, no flood (2026-11-23: they used to be kind 1, so turning
+     *     on Show details also buried the console in heartbeats). Everything else is kind 2 (bold verb),
      *     matching COMMAND's bold-input style. Logs the first request line
      *     only (the "VERB:args" header), so payloads stay out of the log. */
     if (strncmp(request, PROTO_COMMAND, strlen(PROTO_COMMAND)) != 0) {
@@ -2682,8 +3894,9 @@ Boolean ProcessRequest(ABConn *conn, char *request, long requestLen)
         vt[vk] = '\0';
         if (mask >= 0 && colons > mask) strcat(vt, ":***");
         if (strncmp(request, "PING", 4) == 0 ||
-            strncmp(request, PROTO_STAT, strlen(PROTO_STAT)) == 0)
-            AddLogLine(vt, 1);   /* heartbeat -> detail (hidden when collapsed) */
+            strncmp(request, PROTO_STAT, strlen(PROTO_STAT)) == 0 ||
+            strncmp(request, PROTO_PROCLIST "/Q", strlen(PROTO_PROCLIST) + 2) == 0)
+            AddLogLine(vt, 3);   /* liveness poll -> hidden unless View > Ping */
         else
             AddLogLine(vt, 2);   /* verb -> bold, like COMMAND's "> ..." */
     }
@@ -3694,10 +4907,14 @@ Boolean ProcessRequest(ABConn *conn, char *request, long requestLen)
     if (strncmp(request, PROTO_SWAPSELF, strlen(PROTO_SWAPSELF)) == 0 &&
         (request[8] == '\0' || request[8] == '\r' || request[8] == '\n')) {
         OSErr se;
+        Boolean xchg;
         SetActivity("SWAPSELF");
-        se = SwapSelf();
+        se = SwapSelf(&xchg);
         if (se == noErr) {
-            strcpy(responseBuffer, "STATUS:0\rSTDOUT:7\rSwapped\rSTDERR:0\r\r");
+            /* "Swapped" = contents exchanged, every alias still valid; the
+             * rename fallback says so, because an alias then points at "old". */
+            if (xchg) strcpy(responseBuffer, "STATUS:0\rSTDOUT:7\rSwapped\rSTDERR:0\r\r");
+            else      strcpy(responseBuffer, "STATUS:0\rSTDOUT:62\rSwapped by rename - an alias to the daemon now points at 'old'\rSTDERR:0\r\r");
         } else {
             char msg[48];
             char *m = msg;
@@ -4786,7 +6003,7 @@ msinstall_reply:
     if (strncmp(request, PROTO_CLIPGET, strlen(PROTO_CLIPGET)) == 0 &&
         (request[7] == '\0' || request[7] == '\r' || request[7] == '\n')) {
         Handle h;
-        long off = 0, n;
+        long n;
         SetActivity("CLIPGET");
         cmdResult.exitCode = 0;
         cmdResult.outData = NULL;
@@ -4794,7 +6011,7 @@ msinstall_reply:
         cmdResult.errData[0] = '\0';
         h = NewHandle(0);
         if (h != NULL) {
-            n = GetScrap(h, 'TEXT', &off);     /* >=0 length, or negative error */
+            n = ReadFrontScrap(h);             /* the FRONT app's scrap: >=0 length, or negative error */
             if (n >= 0) { cmdResult.outData = h; cmdResult.outLen = n; }
             else { DisposeHandle(h); }         /* no TEXT on the scrap: empty reply */
         }
@@ -4830,11 +6047,16 @@ msinstall_reply:
         }
         if (clipLen > requestLen - headerEnd) clipLen = requestLen - headerEnd;
         if (clipLen < 0) clipLen = 0;
+        /* Write AS the front process, then hand the front back: the switch away
+         * carries the daemon's changed scrap to the application that returns.
+         * Writing first and switching after lost the text on System 7.0 -- the
+         * switch IN handed the daemon the front app's old scrap over it. */
+        (void)ScrapTakeFront();
         ZeroScrap();
         serr = (OSErr)PutScrap(clipLen, 'TEXT', request + headerEnd);
+        (void)ScrapGiveBack();         /* always: a failed PutScrap still returns the front */
         if (serr == noErr) {
             char body[64], *b; long blen;
-            (void)PropagateScrapToFront();
             /* ClipSet f=<1 ok|0 no|err> b=<1|0|err> t=<ticks> -- the two legs of the front round-trip */
             strcpy(body, "ClipSet f="); b = body + strlen(body); b = StatDec(b, (long)gPropFront);
             strcpy(b, " b="); b += 3; b = StatDec(b, (long)gPropBack);
@@ -4843,8 +6065,12 @@ msinstall_reply:
             strcpy(responseBuffer, "STATUS:0\rSTDOUT:"); b = responseBuffer + strlen(responseBuffer);
             b = StatDec(b, blen); *b++ = '\r'; strcpy(b, body); b += blen; strcpy(b, "\rSTDERR:0\r\r");
         }
-        else
-            strcpy(responseBuffer, "STATUS:-1\rSTDOUT:0\rSTDERR:13\rPutScrap error\r\r"); NoteErr("clipboard");
+        else {
+            /* Braced 2026-11-22: unbraced, NoteErr ran after EVERY CLIPSET, so each
+             * successful one counted an error and set lasterr=clipboard. */
+            strcpy(responseBuffer, "STATUS:-1\rSTDOUT:0\rSTDERR:13\rPutScrap error\r\r");
+            NoteErr("clipboard");
+        }
         ABSend(conn, responseBuffer, strlen(responseBuffer));
         gLastTX = TickCount();
         gTXCount++;
@@ -4882,6 +6108,18 @@ msinstall_reply:
         return ok;
     }
 
+    /* TREE:/TREE/F:/TREE/U:/TREE/F/U: verb: the folder tree, walked in the
+     * daemon (fileio.c). */
+    if (strncmp(request, PROTO_TREE, strlen(PROTO_TREE)) == 0 ||
+        strncmp(request, PROTO_TREEOPT, strlen(PROTO_TREEOPT)) == 0) {
+        Boolean ok;
+        SetActivity("TREE");
+        ok = TreeVerb(conn, request, requestLen);
+        gLastTX = TickCount();
+        gTXCount++;
+        return ok;
+    }
+
     /* PROCLIST: verb: the running processes via GetNextProcess (no ToolServer,
      * no GUI). Checked BEFORE DISKINFO only for tidiness — the prefixes differ. */
     if (strncmp(request, PROTO_PROCLIST, strlen(PROTO_PROCLIST)) == 0) {
@@ -4898,6 +6136,7 @@ msinstall_reply:
         Boolean ok;
         SetActivity("DISKINFO");
         ok = DiskInfoVerb(conn, request, requestLen);
+        ShowDiskInfoRequest(request);   /* and on screen, not only to the host */
         gLastTX = TickCount();
         gTXCount++;
         return ok;
@@ -4944,7 +6183,7 @@ msinstall_reply:
     /* Parse command */
     result = ParseCommand(request, command, &commandLength);
     if (result != kBridgeNoErr) {
-        strcpy(responseBuffer, "STATUS:-1\nSTDOUT:0\n\nSTDERR:21\nInvalid command format\n\n"); NoteErr("badreq");
+        strcpy(responseBuffer, "STATUS:-1\nSTDOUT:0\n\nSTDERR:22\nInvalid command format\n\n"); NoteErr("badreq");
         ABSend(conn, responseBuffer, strlen(responseBuffer));
         StatusMessage("Invalid command format");
 
@@ -5183,6 +6422,21 @@ static Boolean MaybeHotSwapTransport(ABConn **connP, Boolean *connectedP)
      * next HELLO, so a running link is never torn down for them. */
     gPrefs.tcpPort = np.tcpPort;
     strcpy(gPrefs.name, np.name);
+    /* CONSOLE= is adopted when the shared file's value CHANGES, not whenever it
+     * differs: a choice made in the Edit menu would otherwise be undone within
+     * NET_POLL_TICKS. Whoever changed it last wins - the menu or the file. */
+    if (np.console != gPrefsConsoleSeen) {
+        gPrefsConsoleSeen = np.console;
+        if (np.console != gPrefs.console) SetConsoleTheme(np.console, true);
+    }
+    /* FONT= the same way: adopted when the file's value changes. */
+    if (strcmp(np.font, gPrefsFontSeen) != 0 || np.fontSize != gPrefsFontSizeSeen) {
+        strcpy(gPrefsFontSeen, np.font);
+        gPrefsFontSizeSeen = np.fontSize;
+        strcpy(gPrefs.font, np.font);
+        gPrefs.fontSize = np.fontSize;
+        ApplyLogFont();
+    }
     if (np.transport == gPrefs.transport) return false;   /* NET= unchanged */
 
     /* NET= changed -> hot-swap the stack. */
@@ -5276,6 +6530,7 @@ int main(void)
     long bytesReceived;
     unsigned long hostIP;
     Boolean connected = false;
+    Boolean reqOk;
     long connectFails = 0;      /* consecutive failed dials -> drives the console hint */
 
     /* Initialize Mac Toolbox */
@@ -5311,7 +6566,14 @@ int main(void)
      * half-empty file a later save then completed without port and name. The
      * window position, its one own setting, has a file of its own. */
     (void)LoadPrefs(&gPrefs);
-    (void)LoadWinPrefs(&gPrefs);
+    /* 0.8d49-0.8d51 kept WIN= and CONSOLE= in a file of their own; merge it into
+     * the shared file once (only those two keys are touched) and delete it. */
+    if (LoadWinPrefs(&gPrefs)) {
+        if (SaveWinPrefs(&gPrefs) == noErr) DropWinFile();
+    }
+    gPrefsConsoleSeen = gPrefs.console;
+    strcpy(gPrefsFontSeen, gPrefs.font);
+    gPrefsFontSizeSeen = gPrefs.fontSize;
     /* What the last update renamed aside is not running now: remove it, so it
      * cannot be started by accident (0.8d50). */
     (void)RemoveOldBinaries();
@@ -5535,7 +6797,10 @@ int main(void)
          * QUIT / the command) and the console body itself. */
         requestBuffer[bytesReceived] = '\0';
         NoteHeap();
-        if (!ProcessRequest(conn, requestBuffer, bytesReceived)) {
+        gReqBusy = true;                     /* no typed command inside this one */
+        reqOk = ProcessRequest(conn, requestBuffer, bytesReceived);
+        gReqBusy = false;
+        if (!reqOk) {
             /* A streamed response failed mid-send: the wire is desynced. Drop
              * the link and reconnect rather than misframe every later command. */
             ABClose(conn); conn = NULL;
@@ -5547,6 +6812,7 @@ int main(void)
     }
 
     /* Cleanup */
+    if (gQuitByAE) QuitWatchdogFirst();     /* or it relaunches us mid-Shut-Down */
     if (connected) {
         ABClose(conn); conn = NULL;
     }

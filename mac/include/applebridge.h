@@ -28,6 +28,7 @@
 #define MAX_RESPONSE_LENGTH 65536          /* (legacy) — no longer stack-allocated */
 #define MAX_DYNAMIC_RESPONSE (4L*1024L*1024L) /* 4 MB cap for command stdout (heap) */
 #define MAX_FILE_BYTES (8L*1024L*1024L)    /* per-fork cap for WRITEFILE/READFILE (streamed, not buffered) */
+#define RSRC_HDR_BYTES 256L                 /* WRITEFILE writes this much of a resource fork LAST (fileio.c) */
 #define SOCKET_BACKLOG 5
 #define RESP_SCRATCH 128                   /* small fixed verb/error replies; replaces the 64 KB stack frame */
 #define AE_SCRIPT_TIMEOUT (18000L)         /* ticks (~5 min) for the 'dosc' AESend; kAEDefaultTimeout (~60 s) gave spurious -1712 on long Link/SC */
@@ -70,6 +71,8 @@
 #define PROTO_CLIPGET "CLIPGET"        /* host->daemon: read the guest TEXT scrap */
 #define PROTO_CLIPSET "CLIPSET:"       /* host->daemon: set the guest TEXT scrap */
 #define PROTO_LISTDIR "LISTDIR:"       /* host->daemon: native directory listing (no ToolServer) */
+#define PROTO_TREE    "TREE:"          /* host->daemon: folder tree, DOS TREE /A style (no ToolServer) */
+#define PROTO_TREEOPT "TREE/"          /* host->daemon: TREE with options: /F files (DOS), /D save to disk */
 #define PROTO_HELLO "HELLO:"           /* host->daemon: version negotiation + auth challenge (v0.2) */
 #define PROTO_AUTH2 "AUTH2:"           /* host->daemon: host's proof of the shared token (v0.2) */
 #define PROTO_SWAPSELF "SWAPSELF"      /* host->daemon: rename the staged '<name> new' binary over the running daemon (self-update) */
@@ -178,7 +181,8 @@ Boolean ReadFileVerb(ABConn *conn, char *request, long requestLen);
  * stream a tab-separated listing — works with NO ToolServer (unlike the MPW
  * `Files` path). One line per entry: name<TAB>type<TAB>creator<TAB>size<TAB>modSecs<CR> */
 Boolean ListDirVerb(ABConn *conn, char *request, long requestLen);
-OSErr SwapSelf(void);   /* self-update: rename '<name> new' over the running daemon */
+OSErr SwapSelf(Boolean *exchanged);   /* self-update: '<name> new' becomes the running daemon's file;
+                                        * *exchanged = contents swapped (file ID kept) vs renamed */
 short RemoveOldBinaries(void);   /* at startup: delete '<self> old', watchdog/config 'old' (0.8d50) */
 
 /* AppleTalk name lookup (nbp.c): list the entities the Chooser would show —
@@ -200,6 +204,16 @@ Boolean AfpUnmountVerb(ABConn *conn, char *request, long requestLen);
  * name<TAB>vRefNum<TAB>totalBytes<TAB>freeBytes<CR> */
 Boolean DiskInfoVerb(ABConn *conn, char *request, long requestLen);
 
+/* TREE (fileio.c): the folder tree under a path, drawn like DOS `TREE /A`
+ * (+--- / \--- / |), walked in the daemon with PBGetCatInfo — one request
+ * instead of one LISTDIR per folder. TREE:<path> = folders only, TREE/F:<path>
+ * = with files; /D also saves it as <home>TREE:<name> <date>[ F] and, past
+ * 45 s, finishes that file in the background (TreeService, from the main loop).
+ * The tree goes to the host (LF rows + a summary line); the console shows the
+ * first lines and the summary. */
+Boolean TreeVerb(ABConn *conn, char *request, long requestLen);
+void    TreeService(void);   /* main loop: carry a background TREE/D on */
+
 /* PROCLIST (fileio.c): the running processes from the Process Manager — no
  * ToolServer, no GUI, no actuation. The system's own "what is running" view is
  * the Application menu, which is a pull-down and therefore effectively
@@ -209,6 +223,8 @@ Boolean DiskInfoVerb(ABConn *conn, char *request, long requestLen);
  * `location`+`size` bound the process partition, so an A5 observed elsewhere
  * (the counter probe's LastA5) can be attributed to a NAME by containment. */
 Boolean ProcListVerb(ABConn *conn, char *request, long requestLen);
+void ColPad(char *buf, short *pos, short col);              /* console tables */
+void ColNum(char *buf, short *pos, unsigned long n, short w, char suffix);
 
 /* Monitor window visibility (main.c): the Verbose console covers the desktop,
  * which is in the way when the guest's GUI is being driven. MONITOR:0 hides it

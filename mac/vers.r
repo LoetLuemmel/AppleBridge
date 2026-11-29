@@ -6,7 +6,26 @@
  * the classic way to tell builds apart (replacing ad-hoc names like
  * "AppleBridge5"). One 'vers' file stamps the whole suite uniformly.
  *
- * This build: 0.8 development — d50 starts the memory diet by MEASURING it: STAT reports heap=,
+ * This build: 0.8 development — d55 gives the MacTCP stream a 32 KB receive buffer instead of 8 KB:
+ * a multi-megabyte WRITEFILE froze a Macintosh SE/30 every time (pointer alive, nothing else ran)
+ * under MacTCP 2.0.4, 2.0.6 and 2.1; the MacTCP Programmer's Guide recommends 16 KB or more for
+ * block transfer. With 32 KB the 4.6 MB Toast went through throttled (148 s) and at full speed (52 s).
+ * WRITEFILE also writes a resource fork's header last, so a broken transfer leaves an empty fork, not
+ * a garbage map. d54 is taken by the unmerged fix/local-tree-background (2026-11-28).
+ * d53 gives the liveness polls their own switch: Edit > Ping (Cmd-P)
+ * shows or hides PING/STAT and the hub watchdogs' PROCLIST, every 30 s, which before were "detail"
+ * lines -- so Show details also flooded the console with them (2026-11-23).
+ * d52 makes the Verbose console cheap on a slow Mac: it appends the
+ * new lines in their own style instead of rebuilding and restyling the whole field after every
+ * command, which cost a 33 MHz PowerBook Duo up to 7.8 s per command (2026-11-22).
+ * d51 makes the clipboard work in both directions while another
+ * application is in front: CLIPGET takes the front for an instant, as CLIPSET already did, so it
+ * reads the front application's scrap instead of the daemon's own (empty) layer, and a successful
+ * CLIPSET no longer counts an error (an unbraced else ran NoteErr every time). The front round trip
+ * now answers update/activate events while it waits -- swallowed, they stalled the switch back to
+ * the Finder (never on 7.0, 10-12 s on the Duo) -- and waits by time, not by iterations. Found while
+ * measuring the System 7 floor: 7.0 and 7.0.1 with MacTCP 2.0.6 (2026-11-22).
+ * d50 starts the memory diet by MEASURING it: STAT reports heap=,
  * heapfree= and heaplow= (the lowest free heap seen where the big buffers are live), and STAT
  * runs in its own function (its larger buffers tipped ProcessRequest over the 32 KB frame).
  * Screenshot buffers and ToolServer replies come from temporary memory (1,000 K instead of
@@ -132,16 +151,16 @@
 
 resource 'vers' (1) {
     0x00, 0x80,          /* 0.8.0 in BCD: major=0, minor=8, bugfix=0 */
-    development, 0x50,   /* development stage, non-release revision 50 (BCD) */
+    development, 0x55,   /* development stage, non-release revision 55 (BCD) */
     verUS,
-    "0.8d50",            /* short version -> Finder "Version" column + Get Info */
-    "AppleBridge 0.8d50 - heap watermark"  /* long -> Get Info */
+    "0.8d55",            /* short version -> Finder "Version" column + Get Info */
+    "AppleBridge 0.8d55 - MacTCP 32 KB receive buffer"  /* long -> Get Info */
 };
 
 resource 'vers' (2) {
     0x00, 0x80,
-    development, 0x50,
+    development, 0x55,
     verUS,
-    "0.8d50",
+    "0.8d55",
     "AppleBridge"        /* the shared/suite version line */
 };
