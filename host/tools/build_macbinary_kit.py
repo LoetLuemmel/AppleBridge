@@ -44,9 +44,28 @@ def finish(h):
     h[124:126] = crc(bytes(h[:124])).to_bytes(2, "big")
 
 
+def has_bndl(b):
+    """True when the MacBinary's resource fork holds a 'BNDL' (walks the resource map's type list)."""
+    dlen = int.from_bytes(b[83:87], "big"); rlen = int.from_bytes(b[87:91], "big")
+    if rlen < 16:
+        return False
+    r = 128 + ((dlen + 127) // 128) * 128
+    fork = bytes(b[r:r + rlen])
+    m = int.from_bytes(fork[4:8], "big")
+    tl = m + int.from_bytes(fork[m + 24:m + 26], "big")
+    n = int.from_bytes(fork[tl:tl + 2], "big", signed=True) + 1
+    return any(fork[tl + 2 + 8 * i:tl + 6 + 8 * i] == b"BNDL" for i in range(max(n, 0)))
+
+
 def rename(src, name, dst):
-    """Same forks and Finder info; the shipping NAME and today's dates."""
+    """Same forks and Finder info; the shipping NAME and today's dates.
+
+    Plus the bundle bit (2026-11-30): mac_get_file carries no Finder flags, so a program with a 'BNDL' gets
+    hasBundle and loses hasBeenInited here - else it shows the generic icon (same fix as build_release_kit.py).
+    """
     b = bytearray(open(src, "rb").read())
+    if has_bndl(b):
+        b[73] = (b[73] | 0x20) & ~0x01 & 0xFF
     nb = name.encode("mac_roman")
     b[1] = len(nb); b[2:65] = nb + bytes(63 - len(nb))
     h = b[:128]; finish(h); b[:128] = h
