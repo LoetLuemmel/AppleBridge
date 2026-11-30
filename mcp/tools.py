@@ -2494,7 +2494,13 @@ def _host_input_error(e) -> Dict[str, Any]:
     Every one of these means a gesture did NOT happen — which is the point: the
     alternative is a click landing in some other application.
     """
-    return {"success": False, "error": str(e)}
+    r = {"success": False, "error": str(e)}
+    if isinstance(e, guest_input.OperatorStop):
+        # The operator pressed Esc on the host keyboard (2026-11-30): not a
+        # failure to retry, a person taking the mouse back.
+        r["operator_stop"] = True
+        r["hint"] = "the operator pressed Esc — do not retry; ask what they want"
+    return r
 
 
 def mac_host_click(x: int, y: int, count: int = 1,
