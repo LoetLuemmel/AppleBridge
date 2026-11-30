@@ -169,6 +169,31 @@ def test_menu_refuses_an_off_screen_item():
     assert not [c for c in CALLS if c[0] == "cliclick"]
 
 
+def test_menu_via_waypoints_travel_inside_the_one_gesture():
+    # 2026-11-30: a straight drag to a submenu item crosses other parent rows.
+    setup()
+    r = tools.mac_host_menu(18, 9, 70, 112, via=[[40, 50], [60, 50]])
+    assert r["success"] is True and r["waypoints"] == [[40, 50], [60, 50]]
+    args = last_cliclick()
+    assert len([c for c in CALLS if c[0] == "cliclick"]) == 1
+    assert args.index("dd:623,141") < args.index("m:645,182") < args.index("m:665,182") \
+        < args.index("du:675,244")
+
+
+def test_menu_refuses_an_off_screen_waypoint():
+    setup()
+    r = tools.mac_host_menu(18, 9, 70, 112, via=[[40, 9999]])
+    assert r["success"] is False and "outside" in r["error"]
+    assert not [c for c in CALLS if c[0] == "cliclick"]
+
+
+def test_menu_refuses_a_malformed_waypoint():
+    setup()
+    r = tools.mac_host_menu(18, 9, 70, 112, via=[[40]])
+    assert r["success"] is False
+    assert not [c for c in CALLS if c[0] == "cliclick"]
+
+
 # --- mac_host_screenshot ----------------------------------------------------
 def test_screenshot_returns_the_shape_the_server_renders_as_an_image():
     setup()

@@ -172,20 +172,49 @@ def build_click(host_pt, count=1, hold=None):
     return args + up
 
 
-def build_menu_gesture(title_pt, item_pt):
+# A submenu is not drawn until the pointer RESTS on its parent item, so each
+# --via waypoint gets a dwell long enough for MenuSelect to open it (400 ms opened
+# Photoshop 3.0's Filter submenus on 2026-11-30). Capped so a held-open menu stays
+# well inside the daemon heartbeat.
+VIA_DWELL_MS = 400
+MAX_VIA = 4
+
+
+def parse_point(text):
+    """'gx,gy' -> tuple of two ints."""
+    parts = [p.strip() for p in (text or "").split(",")]
+    if len(parts) != 2 or not all(p.lstrip("-").isdigit() for p in parts):
+        raise InputError(f"--via wants 'gx,gy', got {text!r}")
+    return (int(parts[0]), int(parts[1]))
+
+
+def build_menu_gesture(title_pt, item_pt, via=None):
     """cliclick args for a full menu pull-down in ONE invocation.
 
     Press on the title, drag to the item, release. Split across invocations the
     menu stays open between them, and a menu that stays open blocks the guest's
     event loop — which starves the background daemon and drops the bridge.
+
+    `via` is a list of points the pointer rests on, in order, between the title
+    and the item — the path into a HIERARCHICAL submenu. A straight drag to a
+    submenu item crosses other parent rows and opens THEIR submenus (2026-11-30:
+    Filter -> Verzerrungsfilter -> Strudel would have passed over Videofilter).
     """
     tx, ty = title_pt
     ix, iy = item_pt
+    via = list(via or [])
+    if len(via) > MAX_VIA:
+        raise InputError(f"at most {MAX_VIA} --via points, got {len(via)}")
     # demo mode (2026-10-24): a GLIDING drag straight from the title to the item crossed the neighbouring title while still
     # in the menu bar and opened THAT menu (Apple menu -> File -> New). Go straight down into the open menu first, then across.
-    down_first = ["m:%d,%d" % (tx, iy), "w:150"] if demo_easing() and ix != tx else []
+    first_y = via[0][1] if via else iy
+    first_x = via[0][0] if via else ix
+    down_first = ["m:%d,%d" % (tx, first_y), "w:150"] if demo_easing() and first_x != tx else []
+    path = []
+    for vx, vy in via:
+        path += ["m:%d,%d" % (vx, vy), "w:%d" % VIA_DWELL_MS]
     return ["m:%d,%d" % (tx, ty), "w:150",
-            "dd:%d,%d" % (tx, ty), "w:400"] + down_first + [
+            "dd:%d,%d" % (tx, ty), "w:400"] + down_first + path + [
             "m:%d,%d" % (ix, iy), "w:250",
             "du:%d,%d" % (ix, iy)]
 
@@ -429,9 +458,13 @@ def cmd_menu(args):
         g = s.geometry()
         check_in_bounds(args.title_x, args.title_y, g["guest_size"])
         check_in_bounds(args.item_x, args.item_y, g["guest_size"])
+        via = [parse_point(v) for v in (args.via or [])]
+        for vx, vy in via:
+            check_in_bounds(vx, vy, g["guest_size"])
         title = guest_to_host(g["origin"], g["title_h"], args.title_x, args.title_y)
         item = guest_to_host(g["origin"], g["title_h"], args.item_x, args.item_y)
-        s.cliclick(build_menu_gesture(title, item))
+        hvia = [guest_to_host(g["origin"], g["title_h"], vx, vy) for vx, vy in via]
+        s.cliclick(build_menu_gesture(title, item, hvia))
     return 0
 
 
@@ -622,6 +655,10 @@ def main(argv=None):
     mn = sub.add_parser("menu")
     for name in ("title_x", "title_y", "item_x", "item_y"):
         mn.add_argument(name, type=int)
+    mn.add_argument("--via", action="append", metavar="GX,GY",
+                    help="rest on this guest point before the item (repeatable, in "
+                         "order) — the path into a submenu: the parent item, then a "
+                         "point inside the submenu on the parent's row")
     mn.set_defaults(func=cmd_menu)
 
     fr = sub.add_parser("front", help="hand focus back to an application")
