@@ -46,6 +46,18 @@ alias resolves. Measured on the Duo (real 68030, System 7.1): `Swapped`, dates s
 the new binary up after the reboot. A guest started through the watchdog (which
 launches by path) was never affected.
 
+**The bundle bit (0.8d58, 2026-11-30).** `FSpExchangeFiles` swaps the forks and the
+modification dates, **not the Finder info** — that stays with the name. `WRITEFILE`
+sets no Finder flags on the staged file either. So a daemon updated over an icon-less
+one kept the old file's flags: no bundle bit, and the Finder showed the generic icon
+although the new binary carries a `BNDL` (dev2019, 0.8d57). Since 0.8d58, `SwapSelf`
+checks the staged binary for a `'BNDL'` before the swap and afterwards sets (or clears)
+`hasBundle` on the file under the daemon's name, clearing `hasBeenInited` so the
+Finder reads the bundle again. Both paths (exchange and rename) do it. Measured on
+dev2019: bundle bit cleared by hand on the installed 0.8d58, `mac_update_daemon` →
+`avBstclinmwod` (bundle set, inited cleared). The fix runs in the daemon doing the
+swap, so the update *to* 0.8d58 still needs a `SetFile -a B` once.
+
 **Stage next to the RUNNING file.** `SWAPSELF` looks for `<name> new` beside the file
 the process was launched from, which need not be `HOME=` (on `odroid-c2` an alias ran a
 copy in another folder). A `-43` means it found nothing there — the binary was staged
