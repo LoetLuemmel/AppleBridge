@@ -533,6 +533,43 @@ def test_the_drag_and_the_dwell_stay_in_one_invocation():
     assert any(a == "m:1500,220" for a in downs[0][1]), downs[0][1]
 
 
+# --- --via: the path into a hierarchical submenu (2026-11-30) ----------------
+def test_menu_via_rests_on_each_waypoint_in_order_inside_one_gesture():
+    args = gi.build_menu_gesture((10, 20), (500, 200), [(300, 140), (480, 140)])
+    press, release = args.index("dd:10,20"), args.index("du:500,200")
+    a, b = args.index("m:300,140"), args.index("m:480,140")
+    assert press < a < b < args.index("m:500,200") < release
+    # each waypoint is followed by a dwell: a submenu opens only on a RESTING pointer
+    assert args[a + 1] == "w:%d" % gi.VIA_DWELL_MS
+    assert args[b + 1] == "w:%d" % gi.VIA_DWELL_MS
+
+
+def test_menu_without_via_is_unchanged():
+    assert gi.build_menu_gesture((1, 2), (3, 4)) == gi.build_menu_gesture((1, 2), (3, 4), [])
+
+
+def test_menu_via_is_capped_so_the_menu_cannot_be_held_open_for_long():
+    try:
+        gi.build_menu_gesture((1, 2), (3, 4), [(5, 6)] * (gi.MAX_VIA + 1))
+    except gi.InputError:
+        pass
+    else:
+        raise AssertionError("too many waypoints must be refused")
+    waits = [int(a[2:]) for a in gi.build_menu_gesture((1, 2), (3, 4), [(5, 6)] * gi.MAX_VIA)
+             if a.startswith("w:")]
+    assert sum(waits) < 3000
+
+
+def test_parse_point():
+    assert gi.parse_point("340,139") == (340, 139)
+    for bad in ("340", "a,b", "1,2,3", ""):
+        try:
+            gi.parse_point(bad)
+        except gi.InputError:
+            continue
+        raise AssertionError(bad)
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

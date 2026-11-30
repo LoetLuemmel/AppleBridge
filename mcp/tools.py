@@ -629,10 +629,20 @@ loop, which starves the background daemon and drops the bridge for ~30 s. So
 the item's position must be known BEFORE the call (from an earlier capture of
 that menu, or the app's known layout).
 
-LOCAL emulator only. Refuses if either point is off-screen.""",
+SUBMENUS: pass `via`, the points the pointer rests on between title and item,
+in order — typically the parent item, then a point inside the submenu on the
+parent's row. A straight drag to a submenu item crosses other parent rows and
+opens THEIR submenus. Read the submenu's layout first with
+`host/guest_input.py menushot <title_x> <title_y> --over <parent>`.
+
+LOCAL emulator only. Refuses if any point is off-screen.""",
         "inputSchema": {
             "type": "object",
             "properties": {
+                "via": {"type": "array", "maxItems": 4,
+                        "items": {"type": "array", "items": {"type": "integer"},
+                                  "minItems": 2, "maxItems": 2},
+                        "description": "Waypoints [[x, y], ...] in guest coordinates, rested on in order before the item (~400 ms each) — the path into a submenu, e.g. [[340,139],[490,139]]"},
                 "title_x": {"type": "integer", "description": "Guest X of the menu title in the menu bar"},
                 "title_y": {"type": "integer", "description": "Guest Y of the menu title (~9 for the menu bar)"},
                 "item_x": {"type": "integer", "description": "Guest X inside the dropped-down item"},
@@ -2509,8 +2519,12 @@ def mac_host_click(x: int, y: int, count: int = 1,
 
 def mac_host_menu(title_x: int, title_y: int,
                   item_x: int, item_y: int,
-                  keep_front: bool = False) -> Dict[str, Any]:
+                  keep_front: bool = False,
+                  via: Optional[list] = None) -> Dict[str, Any]:
     """Pull down a menu with the REAL mouse: press on the title, release on the item.
+
+    `via` lists guest points rested on in order before the item — the path
+    into a hierarchical submenu.
 
     Issued as ONE gesture on purpose. A menu left open blocks the guest's event
     loop, which starves the background daemon and drops the bridge for ~30 s —
@@ -2521,14 +2535,26 @@ def mac_host_menu(title_x: int, title_y: int,
             g = s.geometry()
             guest_input.check_in_bounds(int(title_x), int(title_y), g["guest_size"])
             guest_input.check_in_bounds(int(item_x), int(item_y), g["guest_size"])
+            pts = []
+            for p in (via or []):
+                if not isinstance(p, (list, tuple)) or len(p) != 2:
+                    raise guest_input.InputError(f"via point must be [x, y], got {p!r}")
+                pts.append((int(p[0]), int(p[1])))
+            for vx, vy in pts:
+                guest_input.check_in_bounds(vx, vy, g["guest_size"])
             title = guest_input.guest_to_host(g["origin"], g["title_h"],
                                               int(title_x), int(title_y))
             item = guest_input.guest_to_host(g["origin"], g["title_h"],
                                              int(item_x), int(item_y))
-            s.cliclick(guest_input.build_menu_gesture(title, item))
-        return {"success": True, "title": [int(title_x), int(title_y)],
-                "item": [int(item_x), int(item_y)],
-                "kept_front": bool(keep_front)}
+            hvia = [guest_input.guest_to_host(g["origin"], g["title_h"], vx, vy)
+                    for vx, vy in pts]
+            s.cliclick(guest_input.build_menu_gesture(title, item, hvia))
+        r = {"success": True, "title": [int(title_x), int(title_y)],
+             "item": [int(item_x), int(item_y)],
+             "kept_front": bool(keep_front)}
+        if pts:
+            r["waypoints"] = [list(p) for p in pts]
+        return r
     except guest_input.InputError as e:
         return _host_input_error(e)
 
