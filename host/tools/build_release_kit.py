@@ -16,6 +16,7 @@ AppleBridge, AppleBridgeConfig, AppleBridgeInstaller, AppleBridgeWatchdog. Needs
 import calendar, os, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import install_bridge as ib
+import kit_icon
 KIT = os.path.expanduser(os.environ.get("APPLEBRIDGE_KIT_SOURCE", "~/.applebridge/s7floor/kit"))
 if len(sys.argv) != 2:
     sys.exit(__doc__)
@@ -64,6 +65,8 @@ stage = tempfile.mkdtemp()
 items = []
 for leaf in ("ABJournalDRVR", "AppleBridge", "AppleBridgeConfig", "AppleBridgeInstaller", "AppleBridgeWatchdog"):
     p = os.path.join(stage, leaf + ".bin"); rewrap(os.path.join(KIT, leaf + ".bin"), leaf, p); items.append(p)
+icon = os.path.join(stage, "icon.bin")
+open(icon, "wb").write(kit_icon.icon_file_macbinary())                  # the volume's own icon (kit_icon)
 prefs = os.path.join(stage, "prefs.txt")
 open(prefs, "wb").write(ib.guest_prefs_text(ib.GUEST_ROUTER, net="OT").encode("mac_roman"))   # LF on purpose (R20)
 open(out, "wb").write(b"\0" * (2 * 1024 * 1024))
@@ -75,6 +78,11 @@ try:
         run("hcopy", "-m", p, ":")
     run("hcopy", "-r", prefs, ":AppleBridge Prefs")          # raw: no LF->CR conversion
     run("hattrib", "-t", "TEXT", "-c", "ttxt", ":AppleBridge Prefs")
+    run("hcopy", "-m", icon, ":")
     print(run("hls", "-la", ":"))
 finally:
     run("humount")
+img = kit_icon.root_custom_icon(open(out, "rb").read(), ib.KIT_VOLUME)
+if img is None:
+    sys.exit("kit built, but its root folder was not found to set the custom-icon flag")
+open(out, "wb").write(img)

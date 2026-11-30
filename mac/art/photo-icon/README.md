@@ -21,3 +21,17 @@ and the 24 colour pixels only the hand mask covers are filled navy (bridge) or d
 
 Test an icon in the real Finder before committing it: Rez the `.r` into a file, `SetFile -a C`, move it to
 the Desktop Folder, and judge it there, next to the other icons.
+
+## Publication material
+
+```sh
+# the composite at 1024 x 1024 (transparent + on white); CLEAN=0 keeps the 32 px bridge layer as is
+uv run --with pillow --with numpy --with scipy python photo_hires.py \
+  Se30_Danamania_CC-BY-SA-2.5.jpg haer_bay_bridge_tower_PD.jpg out_pub/ 1024
+# the shipped icons from mac/AppleBridge_icon.r, pixel for pixel (nearest neighbour, mask = transparency)
+uv run --with pillow python pixel_renders.py out_pub/
+```
+
+`AppleBridge.icns` (16-1024 px) was made from the 1024 px composite with `iconutil`. 1024 px is the
+honest ceiling: the bridge's source crop is 653 px wide. All of it is CC BY-SA 2.5 (ATTRIBUTION.md).
+Published with downloads: https://pit.390er.de/applebridge/applebridge-photographic-icon-se30-bay-bridge/

@@ -22,6 +22,7 @@ Used for 0.8d52 (2026-11-22): decoded with StuffIt Expander on System 7.0, 7.5.0
 import calendar, os, shutil, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import install_bridge as ib
+import kit_icon
 
 LEAVES = ("ABJournalDRVR", "AppleBridge", "AppleBridgeConfig", "AppleBridgeInstaller", "AppleBridgeWatchdog")
 GUIDE = "https://github.com/LoetLuemmel/AppleBridge#quick-start"
@@ -118,9 +119,17 @@ def main():
         for f in sorted(os.listdir(folder)):
             if f.endswith(".bin"):
                 run("hcopy", "-m", os.path.join(folder, f), ":")
+        icon = os.path.join(out, ".kit-icon.bin")              # the volume's own icon (kit_icon)
+        open(icon, "wb").write(kit_icon.icon_file_macbinary())
+        run("hcopy", "-m", icon, ":")
+        os.remove(icon)
         listing = run("hls", "-l", ":")
     finally:
         run("humount")
+    patched = kit_icon.root_custom_icon(open(img, "rb").read(), f"AppleBridge {version}")
+    if patched is None:
+        sys.exit("disk image built, but its root folder was not found to set the custom-icon flag")
+    open(img, "wb").write(patched)
     data_file(f"AppleBridge-{version}.img", open(img, "rb").read(), b"rohd", b"ddsk", img + ".bin")
 
     print(listing)
