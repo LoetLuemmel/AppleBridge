@@ -777,7 +777,7 @@ def test_the_payload_is_copied_onto_the_new_volume_as_macbinary():
     io = KitIO()
     io.build()
     inbound = [c for c in io.argv_for("hcopy") if c[-1] == ":"]
-    assert len(inbound) == 6, f"expected 5 payload files + prefs, got {len(inbound)}"
+    assert len(inbound) == 7, f"expected 5 payload files + prefs + the volume icon, got {len(inbound)}"
     assert all("-m" in c for c in inbound)
 
 

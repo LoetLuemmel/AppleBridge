@@ -74,6 +74,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bridge_doctor                                   # noqa: E402  (path first)
 import host_config                                     # noqa: E402
 import macbinary                                       # noqa: E402
+import kit_icon                                        # noqa: E402  (the kit volume's icon)
 import emulator_prefs as emu_prefs                     # noqa: E402  (WHICH prefs file)
 import platform_seam                                   # noqa: E402  (what differs per host OS)
 
@@ -1366,6 +1367,9 @@ def export_guest_kit(dest, host_ip, probes, run=None, exists=None,
             name="AppleBridge Prefs", type_="TEXT", creator="ttxt"))
         staged.append(("AppleBridge Prefs", prefs_blob))
 
+        icon_blob = os.path.join(staging, "kit-icon.bin")
+        write_bytes(icon_blob, kit_icon.icon_file_macbinary())
+
         # --- 3. make the volume ---------------------------------------------
         payload = sum(len(read_bytes(p)) for _, p in staged)
         size = kit_image_size(payload)
@@ -1383,9 +1387,16 @@ def export_guest_kit(dest, host_ip, probes, run=None, exists=None,
         try:
             for _, blob in staged:
                 run(["hcopy", "-m", blob, ":"])
+            run(["hcopy", "-m", icon_blob, ":"])
             listing = run(["hls", ":"])
         finally:
             run(["humount"])
+        # The volume's own icon (kit_icon): hfsutils cannot set a folder's Finder flags, so the
+        # root folder's kHasCustomIcon is patched into the unmounted image. A kit without it still
+        # installs - it only looks like a blank disk - so a miss is reported, not fatal.
+        patched = kit_icon.root_custom_icon(read_bytes(image_path), KIT_VOLUME)
+        if patched is not None:
+            write_bytes(image_path, patched)
     finally:
         if own_staging:
             shutil.rmtree(staging, ignore_errors=True)

@@ -583,7 +583,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d58 ("keeps its icon") — the version the
+**Current daemon:** 0.8d59 ("a photographic icon") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect
@@ -609,12 +609,16 @@ and real hardware — a Macintosh SE/30 over RS-422 and a PowerBook Duo 230 (Sys
 **Technologies:** Open Transport / MacTCP / serial, MCP, Apple Events, MPW, System 7
 **Platform:** Basilisk II or SheepShaver on macOS — and real 68k hardware
 
+**Daemon icon:** the Macintosh SE/30 in it is adapted from "Se30.jpg" by Danamania (Wikimedia Commons,
+CC BY-SA 2.5); the Bay Bridge tower from a public-domain HAER photograph (Library of Congress). The icon
+artwork is therefore CC BY-SA 2.5 — see [mac/art/photo-icon/ATTRIBUTION.md](mac/art/photo-icon/ATTRIBUTION.md).
+
 **"Connecting classic Mac to the future"** ✨
 
 ## License
 
 [MIT](LICENSE) — © 2026 Pit Förster. The licence covers **this project's own
-source code**.
+source code**. The daemon's icon artwork is CC BY-SA 2.5 (see *Credits*).
 
 **Read the warranty disclaimer, it is not boilerplate here.** This software
 writes into emulator disk images, patches a system trap globally, and installs
