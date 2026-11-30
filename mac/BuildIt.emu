@@ -16,4 +16,5 @@ Set LIBS 'MeinMac:Interfaces&Libraries:Libraries:'
 ILink -model far -o :bin:AppleBridge.new :obj:main.c.o :obj:transport.c.o :obj:transport_ot.c.o :obj:transport_mactcp.c.o :obj:transport_serial.c.o :obj:protocol.c.o :obj:command.c.o :obj:screenshot.c.o :obj:fileio.c.o :obj:events.c.o :obj:utils.c.o :obj:mystring.c.o :obj:prefs.c.o :obj:auth.c.o :obj:nbp.c.o :obj:afp.c.o "{LIBS}CLibraries:StdCLib.o" "{LIBS}Libraries:OpenTransport.o" "{LIBS}Libraries:OpenTransportApp.o" "{LIBS}Libraries:OpenTptInet.o" "{LIBS}Libraries:Interface.o" "{LIBS}Libraries:MacRuntime.o"
 Rez AppleBridge_res.r -a -o :bin:AppleBridge.new
 Rez vers.r -a -o :bin:AppleBridge.new
-SetFile -t APPL -c 'ABrg' :bin:AppleBridge.new
+Rez AppleBridge_icon.r -a -o :bin:AppleBridge.new
+SetFile -t APPL -c 'ABrg' -a B :bin:AppleBridge.new
