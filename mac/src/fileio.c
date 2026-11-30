@@ -1143,7 +1143,49 @@ static OSErr MakeSibling(const FSSpec *base, const char *suffix, FSSpec *out)
  * and keeps each name with its file ID; it works on open files and updates
  * their FCBs, so the running process keeps reading its own code.
  * The backup "<selfName> old" is removed by RemoveOldBinaries at the next start.
+ *
+ * Finder flags (0.8d58): FSpExchangeFiles swaps the forks and the modification
+ * dates, NOT the Finder info - that stays with the name. And WRITEFILE never sets
+ * Finder flags on the staged file either. So the swapped-in daemon kept the old
+ * file's flags: a bundle-less old daemon gave the new one no bundle bit, and the
+ * Finder showed the generic icon although the new binary carries a BNDL
+ * (dev2019, 0.8d57, 2026-11-30). Now: look for a 'BNDL' in the staged binary
+ * BEFORE the swap, and afterwards set (or clear) hasBundle on the file under the
+ * daemon's name, clearing hasBeenInited so the Finder reads the bundle again.
+ * Both paths - exchange and rename - end in the same FixBundleFlag.
  */
+static Boolean HasBundleResource(const FSSpec *spec)
+{
+    short   saved = CurResFile();
+    short   ref;
+    Boolean has = false;
+
+    SetResLoad(false);                          /* count only, load nothing */
+    ref = FSpOpenResFile(spec, fsRdPerm);
+    SetResLoad(true);
+    if (ref != -1) {
+        UseResFile(ref);
+        has = (Count1Resources('BNDL') > 0);
+        CloseResFile(ref);
+    }
+    UseResFile(saved);
+    return has;
+}
+
+#define kABHasBundle     0x2000
+#define kABHasBeenInited 0x0100
+
+static void FixBundleFlag(const FSSpec *spec, Boolean bundle)
+{
+    FInfo fi;
+
+    if (FSpGetFInfo(spec, &fi) != noErr) return;
+    if (bundle) fi.fdFlags |= kABHasBundle;
+    else        fi.fdFlags &= ~kABHasBundle;
+    fi.fdFlags &= ~kABHasBeenInited;
+    (void)FSpSetFInfo(spec, &fi);               /* catalog only: fine on an open file */
+}
+
 OSErr SwapSelf(Boolean *exchanged)
 {
     ProcessSerialNumber psn;
@@ -1152,6 +1194,7 @@ OSErr SwapSelf(Boolean *exchanged)
     Str255              selfName;
     FInfo               fi;
     OSErr               err;
+    Boolean             bundle;
 
     *exchanged = false;
 
@@ -1172,6 +1215,7 @@ OSErr SwapSelf(Boolean *exchanged)
 
     /* 2. the staged binary must be present (host put it there first) */
     if (FSpGetFInfo(&staged, &fi) != noErr) return fnfErr;
+    bundle = HasBundleResource(&staged);        /* before the swap: staged is closed */
 
     /* 3. clear a stale backup (not the running file -> deletable) */
     FSpDelete(&backup);                         /* ignore error if absent */
@@ -1180,6 +1224,7 @@ OSErr SwapSelf(Boolean *exchanged)
     if (FSpExchangeFiles(&staged, &self) == noErr) {
         *exchanged = true;
         (void)FSpRename(&staged, backup.name);  /* the old binary, as backup */
+        FixBundleFlag(&self, bundle);
         return noErr;
     }
 
@@ -1191,6 +1236,7 @@ OSErr SwapSelf(Boolean *exchanged)
         FSpRename(&backup, self.name);
         return err;
     }
+    FixBundleFlag(&self, bundle);               /* self's spec now names the new file */
     return noErr;
 }
 
