@@ -45,6 +45,8 @@ printf 'AFPMOUNT:*:<srv>:<vol>:<user>:<pw>:2\n\n' | nc localhost 9001  # clearte
 - A verb with no host route is **not** an error: it falls through to ToolServer, which swallows it and answers `STATUS:0` with empty output. If a new verb "works but does nothing", check `host_server.py`'s dispatch first — and read `mac_verbose_log`, where `initAE / found=TS / send=0` gives it away.
 
 ## Driving the guest's real mouse (local emulator only)
+**The operator's stop key: Esc on the host keyboard** (2026-11-30). While a `guest_input.Session` is open, a thread polls Esc every 20 ms (`CGEventSourceKeyState`, no event tap); a press cuts the running `cliclick` off, releases the button and the modifiers where the pointer is, and raises `OperatorStop` — the MCP tools return `operator_stop: true`. **Do not retry after a stop: ask the operator.** Measured live: stopped 0.35 s after a real Esc. A synthetic Esc (System Events `key code 53`) does NOT trigger it. Esc also reaches the front app (the guest). Off: `APPLEBRIDGE_ESC_STOP=0`; inert for a remote guest and a dry run.
+
 Menus, Standard File lists and other **modal tracking loops poll the hardware pointer**, so synthetic `mac_click` never reaches them. Use **`host/guest_input.py`**, which takes **guest** coordinates (what a screenshot shows) and handles the host mapping itself:
 
 ```bash

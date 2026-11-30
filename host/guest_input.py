@@ -51,6 +51,8 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 
 EMULATORS = ("BasiliskII", "SheepShaver")
 try:                                   # WHICH emulator's prefs (SheepShaver has its own)
@@ -66,6 +68,15 @@ FALLBACK_TITLE_H = 28
 
 class InputError(Exception):
     """A refusal to act — never a partially-executed gesture."""
+
+
+class OperatorStop(InputError):
+    """The operator pressed Esc: the gesture was cut off and the button released.
+
+    Unlike every other InputError this one can follow a PARTIAL gesture — that is
+    its purpose. The caller must not retry on its own: the person at the machine
+    wants the mouse back, so report it and ask.
+    """
 
 
 # --------------------------------------------------------------------------
@@ -325,6 +336,111 @@ def front_and_geometry(app):
         'end tell'))
 
 
+# --------------------------------------------------------------------------
+# the operator's stop key (2026-11-30)
+# --------------------------------------------------------------------------
+# Esc on the HOST keyboard stops the real mouse. The operator asked for a way to
+# interrupt a run without wrestling the pointer (it happened twice in one day:
+# a painting run and a ClarisWorks count both went wrong because the operator
+# reached for the mouse mid-gesture). Measured before building it: polling
+# CGEventSourceKeyState every 20 ms saw 4/4 presses, with the Terminal AND with
+# BasiliskII in front; no event tap, so no new permission prompt where the
+# terminal already holds Input Monitoring. The poll costs nothing the guest can
+# notice. Esc still reaches the front app too (with Basilisk in front, the
+# guest gets it) — it is a stop, not an invisible one.
+#
+# The watch runs for the life of a Session, so a script that keeps one Session
+# for many gestures (painting, toggling) is covered between gestures as well.
+# Local emulator only: a remote guest's keyboard is on another machine.
+# APPLEBRIDGE_ESC_STOP=0 switches it off.
+ESC_KEYCODE = 53
+ESC_POLL_S = 0.02
+RELEASE_ALL = ["du:.", "ku:cmd,alt,shift,ctrl"]   # button up where the pointer IS, modifiers up
+
+
+def _esc_reader():
+    """-> a callable returning True while Esc is down, or None where unavailable."""
+    if os.environ.get("APPLEBRIDGE_ESC_STOP", "1") == "0" or sys.platform != "darwin":
+        return None
+    try:
+        import ctypes
+        import ctypes.util
+        cg = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreGraphics"))
+        fn = cg.CGEventSourceKeyState
+        fn.argtypes = [ctypes.c_int32, ctypes.c_uint16]
+        fn.restype = ctypes.c_bool
+    except Exception:                      # noqa: BLE001  (no CoreGraphics: no stop key, never a crash)
+        return None
+    return lambda: bool(fn(0, ESC_KEYCODE))  # 0 = kCGEventSourceStateCombinedSessionState
+
+
+class EscWatch:
+    """Latches an Esc PRESS (up -> down) seen while it runs.
+
+    Edge-triggered: a key already held when the watch starts does not count, so
+    an Esc the operator is still releasing from an earlier moment cannot stop
+    the next gesture before it begins.
+    """
+
+    def __init__(self, reader=None, poll_s=ESC_POLL_S):
+        self.reader = reader
+        self.poll_s = poll_s
+        self.pressed = threading.Event()
+        self._halt = threading.Event()
+        self._thread = None
+
+    def start(self):
+        if self.reader is None or self._thread is not None:
+            return self
+        self._thread = threading.Thread(target=self._loop, name="esc-watch", daemon=True)
+        self._thread.start()
+        return self
+
+    def _loop(self):
+        was_down = self.reader()
+        while not self._halt.is_set():
+            down = self.reader()
+            if down and not was_down:
+                self.pressed.set()
+            was_down = down
+            self._halt.wait(self.poll_s)
+
+    def stop(self):
+        self._halt.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1)
+            self._thread = None
+
+
+def run_stoppable(argv, watch, timeout=None, release=None, popen=subprocess.Popen):
+    """Run one cliclick invocation, cutting it off if the operator presses Esc.
+
+    On a stop: kill it, run `release` (button and modifiers up), raise OperatorStop.
+    """
+    p = popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    t0 = time.monotonic()
+    while True:
+        try:
+            out, err = p.communicate(timeout=ESC_POLL_S)
+            break
+        except subprocess.TimeoutExpired:
+            pass
+        if watch.pressed.is_set():
+            p.kill()
+            p.communicate()
+            if release:
+                subprocess.run(release, capture_output=True, text=True, timeout=STEP_TIMEOUT)
+            raise OperatorStop("stopped by the operator (Esc) — gesture cut off, mouse button "
+                               "and modifiers released; ask before driving the mouse again")
+        if timeout is not None and time.monotonic() - t0 > timeout:
+            p.kill()
+            p.communicate()
+            raise InputError(f"{argv[0]} did not finish within {timeout}s")
+    if p.returncode != 0:
+        raise InputError(f"{argv[0]} failed: {(err or out).strip()}")
+    return (out or "").strip()
+
+
 class Session:
     """Geometry + focus handling for one gesture.
 
@@ -349,6 +465,8 @@ class Session:
         self.keep_front = keep_front
         self.previous_front = None
         self._geom = None
+        # the operator's stop key; inert for a dry run and for a remote guest
+        self.esc = EscWatch(None if (dry_run or guest_remote.active()) else _esc_reader())
 
     def guest_size(self):
         if guest_remote.active():               # the guest's own machine has its prefs, not this one
@@ -385,6 +503,14 @@ class Session:
         return self._geom
 
     def __enter__(self):
+        self.esc.start()
+        try:
+            return self._enter()
+        except BaseException:
+            self.esc.stop()
+            raise
+
+    def _enter(self):
         # One osascript for both questions; see front_and_geometry().
         front, rect = front_and_geometry(self.app)
         self._cache_geometry(*rect)
@@ -401,16 +527,25 @@ class Session:
         return self
 
     def __exit__(self, *exc):
+        self.esc.stop()
         if self.previous_front and not self.dry_run and not self.keep_front:
             _osascript('tell application "System Events" to set frontmost of '
                        f'process "{self.previous_front}" to true')
         return False
 
-    def cliclick(self, args, timeout=None):
+    def cliclick(self, args, timeout=None, stoppable=True):
+        """`stoppable=False` for a step that must run even after Esc — a release."""
         if self.dry_run:
             print("cliclick " + " ".join(args))
             return ""
-        return _run(["cliclick"] + demo_easing() + args, timeout=timeout)
+        argv = ["cliclick"] + demo_easing() + args
+        if not stoppable or self.esc.reader is None:
+            return _run(argv, timeout=timeout)
+        if self.esc.pressed.is_set():           # pressed between gestures: do not start the next one
+            _run(["cliclick"] + RELEASE_ALL, check=False, timeout=STEP_TIMEOUT)
+            raise OperatorStop("stopped by the operator (Esc) before the next gesture — "
+                               "ask before driving the mouse again")
+        return run_stoppable(argv, self.esc, timeout, release=["cliclick"] + RELEASE_ALL)
 
     def point(self, gx, gy):
         g = self.geometry()
@@ -601,7 +736,7 @@ def hold_and_capture(session, title_pt, out_path, region=None, dwell_ms=250,
         # the same 1:1 guest-coordinate rule as every other picture here.
         _capture_rect(x, y, w, h, out_path, session.dry_run, STEP_TIMEOUT)
     finally:
-        session.cliclick(["du:%d,%d" % (tx, ty)], timeout=STEP_TIMEOUT)
+        session.cliclick(["du:%d,%d" % (tx, ty)], timeout=STEP_TIMEOUT, stoppable=False)
     return out_path
 
 

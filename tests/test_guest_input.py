@@ -11,6 +11,8 @@ Run: python3 tests/test_guest_input.py   (or via pytest)
 
 import os
 import sys
+import tempfile
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "host"))
 import guest_input as gi  # noqa: E402
@@ -320,8 +322,9 @@ class _HoldSpy:
         self.dry_run = False
         self.capture_raises = capture_raises
 
-    def cliclick(self, args, timeout=None):
+    def cliclick(self, args, timeout=None, stoppable=True):
         self.calls.append(("cliclick", list(args), timeout))
+        self.stoppable = getattr(self, "stoppable", []) + [stoppable]
         return ""
 
     def geometry(self):
@@ -568,6 +571,101 @@ def test_parse_point():
         except gi.InputError:
             continue
         raise AssertionError(bad)
+
+
+# ---- the operator's stop key (Esc) -------------------------------------------
+def _reader(seq):
+    """A fake key reader: returns the values of `seq` in turn, then the last one."""
+    it = iter(seq)
+    last = [False]
+
+    def read():
+        try:
+            last[0] = next(it)
+        except StopIteration:
+            pass
+        return last[0]
+    return read
+
+
+def _wait_for(ev, s=1.0):
+    return ev.wait(s)
+
+
+def test_esc_watch_latches_a_press():
+    w = gi.EscWatch(_reader([False, False, True, False]), poll_s=0.001).start()
+    try:
+        assert _wait_for(w.pressed), "a press (up -> down) must latch"
+    finally:
+        w.stop()
+
+
+def test_esc_already_held_at_start_does_not_count():
+    w = gi.EscWatch(_reader([True] * 50), poll_s=0.001).start()
+    try:
+        assert not _wait_for(w.pressed, 0.1), "a key held before the watch began is not a press"
+    finally:
+        w.stop()
+
+
+def test_esc_watch_without_reader_is_inert():
+    w = gi.EscWatch(None).start()
+    w.stop()
+    assert not w.pressed.is_set()
+
+
+def test_run_stoppable_cuts_off_and_releases():
+    w = gi.EscWatch(None)
+    w.pressed.set()
+    marker = os.path.join(tempfile.mkdtemp(), "released")
+    t0 = time.monotonic()
+    try:
+        gi.run_stoppable(["sleep", "5"], w, release=["touch", marker])
+        assert False, "must raise OperatorStop"
+    except gi.OperatorStop as e:
+        assert "Esc" in str(e)
+    assert time.monotonic() - t0 < 2, "the gesture must be cut off, not waited out"
+    assert os.path.exists(marker), "the release must run after a stop"
+
+
+def test_operator_stop_is_an_input_error():
+    # every caller that catches InputError (the MCP tools) reports it instead of crashing
+    assert issubclass(gi.OperatorStop, gi.InputError)
+
+
+def test_run_stoppable_passes_output_through():
+    w = gi.EscWatch(None)
+    assert gi.run_stoppable(["echo", "hi"], w) == "hi"
+
+
+def test_run_stoppable_still_times_out():
+    w = gi.EscWatch(None)
+    try:
+        gi.run_stoppable(["sleep", "5"], w, timeout=0.2)
+        assert False, "must time out"
+    except gi.OperatorStop:
+        assert False, "a timeout is not an operator stop"
+    except gi.InputError as e:
+        assert "did not finish" in str(e)
+
+
+def test_the_held_menu_release_ignores_esc():
+    # Esc may cut the press short, but must never skip the release of a held menu
+    spy = _HoldSpy()
+    _hold(spy)
+    assert spy.stoppable[-1] is False, spy.stoppable
+
+
+def test_esc_stop_can_be_switched_off():
+    old = os.environ.get("APPLEBRIDGE_ESC_STOP")
+    os.environ["APPLEBRIDGE_ESC_STOP"] = "0"
+    try:
+        assert gi._esc_reader() is None
+    finally:
+        if old is None:
+            del os.environ["APPLEBRIDGE_ESC_STOP"]
+        else:
+            os.environ["APPLEBRIDGE_ESC_STOP"] = old
 
 
 if __name__ == "__main__":
