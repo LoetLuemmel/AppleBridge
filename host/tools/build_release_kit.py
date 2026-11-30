@@ -30,9 +30,30 @@ def crc(data):
             c = ((c << 1) ^ 0x1021) & 0xFFFF if c & 0x8000 else (c << 1) & 0xFFFF
     return c
 
+def has_bndl(b):
+    """True when the MacBinary's resource fork holds a 'BNDL' (it walks the resource map's type list)."""
+    dlen = int.from_bytes(b[83:87], "big"); rlen = int.from_bytes(b[87:91], "big")
+    if rlen < 16:
+        return False
+    r = 128 + ((dlen + 127) // 128) * 128
+    fork = bytes(b[r:r + rlen])
+    m = int.from_bytes(fork[4:8], "big")
+    tl = m + int.from_bytes(fork[m + 24:m + 26], "big")
+    n = int.from_bytes(fork[tl:tl + 2], "big", signed=True) + 1
+    return any(fork[tl + 2 + 8 * i:tl + 6 + 8 * i] == b"BNDL" for i in range(max(n, 0)))
+
+
 def rewrap(src, name, dst):
-    """Same forks and Finder info, the shipping NAME and today's dates in the MacBinary II header."""
+    """Same forks and Finder info, the shipping NAME and today's dates in the MacBinary II header.
+
+    Plus the bundle bit (2026-11-30): mac_get_file carries no Finder flags (every .bin had flags 0000), and the
+    installer copies the flags it finds on the kit volume (installer.c, FSpSetFInfo). A kit made from such
+    MacBinaries installs AppleBridge 0.8d57+ without its icon. So: a resource fork with a 'BNDL' gets hasBundle
+    (byte 73, 0x20) and loses hasBeenInited (byte 73, 0x01), so the Finder registers the bundle.
+    """
     b = bytearray(open(src, "rb").read())
+    if has_bndl(b):
+        b[73] = (b[73] | 0x20) & ~0x01 & 0xFF
     nb = name.encode("mac_roman")
     b[1] = len(nb); b[2:65] = nb + bytes(63 - len(nb))
     b[91:95] = now.to_bytes(4, "big"); b[95:99] = now.to_bytes(4, "big")
