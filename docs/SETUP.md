@@ -148,8 +148,68 @@ the host it reached, and `HELLO:2` for the negotiated protocol:
 
 ## Part 3: Get the guest software onto the Mac
 
-Installing the ready-made kit is [README steps 2-3](../README.md#2-get-the-guest-kit).
-What follows is the other route: building the guest software yourself.
+Getting the ready-made kit onto the guest is [README steps 2-3](../README.md#2-get-the-guest-kit);
+§ 3.0 shows what the installer then does, screen by screen. From § 3.1 on, the
+other route: building the guest software yourself.
+
+### 3.0 Installing from the kit, step by step
+
+The kit volume carries the whole suite — the daemon, its watchdog, the two
+configuration panels, the journaling driver, the installer and a prefs file with
+the address the guest should dial:
+
+![The AppleBridge Kit volume: ABJournalDRVR, AppleBridge, AppleBridge CP, AppleBridge Prefs, AppleBridgeConfig, AppleBridgeInstaller and AppleBridgeWatchdog](images/installer-guest-kit-window.png)
+
+**AppleBridgeInstaller** checks the machine before it touches anything, and names
+its own version so a screenshot is answerable: one light per check in the *This Mac*
+group — green passed, yellow optional, red failed. A failed *required* check leaves
+**Install** disabled. **Quit** sits left of **Install**, the default button, as the
+Human Interface Guidelines have it; the copyright is under **Apple ▸ About AppleBridge
+Installer…**:
+
+![The installer's preflight (0.8d60): System 7.6.1, Apple Events, Open Transport, 32-bit addressing, a 12 MB daemon on a 124 MB machine and 464 K of disk needed — all OK; ToolServer optional](images/installer-preflight-0.8d60.png)
+
+**Install** copies the daemon, the watchdog, AppleBridgeConfig and the driver into
+`<boot volume>:AppleBridge:`, puts **AppleBridge CP** into the System Folder's
+*Control Panels* folder, writes the prefs (it keeps whatever an earlier install
+had set — address, port, name, console colours), and points *Startup Items* at the
+watchdog. Then **Restart** is the one button left — the bridge only starts with the
+next boot, so the installer offers no way out that would leave it half-done:
+
+![The installer after the run: installed to MeinMac:AppleBridge:, prefs in the Preferences folder, Restart to start the bridge](images/installer-done-0.8d60.png)
+
+If the control panel is open while you install, its file is in use: the installer
+does not rename it aside (a second panel in *Control Panels* would be the result) but
+says *"close the control panel and install again"*. Everything else is installed.
+
+The installer also leaves **`AppleBridge Install Log`** at the root of the boot
+volume — preflight, the transports it found, one line per copied file
+(`AppleBridge CP … copied to Control Panels`) and what the window said. It is
+written even when Install stays disabled, so a refused run has a record too.
+
+After the restart the daemon greets you once, in the shape of a System 7 alert —
+its own icon, the message, an **OK** button (Return works too). It only looks
+modal: the bridge keeps running behind it.
+
+![The one-shot confirmation: AppleBridge is installed and running, put the kit disk away, OK](images/installer-guest-installed-and-running.png)
+
+#### Configuring it afterwards
+
+Two panels write the same `AppleBridge Prefs`:
+
+| AppleBridgeConfig (application) | AppleBridge CP (control panel) |
+|---|---|
+| ![AppleBridgeConfig 0.8d60: the logo banner, then the Status, Host, Network, Console Look and Helper Applications groups](images/config-panel-0.8d60.png) | ![AppleBridge CP: daemon and autostart lights, host IP, helper list, Add Helper App and Remove, Console System 7 / NeXT](images/control-panel-cdev-0.8d60.png) |
+| everything: host IP, networking service, serial port and baud, helper apps, autostart, console look | the everyday subset: status lights, host IP (shown), helper apps, console look |
+
+**Console look** chooses the frame of the daemon's Verbose console (`CHROME=` in the
+prefs). **NeXT** is the default; **System 7** draws it the Macintosh way — scroll bars
+at the right and bottom with an arrow at each end, a square thumb on the gray track.
+The running daemon re-reads the prefs every few seconds, so the window changes
+without a restart. The text area's day/night colours (`CONSOLE=`) are a separate
+choice and combine with either frame:
+
+![The Verbose console in the System 7 look: activity strip, log, vertical scroll bar at the right with a thumb on the gray track, horizontal scroll bar along the bottom, command line and footer](images/daemon-verbose-0.8d60-system7.png)
 
 ### 3.1 Build from source (needs MPW on the guest)
 
@@ -308,4 +368,4 @@ caveats for real hardware are in [SERIAL_TRANSPORT.md](SERIAL_TRANSPORT.md).
 ---
 
 **Last Updated:** August 1, 2026
-**Target:** AppleBridge 0.8d59 (protocol v0.2), Python host via launchd, 36 MCP tools
+**Target:** AppleBridge 0.8d60 (protocol v0.2), Python host via launchd, 36 MCP tools

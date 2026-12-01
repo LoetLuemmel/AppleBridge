@@ -1023,11 +1023,17 @@ KIT_APPS = [
     # so a kit assembled from a guest that has not built it should still ship —
     # journaling is an extra, not the bridge.
     ("ABJournalDRVR", ["ABJournalDRVR"]),
+    # The control panel ('cdev', mac/controlpanel): the installer puts it into
+    # the System Folder's Control Panels folder (2026-12-01). OPTIONAL like the
+    # driver: AppleBridgeConfig does the same job, so a kit without it still
+    # configures everything.
+    ("AppleBridge CP", ["AppleBridge CP"]),
 ]
 # Folders to look in, deployed first. A kit without the INSTALLER is just a pile
 # of binaries — it is required, not optional, because installing by hand is the
 # thing this replaces.
-KIT_DIRS = [":AppleBridge:", ":MPW:AppleBridge:bin:"]
+KIT_DIRS = [":AppleBridge:", ":MPW:AppleBridge:bin:",
+            ":System Folder:Control Panels:"]   # the installed cdev (English System)
 KIT_REQUIRED = {"AppleBridge", "AppleBridgeInstaller"}
 
 # The kit ships as an HFS DISK IMAGE, not as a folder in the shared directory.

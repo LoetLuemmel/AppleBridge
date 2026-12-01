@@ -2,7 +2,8 @@
  * AppleBridge Control Panel resources (cdev - polish step).
  * DITL item order MUST match the enum in abcp.c:
  *   1=label, 2=status, 3=autostart, 4=host IP,
- *   5=helper LIST (userItem, self-drawn), 6=Add Helper App, 7=Remove Helper.
+ *   5=helper LIST (userItem, self-drawn), 6=Add Helper App, 7=Remove Helper,
+ *   8="Console:", 9=System 7 radio, 10=NeXT radio (CHROME=, 2026-12-01).
  * nrct/mach formats taken from a working sample cdev.
  *
  * Polish: item 5 was a one-line StaticText ("Helpers: a, b"); it is now an
@@ -47,6 +48,17 @@ resource 'DITL' (-4064, purgeable) {
          *    "Remove Helper" overran this 86px button's rounded frame on-device. */
         {182, 232, 202, 318},
         Button { enabled, "Remove" };
+        /* 8-10: the daemon console's frame, CHROME= in the shared prefs
+         *       (2026-12-01) - the same choice AppleBridgeConfig offers. The
+         *       daemon re-reads the prefs every few seconds, so it shows at once. */
+        /*       "Console:" rather than "Console look:" - in Chicago 12 the longer
+         *       label pushed "System 7" against the NeXT button (2026-12-01). */
+        {214, 92, 230, 156},
+        StaticText { disabled, "Console:" };
+        {212, 158, 228, 244},
+        RadioButton { enabled, "System 7" };
+        {212, 252, 228, 318},
+        RadioButton { enabled, "NeXT" };
     }
 };
 

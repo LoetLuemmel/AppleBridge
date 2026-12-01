@@ -723,7 +723,7 @@ class KitIO:
     """Injected IO for the kit builder: records calls, invents no filesystem."""
 
     FULL = ("AppleBridge\nAppleBridgeWatchdog\nAppleBridgeConfig\n"
-            "AppleBridgeInstaller\nABJournalDRVR\nAppleBridge Prefs\n")
+            "AppleBridgeInstaller\nABJournalDRVR\nAppleBridge CP\nAppleBridge Prefs\n")
 
     def __init__(self, listing=None):
         self.calls = []
@@ -777,7 +777,11 @@ def test_the_payload_is_copied_onto_the_new_volume_as_macbinary():
     io = KitIO()
     io.build()
     inbound = [c for c in io.argv_for("hcopy") if c[-1] == ":"]
-    assert len(inbound) == 7, f"expected 5 payload files + prefs + the volume icon, got {len(inbound)}"
+    # Counted from KIT_APPS, so the next payload entry (the control panel came
+    # 2026-12-01) is a change in one place, not a stale number here.
+    want = len(ib.KIT_APPS) + 2
+    assert len(inbound) == want, (f"expected {len(ib.KIT_APPS)} payload files + prefs + "
+                                  f"the volume icon, got {len(inbound)}")
     assert all("-m" in c for c in inbound)
 
 

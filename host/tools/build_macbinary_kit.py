@@ -15,7 +15,7 @@ This makes both forms from the same inputs as build_release_kit.py:
                                                single-file upload
 
 Source binaries: $APPLEBRIDGE_KIT_SOURCE (default ~/.applebridge/s7floor/kit) with <leaf>.bin for each of
-ABJournalDRVR, AppleBridge, AppleBridgeConfig, AppleBridgeInstaller, AppleBridgeWatchdog - put the builds to
+ABJournalDRVR, AppleBridge, AppleBridgeConfig, AppleBridgeInstaller, AppleBridgeWatchdog (and, optional, "AppleBridge CP") - put the builds to
 ship there first. Every MacBinary gets the shipping name and today's date. Needs hfsutils.
 Used for 0.8d52 (2026-11-22): decoded with StuffIt Expander on System 7.0, 7.5.0 (PowerBook Duo 230) and 7.6.1.
 """
@@ -24,7 +24,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import install_bridge as ib
 import kit_icon
 
-LEAVES = ("ABJournalDRVR", "AppleBridge", "AppleBridgeConfig", "AppleBridgeInstaller", "AppleBridgeWatchdog")
+LEAVES = ("ABJournalDRVR", "AppleBridge", "AppleBridgeConfig", "AppleBridgeInstaller", "AppleBridgeWatchdog",
+          "AppleBridge CP")
+OPTIONAL = {"AppleBridge CP"}    # the control panel: shipped when the kit source has it (2026-12-01)
 GUIDE = "https://github.com/LoetLuemmel/AppleBridge#quick-start"
 NOW = calendar.timegm(time.localtime()) + 2082844800          # Mac epoch, local time as the Finder shows it
 
@@ -96,6 +98,8 @@ def main():
     shutil.rmtree(folder, ignore_errors=True); os.makedirs(folder)
 
     for leaf in LEAVES:
+        if leaf in OPTIONAL and not os.path.exists(os.path.join(kit, leaf + ".bin")):
+            continue
         rename(os.path.join(kit, leaf + ".bin"), leaf, os.path.join(folder, leaf + ".bin"))
     prefs = ib.guest_prefs_text(ib.GUEST_ROUTER, net="OT").encode("mac_roman")   # LF on purpose (R20)
     data_file("AppleBridge Prefs", prefs, b"TEXT", b"ttxt", os.path.join(folder, "AppleBridge Prefs.bin"))

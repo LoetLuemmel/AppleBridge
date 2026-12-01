@@ -6,6 +6,17 @@ Panel"*). **Functionally complete as of 2026-07-04** — see *Status* below. The
 below are the on-device development log, PoC step by PoC step, and are worth reading as a
 field guide to what a code resource can and cannot do in MPW.
 
+![AppleBridge CP 0.8d60 in the Control Panels](../../docs/images/control-panel-cdev-0.8d60.png)
+
+**In the kit since 0.8d60 (2026-12-01).** The installer copies it into the System
+Folder's *Control Panels* folder (optional, like the journaling driver; an open panel
+is reported, never renamed aside). The same release added the **Console** row —
+**System 7** / **NeXT**, the daemon console's frame (`CHROME=` in the shared prefs,
+the choice AppleBridgeConfig also offers). Picking one rewrites the prefs without
+the old `CHROME=` line and appends `CHROME=system7` for System 7 (NeXT is the
+default, written as no line); every other line stays byte for byte. A prefs file
+that fills the panel's 512-byte read buffer is left alone rather than cut short.
+
 **Step 1 — proven on-device (2026-06-27):** `macDev`/`initDev` + a `statText`. Built
 via MPW over the bridge, installed into `System Folder:Control Panels:`, opened from
 Apple menu ▸ Control Panels — it appears in the list (`macDev`), opens (`initDev`
@@ -178,6 +189,7 @@ SC -model near -i :include: :src:abcp.c -o :obj:abcp.c.o
 Link -rt cdev=-4064 -m CDEVMAIN :obj:abcp.c.o "{Libraries}Interface.o" -o ":bin:AppleBridge CP.new" ≥ lk.err
 Rez abcp.r      -a -o ":bin:AppleBridge CP.new" ≥ rz.err
 Rez abcp_icon.r -a -o ":bin:AppleBridge CP.new" ≥ rzi.err
+Rez vers.r      -a -o ":bin:AppleBridge CP.new" ≥ rzv.err   # the suite version (0.8d60)
 SetFile -t cdev -c 'ABcp' -a B ":bin:AppleBridge CP.new"
 # Install with the panel CLOSED (an open cdev locks its file -> Duplicate silently
 # no-ops); verify the copy by mod-date, not STATUS:0.

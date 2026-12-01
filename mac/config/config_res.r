@@ -89,3 +89,21 @@ resource 'ALRT' (302, purgeable) {
       OK, visible, silent, OK, visible, silent },
     alertPositionMainScreen
 };
+
+/* About box (Apple menu > About AppleBridge Config…, 2026-12-01). The HIG puts
+   the name, the version and the copyright here, not in the working window.
+   ^0 = program name, ^1 = version from 'vers' 1 (ParamText in DoAbout). */
+resource 'DITL' (303, purgeable) {
+    {
+        {112, 262, 132, 332}, Button { enabled, "OK" };
+        {12, 20, 102, 332}, StaticText { disabled,
+            "^0\nVersion ^1\n\n© 2026 the Loetluemmel®\n— and Claude, his friend" };
+    }
+};
+
+resource 'ALRT' (303, purgeable) {
+    {0, 0, 144, 344}, 303,
+    { OK, visible, silent, OK, visible, silent,
+      OK, visible, silent, OK, visible, silent },
+    alertPositionMainScreen
+};

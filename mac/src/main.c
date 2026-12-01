@@ -12,6 +12,7 @@
 #include <Events.h>
 #include <Menus.h>
 #include <TextEdit.h>
+#include <Icons.h>         /* PlotIconID: the welcome window shows our own icon */
 #include <Scrap.h>
 #include <Dialogs.h>
 #include <StandardFile.h>
@@ -135,10 +136,14 @@ static WindowPtr gStatusWindow = NULL;
  * achieves nothing because the Finder reopens it on every mount -- measured by
  * closing it by hand, restarting, and watching it come back. Put Away is the
  * gesture that always works, so the window names it. */
-static WindowPtr gWelcomeWindow = NULL;
+static WindowPtr  gWelcomeWindow = NULL;
+static ControlHandle gWelcomeOK = NULL;     /* the window's one button */
 static Boolean   gWelcomeChecked = false;   /* the marker is looked for once */
 static void DrawWelcome(void);
 static void ShowWelcomeIfFresh(void);
+static void CloseWelcome(void);
+static void WelcomeClick(Point where);
+static Boolean WelcomeKey(char c);
 static Boolean gMenuInstalled = false;   /* minimal Apple menu, installed lazily */
 #define MON_MIN_W 240
 #define MON_MIN_H 140
@@ -262,20 +267,37 @@ enum { kShBlack = 0, kShDark, kShLight, kShWhite };
 static Boolean gMono = false;     /* set in OpenMonitor: no Color QuickDraw or a 1-bit screen */
 static Boolean ScreenIsMono(void);
 
+/* CHROME=system7 (2026-12-01): the classic Macintosh frame instead of the NeXT
+ * one. It is the 1-bit palette on purpose - black, white and the 50 % gray
+ * pattern of a System 7 scroll-bar track - on any screen, with 1-pixel black
+ * frames instead of bevels and the scroll bars where a Macintosh window has
+ * them (right and bottom, an arrow at each end, a square thumb). Everything
+ * the console draws goes through the few routines below and the *Parts/
+ * ConsoleRects geometry, which the click hit-testing reads too, so the switch
+ * lives there and nowhere else. */
+#define kClassic  (gPrefs.chrome == 1)
+#define kFlat     (gMono || kClassic)      /* black, white and one gray pattern */
+
 static void PenShade(short s)
 {
     static RGBColor k[4] = { {0, 0, 0}, {0x5555, 0x5555, 0x5555},
                              {0xAAAA, 0xAAAA, 0xAAAA}, {0xFFFF, 0xFFFF, 0xFFFF} };
-    if (gMono) RGBForeColor(s <= kShDark ? &k[kShBlack] : &k[kShWhite]);
+    if (kFlat) RGBForeColor(s <= kShDark ? &k[kShBlack] : &k[kShWhite]);
     else       RGBForeColor(&k[s]);
 }
 
 static void Shade(const Rect *r, short s)
 {
-    if (gMono && s == kShDark) {                  /* the one gray a 1-bit screen keeps */
-        RGBColor b = { 0, 0, 0 };
+    if (kFlat && s == kShDark) {                  /* the one gray a 1-bit screen keeps */
+        RGBColor b = { 0, 0, 0 }, w = { 0xFFFF, 0xFFFF, 0xFFFF }, saveBk;
+        /* the pattern's white dots are the BACK colour: white, not whatever the
+         * port has - in night mode that was the console's near-black, and the
+         * System 7 scroll-bar track came out black (2026-12-01) */
+        GetBackColor(&saveBk);
         RGBForeColor(&b);
+        RGBBackColor(&w);
         FillRect(r, &qd.gray);
+        RGBBackColor(&saveBk);
     } else {
         PenShade(s);
         PaintRect(r);
@@ -286,6 +308,11 @@ static void Shade(const Rect *r, short s)
 static void Bevel(const Rect *r, Boolean raised)
 {
     short l = r->left, tp = r->top, rr = r->right - 1, b = r->bottom - 1;
+    if (kClassic) {                               /* System 7: a plain black frame */
+        PenShade(kShBlack);
+        FrameRect(r);
+        return;
+    }
     PenShade(raised ? kShWhite : kShDark);
     MoveTo(l, b); LineTo(l, tp); LineTo(rr, tp);
     PenShade(raised ? kShBlack : kShWhite);
@@ -317,6 +344,16 @@ static void ConsoleRects(Rect *strip, Rect *track, Rect *frame, Rect *foot)
     short h = gStatusWindow->portRect.bottom - gStatusWindow->portRect.top;
     SetRect(strip, 0, 0, w, kStripH);
     SetRect(foot,  0, (short)(h - kFootH), (short)(w - 15), h);   /* stops before the size box */
+    if (kClassic) {
+        /* System 7: the vertical scroll bar on the RIGHT edge, overlapping the
+         * window frame by a pixel as a Macintosh scroll bar does, from the
+         * strip's bottom line down to the horizontal one; the text runs to the
+         * left edge with no frame of its own - the scroll bars bound it. */
+        short inTop = (short)(h - kFootH - kInH - 1);           /* InputRect's top */
+        SetRect(track, (short)(w - 15), (short)(kStripH - 1), (short)(w + 1), (short)(inTop - 14));
+        SetRect(frame, 0, kStripH, (short)(w - 15), (short)(inTop - 15));
+        return;
+    }
     SetRect(track, 4, kStripH + 4, 4 + kSbW, (short)(h - kFootH - kInH - 4));
     /* the frame stops above the horizontal scroller (2026-11-23), which stops
      * above the command line (2026-11-24) */
@@ -329,7 +366,10 @@ static void InputRect(Rect *r)
 {
     short w = gStatusWindow->portRect.right - gStatusWindow->portRect.left;
     short h = gStatusWindow->portRect.bottom - gStatusWindow->portRect.top;
-    SetRect(r, 4, (short)(h - kFootH - kInH - 1), (short)(w - 4), (short)(h - kFootH - 2));
+    if (kClassic)                 /* edge to edge, its frame shared with the scroll bar's */
+        SetRect(r, -1, (short)(h - kFootH - kInH - 1), (short)(w + 1), (short)(h - kFootH));
+    else
+        SetRect(r, 4, (short)(h - kFootH - kInH - 1), (short)(w - 4), (short)(h - kFootH - 2));
 }
 
 /* The night-mode button at the right end of the top strip (2026-11-22). */
@@ -362,7 +402,7 @@ static void ClearTextArea(void)
 {
     Rect s, tr, fr, ft;
     ConsoleRects(&s, &tr, &fr, &ft);
-    InsetRect(&fr, 2, 2);
+    if (!kClassic) InsetRect(&fr, 2, 2);    /* inside the NeXT bevel; System 7 has none */
     ConsoleBack();
     EraseRect(&fr);
 }
@@ -386,7 +426,7 @@ static void DrawSlot(const Rect *slot, short x, short baseline, ConstStr255Param
     RGBColor bg;
     PenShade(kShLight);
     GetForeColor(&bg);
-    if (gMono) { bg.red = bg.green = bg.blue = 0xFFFF; }
+    if (kFlat) { bg.red = bg.green = bg.blue = 0xFFFF; }
     RGBBackColor(&bg);
     TextMode(srcCopy);
     PenShade(fg);
@@ -443,7 +483,13 @@ void DrawLEDs(void)
     TextSize(9);
     if (full) {
         Shade(&strip, kShLight);
-        Bevel(&strip, true);
+        if (kClassic) {                           /* System 7: white, one line below */
+            PenShade(kShBlack);
+            MoveTo(strip.left, (short)(strip.bottom - 1));
+            LineTo(strip.right, (short)(strip.bottom - 1));
+        } else {
+            Bevel(&strip, true);
+        }
         SetRect(&led, 8, 5, 22, 19);
         Shade(&led, kShWhite);
         Bevel(&led, false);
@@ -490,6 +536,12 @@ static void ScrollerParts(Rect *track, Rect *up, Rect *down, Rect *area)
 {
     Rect s, f, ft;
     ConsoleRects(&s, track, &f, &ft);
+    if (kClassic) {               /* an arrow at each end, sharing the track's frame lines */
+        SetRect(up,   track->left, track->top, track->right, (short)(track->top + 16));
+        SetRect(down, track->left, (short)(track->bottom - 16), track->right, track->bottom);
+        SetRect(area, (short)(track->left + 1), up->bottom, (short)(track->right - 1), down->top);
+        return;
+    }
     SetRect(down, (short)(track->left + 1), (short)(track->bottom - 17),
                   (short)(track->right - 1), (short)(track->bottom - 1));
     SetRect(up,   down->left, (short)(down->top - 16), down->right, down->top);
@@ -521,6 +573,13 @@ static void HScrollerParts(Rect *track, Rect *left, Rect *right, Rect *area)
 {
     Rect s, tr, f, ft;
     ConsoleRects(&s, &tr, &f, &ft);
+    if (kClassic) {               /* along the bottom, left arrow left, right arrow right */
+        SetRect(track, -1, f.bottom, (short)(tr.left + 1), (short)(f.bottom + 16));
+        SetRect(left,  track->left, track->top, (short)(track->left + 16), track->bottom);
+        SetRect(right, (short)(track->right - 16), track->top, track->right, track->bottom);
+        SetRect(area,  left->right, (short)(track->top + 1), right->left, (short)(track->bottom - 1));
+        return;
+    }
     SetRect(track, f.left, (short)(f.bottom + 3), f.right, (short)(f.bottom + 3 + kSbW));
     SetRect(left,  (short)(track->left + 1), (short)(track->top + 1),
                    (short)(track->left + 17), (short)(track->bottom - 1));
@@ -569,6 +628,67 @@ static short LogHMax(void)
     return (m < 0) ? 0 : m;
 }
 
+/* System 7 scroll arrows: hollow, with a stem, in a framed white box. The
+ * shape is drawn as one outline (OpenPoly/FramePoly would need a handle per
+ * draw); `dir` 0 up, 1 down, 2 left, 3 right. */
+static void ClassicArrow(const Rect *b, short dir)
+{
+    static const signed char px[8] = { 0, 5, 2, 2, -2, -2, -5, 0 };   /* up-arrow outline */
+    static const signed char py[8] = { -5, 0, 0, 4, 4, 0, 0, -5 };
+    short cx = (short)((b->left + b->right) / 2), cy = (short)((b->top + b->bottom) / 2 - 1), i;
+    Rect  in = *b;
+    PenShade(kShWhite);
+    InsetRect(&in, 1, 1);
+    PaintRect(&in);
+    PenShade(kShBlack);
+    FrameRect(b);
+    for (i = 0; i < 8; i++) {
+        short x = px[i], y = py[i], h, v;
+        switch (dir) {
+            case 1:  h = x;  v = -y; break;          /* down  */
+            case 2:  h = y;  v = x;  break;          /* left  */
+            case 3:  h = -y; v = x;  break;          /* right */
+            default: h = x;  v = y;  break;          /* up    */
+        }
+        if (dir >= 2) { h = (short)(h + cx); v = (short)(v + cy + 1); }
+        else          { h = (short)(h + cx - 1); v = (short)(v + cy); }
+        if (i == 0) MoveTo(h, v); else LineTo(h, v);
+    }
+}
+
+/* A System 7 scroll bar's track and thumb. `area` is the part between the
+ * arrows; the thumb is the classic fixed square, placed by value/max. Nothing
+ * to scroll shows the track white and empty, as a Macintosh does. */
+static void ClassicTrack(const Rect *track, const Rect *area, Boolean vertical, short v, short mx)
+{
+    Rect knob;
+    PenShade(kShBlack);
+    FrameRect(track);
+    if (mx <= 0) {
+        PenShade(kShWhite);
+        PaintRect(area);
+        PenShade(kShBlack);
+        return;
+    }
+    Shade(area, kShDark);                         /* the 50 % gray pattern */
+    knob = *area;
+    if (vertical) {
+        short span = (short)(area->bottom - area->top + 2 - 16);
+        knob.left = track->left; knob.right = track->right;
+        knob.top = (short)(area->top - 1 + ((span > 0) ? ((long)span * v) / mx : 0));
+        knob.bottom = (short)(knob.top + 16);
+    } else {
+        short span = (short)(area->right - area->left + 2 - 16);
+        knob.top = track->top; knob.bottom = track->bottom;
+        knob.left = (short)(area->left - 1 + ((span > 0) ? ((long)span * v) / mx : 0));
+        knob.right = (short)(knob.left + 16);
+    }
+    PenShade(kShWhite);
+    PaintRect(&knob);
+    PenShade(kShBlack);
+    FrameRect(&knob);
+}
+
 static void DrawHScroller(void)
 {
     Rect track, lA, rA, area, knob;
@@ -577,15 +697,21 @@ static void DrawHScroller(void)
     if (gStatusWindow == NULL || gLogTE == NULL) return;
     SetPort(gStatusWindow);
     HScrollerParts(&track, &lA, &rA, &area);
-    Shade(&track, kShDark);
-    Bevel(&track, false);
-    Shade(&lA, kShLight); Bevel(&lA, true); ArrowH(&lA, true);
-    Shade(&rA, kShLight); Bevel(&rA, true); ArrowH(&rA, false);
-
     vis  = (short)((**gLogTE).viewRect.right - (**gLogTE).viewRect.left);
     mx   = LogHMax();
     v    = LogHPos();
     if (v > mx) v = mx;
+    if (kClassic) {
+        ClassicTrack(&track, &area, false, v, mx);
+        ClassicArrow(&lA, 2);
+        ClassicArrow(&rA, 3);
+        ConsoleBack();
+        return;
+    }
+    Shade(&track, kShDark);
+    Bevel(&track, false);
+    Shade(&lA, kShLight); Bevel(&lA, true); ArrowH(&lA, true);
+    Shade(&rA, kShLight); Bevel(&rA, true); ArrowH(&rA, false);
     span = (short)(area.right - area.left);
     kw = (mx <= 0) ? span : (short)(((long)span * vis) / (vis + mx));
     if (kw < 14) kw = 14;
@@ -610,10 +736,12 @@ static void DrawScroller(void)
     if (gStatusWindow == NULL || gScroll == NULL) return;
     SetPort(gStatusWindow);
     ScrollerParts(&track, &up, &down, &area);
-    Shade(&track, kShDark);
-    Bevel(&track, false);
-    Shade(&up, kShLight);   Bevel(&up, true);   Arrow(&up, true);
-    Shade(&down, kShLight); Bevel(&down, true); Arrow(&down, false);
+    if (!kClassic) {
+        Shade(&track, kShDark);
+        Bevel(&track, false);
+        Shade(&up, kShLight);   Bevel(&up, true);   Arrow(&up, true);
+        Shade(&down, kShLight); Bevel(&down, true); Arrow(&down, false);
+    }
 
     /* From the TE itself - what is on screen - not from the hidden control: on
      * the Duo the knob sat at the top while the view showed the newest lines. */
@@ -628,6 +756,14 @@ static void DrawScroller(void)
     kh = (mx <= 0) ? span : (short)(((long)span * vis) / (vis + mx));
     if (kh < 14) kh = 14;
     if (kh > span) kh = span;
+    if (kClassic) {
+        ClassicTrack(&track, &area, true, v, mx);
+        ClassicArrow(&up, 0);
+        ClassicArrow(&down, 1);
+        ConsoleBack();
+        DrawHScroller();
+        return;
+    }
     knob = area;
     knob.top    = (short)(area.top + ((mx <= 0) ? 0 : ((long)(span - kh) * v) / mx));
     knob.bottom = (short)(knob.top + kh);
@@ -1039,9 +1175,11 @@ static void DrawConsole(void)
     gChromeForce = true;
     DrawLEDs();
     ConsoleRects(&strip, &track, &frame, &foot);
-    Bevel(&frame, false);
-    inner = frame; InsetRect(&inner, 1, 1);
-    Bevel(&inner, false);
+    if (!kClassic) {                     /* System 7: the scroll bars bound the text */
+        Bevel(&frame, false);
+        inner = frame; InsetRect(&inner, 1, 1);
+        Bevel(&inner, false);
+    }
     RedrawLog();
     DrawScroller();
     DrawTelemetry();
@@ -1230,6 +1368,7 @@ void ShowAlive(void)
  * repaint in the new colours, and - for a choice made in the menu - keep it as
  * CONSOLE= in the shared prefs (SaveWinPrefs touches only WIN= and CONSOLE=). */
 static short gPrefsConsoleSeen = 0;   /* CONSOLE= in the shared prefs as last read */
+static short gPrefsChromeSeen = 0;    /* CHROME= likewise */
 static char  gPrefsFontSeen[PREFS_NAME_LEN];  /* FONT= as last read, name ... */
 static short gPrefsFontSizeSeen = 0;          /* ... and size */
 
@@ -1270,6 +1409,20 @@ static void ApplyLogFont(void)
     if (gStatusWindow != NULL) {
         SetPort(gStatusWindow);
         MeasureLogCol();                 /* the H scroller's unit follows the font */
+        SetLogTERects();
+        InvalRect(&gStatusWindow->portRect);
+        gLogDirty = gLogFull = true;
+    }
+}
+
+/* CHROME= changed: new geometry as well as new colours, so the TE's rects are
+ * recomputed and the whole window repainted. The daemon never writes CHROME=;
+ * AppleBridgeConfig does. */
+static void SetConsoleChrome(short v)
+{
+    gPrefs.chrome = v;
+    if (gStatusWindow != NULL) {
+        SetPort(gStatusWindow);
         SetLogTERects();
         InvalRect(&gStatusWindow->portRect);
         gLogDirty = gLogFull = true;
@@ -1737,8 +1890,55 @@ static void SaveMonitorBounds(void)
     SaveWinPrefs(&gPrefs);       /* only WIN=/CONSOLE= in the shared file; the rest is kept as is */
 }
 
+/* The welcome window, laid out like a System 7 alert (Human Interface
+ * Guidelines, "Alert Boxes"; Macintosh Toolbox Essentials 6): the icon in the
+ * upper-left corner at (10,20), the message in the system font to its right
+ * from x = 74, one OK button in the lower-right corner with the bold outline
+ * of the default button, a movable-modal frame without a close box. It only
+ * LOOKS like an alert -- it stays modeless, because a modal dialog would stop
+ * the daemon's event loop and with it the bridge (see gWelcomeWindow).
+ *
+ * The icon is the daemon's own family 128 (ICN#/icl8 from AppleBridge_icon.r),
+ * so the window shows the same artwork as the Finder, at whatever depth the
+ * screen has: PlotIconID picks icl8 on a colour screen, ICN# on an SE/30. */
+#define kWelW        360
+#define kWelH        200
+#define kWelTextL    74
+#define kWelMargin   13
+/* Numeric, as config.c does: this MPW's Universal Interfaces name neither
+ * pushButProc nor inButton (Appearance-era names only). Values from the
+ * THINK C 7 headers: pushButProc = 0, inButton = 10. */
+#define kWelPushBut  0
+#define kWelInButton 10
+
+static void WelcomeOKRect(Rect *r)
+{
+    SetRect(r, kWelW - kWelMargin - 58, kWelH - kWelMargin - 20,
+               kWelW - kWelMargin,      kWelH - kWelMargin);
+}
+
+static void DrawWelcomeRing(void)
+{
+    Rect     r;
+    PenState ps;
+
+    WelcomeOKRect(&r);
+    InsetRect(&r, -4, -4);
+    GetPenState(&ps);
+    PenSize(3, 3);
+    FrameRoundRect(&r, 16, 16);
+    SetPenState(&ps);
+}
+
 static void DrawWelcome(void)
 {
+    /* '\n', not '\r': in MPW C '\n' is 0x0D, the return TETextBox breaks on;
+     * '\r' is 0x0A, which it draws as a box (seen on the 2013, 2026-12-01). */
+    static const char msg[] =
+        "AppleBridge is installed and running.\n\n"
+        "The bridge starts by itself every time this Mac boots. "
+        "Nothing else needs launching.\n\n"
+        "You can put the AppleBridge Kit disk away now: drag it to the Trash.";
     GrafPtr save;
     Rect    r;
 
@@ -1748,27 +1948,78 @@ static void DrawWelcome(void)
     r = gWelcomeWindow->portRect;
     EraseRect(&r);
 
-    TextFont(0); TextSize(12); TextFace(bold);
-    MoveTo(16, 26);
-    DrawString("\pAppleBridge is installed and running.");
+    SetRect(&r, 20, 10, 52, 42);                     /* left, top, right, bottom */
+    (void)PlotIconID(&r, atNone, ttNone, 128);
 
-    TextFace(0);
-    MoveTo(16, 50);
-    DrawString("\pThe bridge starts by itself every time this Mac");
-    MoveTo(16, 66);
-    DrawString("\pboots. Nothing else needs launching.");
+    TextFont(systemFont); TextSize(12); TextFace(0);
+    SetRect(&r, kWelTextL, 10, kWelW - kWelMargin, kWelH - kWelMargin - 30);
+    TETextBox(msg, (long)(sizeof(msg) - 1), &r, teFlushLeft);
 
-    MoveTo(16, 92);
-    DrawString("\pYou can put the AppleBridge Kit disk away now:");
-    MoveTo(16, 108);
-    DrawString("\pdrag it to the Trash. It is no longer needed.");
-
-    TextSize(9);
-    MoveTo(16, 132);
-    DrawString("\pClose this window when you are done - it appears only once.");
-    TextSize(12);
+    DrawControls(gWelcomeWindow);
+    DrawWelcomeRing();
 
     SetPort(save);
+}
+
+static void CloseWelcome(void)
+{
+    if (gWelcomeWindow == NULL) return;
+    DisposeWindow(gWelcomeWindow);                   /* disposes the button too */
+    gWelcomeWindow = NULL;
+    gWelcomeOK = NULL;
+}
+
+/* A click in the window. Hit-tested GEOMETRICALLY and tracked by hand, like the
+ * monitor's scroller: FindControl/TrackControl do not engage for this faceless
+ * app's windows. The button highlights while the pointer is over it and acts
+ * only when released over it -- the standard push-button behaviour. */
+static void WelcomeClick(Point where)
+{
+    GrafPtr save;
+    Rect    ok;
+    Point   pt;
+    Boolean in = true;
+
+    if (gWelcomeWindow == NULL) return;
+    GetPort(&save);
+    SetPort(gWelcomeWindow);
+    pt = where;
+    GlobalToLocal(&pt);
+    WelcomeOKRect(&ok);
+    if (gWelcomeOK != NULL && PtInRect(pt, &ok)) {
+        HiliteControl(gWelcomeOK, kWelInButton);
+        while (StillDown()) {
+            Boolean now;
+            GetMouse(&pt);
+            now = PtInRect(pt, &ok);
+            if (now != in) {
+                in = now;
+                HiliteControl(gWelcomeOK, in ? kWelInButton : 0);
+            }
+        }
+        HiliteControl(gWelcomeOK, 0);
+        SetPort(save);
+        if (in) CloseWelcome();
+        return;
+    }
+    SetPort(save);
+}
+
+/* Return and Enter press the default button, flashing it first so the press is
+ * seen (8 ticks, as the Dialog Manager does). True when the key was used. */
+static Boolean WelcomeKey(char c)
+{
+    unsigned long dummy;
+
+    if (gWelcomeWindow == NULL || FrontWindow() != gWelcomeWindow) return false;
+    if (c != 0x0D && c != 0x03) return false;
+    if (gWelcomeOK != NULL) {
+        HiliteControl(gWelcomeOK, kWelInButton);
+        Delay(8L, &dummy);
+        HiliteControl(gWelcomeOK, 0);
+    }
+    CloseWelcome();
+    return true;
 }
 
 /* Show the greeting if the installer left its marker, then consume the marker
@@ -1801,13 +2052,19 @@ static void ShowWelcomeIfFresh(void)
      * window in the top-left corner, i.e. exactly the thing this text is
      * asking the reader to put away. Measured 2026-07-29: half the sentence
      * was hidden behind it. */
-    SetRect(&r, 0, 0, 420, 150);
+    SetRect(&r, 0, 0, kWelW, kWelH);
     OffsetRect(&r,
-               (short)((qd.screenBits.bounds.right - 420) / 2),
-               (short)((qd.screenBits.bounds.bottom - 150) / 2));
+               (short)((qd.screenBits.bounds.right - kWelW) / 2),
+               (short)((qd.screenBits.bounds.bottom - kWelH) / 2));
     gWelcomeWindow = NewCWindow(NULL, &r, "\pAppleBridge", true,
-                                noGrowDocProc, (WindowPtr)-1L, true, 0);
-    if (gWelcomeWindow != NULL) SelectWindow(gWelcomeWindow);
+                                movableDBoxProc, (WindowPtr)-1L, false, 0);
+    if (gWelcomeWindow != NULL) {
+        Rect ok;
+        WelcomeOKRect(&ok);
+        gWelcomeOK = NewControl(gWelcomeWindow, &ok, "\pOK", true,
+                                0, 0, 1, kWelPushBut, 0L);
+        SelectWindow(gWelcomeWindow);
+    }
 }
 
 void OpenMonitor(void)
@@ -2299,13 +2556,6 @@ Boolean CheckUserAbort(void)
                         }
                         break;
                     case inGoAway:
-                        if (window == gWelcomeWindow) {
-                            if (TrackGoAway(window, event.where)) {
-                                DisposeWindow(window);
-                                gWelcomeWindow = NULL;
-                            }
-                            break;
-                        }
                         /* Close != quit: tear down the TE field + window, the
                          * daemon keeps running (gRunning stays true). */
                         if (window == gStatusWindow) {
@@ -2437,6 +2687,9 @@ Boolean CheckUserAbort(void)
                                             gLogTE);
                                 }
                             }
+                        } else if (window == gWelcomeWindow) {
+                            if (window != FrontWindow()) SelectWindow(window);
+                            else WelcomeClick(event.where);
                         } else {
                             SelectWindow(window);
                         }
@@ -2452,6 +2705,8 @@ Boolean CheckUserAbort(void)
                         return true;
                     }
                     HandleMenuCommand(MenuKey(key));
+                } else if (WelcomeKey((char)(event.message & charCodeMask))) {
+                    /* Return/Enter pressed the welcome window's OK */
                 } else if (gStatusWindow != NULL && FrontWindow() == gStatusWindow) {
                     ConsoleKey((char)(event.message & charCodeMask),
                                (short)((event.message & keyCodeMask) >> 8));
@@ -2802,7 +3057,7 @@ static void DrawTelemetry(void)
     TextSize(9);
     if (full) {
         Shade(&foot, kShLight);
-        Bevel(&foot, true);
+        if (!kClassic) Bevel(&foot, true);   /* System 7: the input line's frame separates it */
     }
 
     x = 4;
@@ -6429,6 +6684,11 @@ static Boolean MaybeHotSwapTransport(ABConn **connP, Boolean *connectedP)
         gPrefsConsoleSeen = np.console;
         if (np.console != gPrefs.console) SetConsoleTheme(np.console, true);
     }
+    /* CHROME= the same way (2026-12-01). */
+    if (np.chrome != gPrefsChromeSeen) {
+        gPrefsChromeSeen = np.chrome;
+        if (np.chrome != gPrefs.chrome) SetConsoleChrome(np.chrome);
+    }
     /* FONT= the same way: adopted when the file's value changes. */
     if (strcmp(np.font, gPrefsFontSeen) != 0 || np.fontSize != gPrefsFontSizeSeen) {
         strcpy(gPrefsFontSeen, np.font);
@@ -6572,6 +6832,7 @@ int main(void)
         if (SaveWinPrefs(&gPrefs) == noErr) DropWinFile();
     }
     gPrefsConsoleSeen = gPrefs.console;
+    gPrefsChromeSeen = gPrefs.chrome;
     strcpy(gPrefsFontSeen, gPrefs.font);
     gPrefsFontSizeSeen = gPrefs.fontSize;
     /* What the last update renamed aside is not running now: remove it, so it

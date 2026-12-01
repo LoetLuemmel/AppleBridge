@@ -610,7 +610,7 @@ KIT_SOURCE = os.path.join("host", "install_bridge.py")
 KIT_DOCS = ["README.md", "docs/SETUP.md"]
 # A count says nothing about a payload entry that is not an application, so the
 # driver has to be NAMED. Either its filename or the phrase satisfies that.
-KIT_DRIVER_ALIASES = ("journaling driver",)
+KIT_DRIVER_ALIASES = ("journaling driver", "control panel")
 _KIT_COUNT_RE = re.compile(r"\b(\w+)\s+68K applications\b")
 _NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
                  "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
@@ -623,7 +623,8 @@ def _kit_payload():
     assert block, f"KIT_APPS not found in {KIT_SOURCE}"
     labels = re.findall(r'\(\s*"([^"]+)"', block.group(1))
     assert labels, f"KIT_APPS in {KIT_SOURCE} parsed as empty"
-    drivers = [l for l in labels if l.endswith("DRVR")]
+    # Not applications: the journaling DRVR and the control panel ('cdev').
+    drivers = [l for l in labels if l.endswith("DRVR") or l.endswith(" CP")]
     return labels, [l for l in labels if l not in drivers], drivers
 
 

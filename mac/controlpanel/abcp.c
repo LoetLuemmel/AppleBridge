@@ -30,6 +30,7 @@
 #include <Quickdraw.h>
 #include <Windows.h>
 #include <Dialogs.h>
+#include <Controls.h>       /* SetControlValue - the Console-look radios */
 #include <Events.h>
 #include <Memory.h>
 #include <Processes.h>      /* GetNextProcess / GetProcessInformation */
@@ -76,7 +77,8 @@
 #define kRowHeight        13        /* list row height, pixels */
 
 /* our DITL items, 1-based within our own DITL */
-enum { kLabel = 1, kStatus, kAutostart, kIP, kHelperList, kAddBtn, kRemoveBtn };
+enum { kLabel = 1, kStatus, kAutostart, kIP, kHelperList, kAddBtn, kRemoveBtn,
+       kLookLabel, kSys7Radio, kNeXTRadio };
 
 /* per-instance state, kept in the cdevValue handle (no globals). */
 typedef struct {
@@ -108,6 +110,8 @@ static void    DrawHelperList(DialogPtr cpDialog, short numItems, Handle h);
 static void    SelectHelperRow(DialogPtr cpDialog, short numItems, Handle h,
                                EventRecord *event);
 static void    PollAndShow(long cdevValue, short numItems, DialogPtr cpDialog);
+static void    ShowChrome(DialogPtr cpDialog, short numItems, Boolean system7);
+static void    WriteChrome(Boolean system7);
 
 pascal long CDevMain(short message, short item, short numItems, short rsrcID,
                      EventRecord *event, long cdevValue, DialogPtr cpDialog)
@@ -149,6 +153,9 @@ pascal long CDevMain(short message, short item, short numItems, short rsrcID,
                     ((CPState *)(*(Handle)cdevValue))->helpersShown = 0;
                 } else if (which == kHelperList && event) {
                     SelectHelperRow(cpDialog, numItems, (Handle) cdevValue, event);
+                } else if (which == kSys7Radio || which == kNeXTRadio) {
+                    WriteChrome((Boolean)(which == kSys7Radio));
+                    ShowChrome(cpDialog, numItems, (Boolean)(which == kSys7Radio));
                 }
                 ((CPState *)(*(Handle)cdevValue))->listDirty = 1;
                 PollAndShow(cdevValue, numItems, cpDialog);
@@ -528,7 +535,25 @@ static void ReadPrefs(DialogPtr cpDialog, short numItems, Handle h)
         }
     }
     out[0] = (unsigned char) oi;
-    ShowText(cpDialog, numItems, kIP, out);       /* <- last possible memory move */
+    ShowText(cpDialog, numItems, kIP, out);
+
+    /* --- CHROME=system7 -> the radios (SetControlValue draws: before st) --- */
+    {
+        Boolean sys7 = false;
+        if (haveFile) {
+            j = 0;
+            while (j < len) {
+                if (j + 14 <= len && buf[j]=='C' && buf[j+1]=='H' && buf[j+2]=='R' &&
+                    buf[j+3]=='O' && buf[j+4]=='M' && buf[j+5]=='E' && buf[j+6]=='=' &&
+                    (buf[j+7]=='s' || buf[j+7]=='S') && buf[j+8]=='y' && buf[j+9]=='s' &&
+                    buf[j+10]=='t' && buf[j+11]=='e' && buf[j+12]=='m' && buf[j+13]=='7')
+                    sys7 = true;
+                while (j < len && buf[j] != '\r' && buf[j] != '\n') j++;
+                while (j < len && (buf[j] == '\r' || buf[j] == '\n')) j++;
+            }
+        }
+        ShowChrome(cpDialog, numItems, sys7);     /* <- last possible memory move */
+    }
 
     /* --- cache the APP= leaves (no moving traps below: safe to hold st) --- */
     st = (CPState *)(*h);
@@ -701,4 +726,62 @@ static void PollAndShow(long cdevValue, short numItems, DialogPtr cpDialog)
         GetDialogItem(cpDialog, numItems + kAutostart, &type, &ih, &box);
         DrawLED(cpDialog, &box, (Boolean) anow);
     }
+}
+
+/* The two Console-look radios: exactly one on. */
+static void ShowChrome(DialogPtr cpDialog, short numItems, Boolean system7)
+{
+    short  type;
+    Handle ih;
+    Rect   box;
+    GetDialogItem(cpDialog, numItems + kSys7Radio, &type, &ih, &box);
+    SetControlValue((ControlHandle) ih, system7 ? 1 : 0);
+    GetDialogItem(cpDialog, numItems + kNeXTRadio, &type, &ih, &box);
+    SetControlValue((ControlHandle) ih, system7 ? 0 : 1);
+}
+
+/* Rewrite the shared prefs without any CHROME= line, then append
+ * "CHROME=system7" when that is the choice; NeXT is the default and is written
+ * as no line at all, as AppleBridgeConfig's SavePrefs does. Every other line is
+ * kept byte for byte, the compaction RemoveSelectedHelper uses. The daemon only
+ * reads CHROME=, so nothing else ever writes it back. A4-free: the key is built
+ * from char constants; '\r' is the line end AddHelper writes too (MPW C: 0x0A,
+ * the LF the shared file uses - R20). */
+static void WriteChrome(Boolean system7)
+{
+    FSSpec spec;
+    short  refNum;
+    long   len, r, wp;
+    char   buf[kPrefsBufSize + 16];
+
+    if (PrefsSpec(&spec) != noErr) return;
+    if (FSpOpenDF(&spec, fsRdWrPerm, &refNum) != noErr) return;
+    len = kPrefsBufSize;
+    FSRead(refNum, &len, buf);
+    /* A file that FILLS the buffer may go on past it; rewriting it from here
+     * would cut that tail off. Leave it alone (AppleBridgeConfig can still set
+     * the choice): a lost APP= line is worse than a radio that did nothing. */
+    if (len >= kPrefsBufSize) { FSClose(refNum); return; }
+
+    r = 0; wp = 0;
+    while (r < len) {
+        long ls = r, k;
+        while (r < len && buf[r] != '\r' && buf[r] != '\n') r++;
+        while (r < len && (buf[r] == '\r' || buf[r] == '\n')) r++;
+        if (r - ls >= 7 && buf[ls]=='C' && buf[ls+1]=='H' && buf[ls+2]=='R' &&
+            buf[ls+3]=='O' && buf[ls+4]=='M' && buf[ls+5]=='E' && buf[ls+6]=='=')
+            continue;                                /* drop the old choice */
+        for (k = ls; k < r; k++) buf[wp++] = buf[k];
+    }
+    if (system7) {
+        if (wp > 0 && buf[wp - 1] != '\r' && buf[wp - 1] != '\n') buf[wp++] = '\r';
+        buf[wp++]='C'; buf[wp++]='H'; buf[wp++]='R'; buf[wp++]='O'; buf[wp++]='M';
+        buf[wp++]='E'; buf[wp++]='='; buf[wp++]='s'; buf[wp++]='y'; buf[wp++]='s';
+        buf[wp++]='t'; buf[wp++]='e'; buf[wp++]='m'; buf[wp++]='7'; buf[wp++]='\r';
+    }
+    SetFPos(refNum, fsFromStart, 0);
+    len = wp;
+    FSWrite(refNum, &len, buf);
+    SetEOF(refNum, wp);
+    FSClose(refNum);
 }

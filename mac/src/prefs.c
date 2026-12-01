@@ -47,6 +47,7 @@ void PrefsDefaults(AppPrefs *p)
     p->tcpPort = 0;                /* 0 ⇒ BRIDGE_PORT (D-028) */
     p->name[0] = '\0';
     p->console = 0;                /* classic: white text area */
+    p->chrome = 0;                 /* NeXT frame (CHROME= absent) */
     p->font[0] = '\0';             /* Monaco 9 */
     p->fontSize = 0;
     p->extra[0] = '\0';
@@ -127,6 +128,9 @@ static void ParseLine(AppPrefs *p, const char *line)
     } else if (strncmp(line, "CONSOLE=", 8) == 0) {
         /* CONSOLE=dark selects the dark text area; anything else is classic. */
         p->console = (strncmp(line + 8, "dark", 4) == 0 || strncmp(line + 8, "Dark", 4) == 0) ? 1 : 0;
+    } else if (strncmp(line, "CHROME=", 7) == 0) {
+        /* CHROME=system7 selects the classic Macintosh frame; anything else is NeXT. */
+        p->chrome = (strncmp(line + 7, "system7", 7) == 0 || strncmp(line + 7, "System7", 7) == 0) ? 1 : 0;
     } else if (strncmp(line, "FONT=", 5) == 0) {
         /* FONT=<name> <size>: the name is everything up to the LAST space (font
          * names have spaces: "New York"), the size the digits after it. */
@@ -301,6 +305,9 @@ OSErr SavePrefs(const AppPrefs *p)
     }
     if (p->console == 1) {
         strcat(buf, "CONSOLE=dark\r");
+    }
+    if (p->chrome == 1) {
+        strcat(buf, "CHROME=system7\r");
     }
     if (p->font[0]) {
         strcat(buf, "FONT="); strcat(buf, p->font);
