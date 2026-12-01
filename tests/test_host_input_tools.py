@@ -258,7 +258,8 @@ def test_capture_failure_is_reported_not_raised():
 # --- registration -----------------------------------------------------------
 def test_all_three_tools_are_registered():
     names = [t["name"] for t in tools.TOOLS]
-    for n in ("mac_host_click", "mac_host_menu", "mac_host_screenshot"):
+    for n in ("mac_host_click", "mac_host_menu", "mac_host_screenshot",
+              "mac_host_type", "mac_host_move"):
         assert n in names, f"{n} missing from TOOLS"
         assert n in tools.TOOL_HANDLERS, f"{n} missing from TOOL_HANDLERS"
 
@@ -285,6 +286,83 @@ def test_keep_front_reaches_the_driver():
     setup()
     tools.mac_host_menu(18, 9, 70, 112, keep_front=True)
     assert ("session", None, True, True) in CALLS, CALLS
+
+
+# --- mac_host_type / mac_host_move (2026-12-01, lesson 1) ---------------------
+def test_type_sends_text_then_key_on_the_real_keyboard():
+    setup()
+    r = tools.mac_host_type(text="SplashDemo", key="return")
+    assert r["success"] is True
+    args = last_cliclick()
+    assert args.index("t:SplashDemo") < args.index("kp:return")
+    assert "-w" in args, "keystrokes need a gap or a dialog drops some"
+
+
+def test_type_holds_modifiers_around_the_text():
+    """pi on a Mac is option-p: the base key with the modifier held."""
+    setup()
+    tools.mac_host_type(text="p", modifiers=["option"])
+    args = last_cliclick()
+    assert args.index("kd:alt") < args.index("t:p") < args.index("ku:alt")
+
+
+def test_type_refuses_non_ascii_without_touching_the_keyboard():
+    setup()
+    r = tools.mac_host_type(text="SplashDemo.\u03c0")
+    assert r["success"] is False and "ASCII" in r["error"]
+    assert not CALLS, "refused before any session (focus change) or keystroke"
+
+
+def test_type_never_presses_esc():
+    """Esc is the operator's stop key while a Session runs."""
+    setup()
+    r = tools.mac_host_type(key="escape")
+    assert r["success"] is False and "stop key" in r["error"]
+    assert not CALLS
+
+
+def test_type_with_nothing_to_type_is_refused():
+    setup()
+    assert tools.mac_host_type()["success"] is False
+
+
+def test_move_parks_the_pointer_without_clicking():
+    setup()
+    r = tools.mac_host_move(560, 450)
+    assert r["success"] is True and r["host"] == [1165, 582]      # 605+560, 104+28+450
+    args = last_cliclick()
+    assert args == ["m:1165,582", "m:1165,582"], "the move twice: one alone is dropped on 10.15"
+    assert not any(a.startswith(("c:", "dd:", "du:")) for a in args)
+
+
+def test_move_refuses_an_off_screen_point():
+    setup()
+    r = tools.mac_host_move(5000, 10)
+    assert r["success"] is False and not [c for c in CALLS if c[0] == "cliclick"]
+
+
+def test_fb_screenshot_save_path_writes_the_file_and_drops_the_image():
+    import tempfile
+    png = b"\x89PNG\r\n\x1a\nfake"
+    orig = tools.fb_export.capture_png
+    tools.fb_export.capture_png = lambda region=None: (png, {"width": 10, "height": 10})
+    try:
+        d = tempfile.mkdtemp()
+        out = os.path.join(d, "sub", "shot.png")
+        r = tools.mac_fb_screenshot(region=[0, 0, 10, 10], save_path=out)
+        assert r["success"] and r["saved"] == {"path": out, "bytes": len(png)}
+        assert "image" not in r, "a documentation run should not pass every picture through the conversation"
+        assert open(out, "rb").read() == png
+        r = tools.mac_fb_screenshot(save_path=out, return_image=True)
+        assert base64.b64decode(r["image"]) == png
+        assert tools.mac_fb_screenshot(save_path="relative.png")["success"] is False
+    finally:
+        tools.fb_export.capture_png = orig
+
+
+def test_the_new_host_tools_have_an_ssh_road_and_a_local_refusal():
+    for n in ("mac_host_type", "mac_host_move"):
+        assert n in tools.REMOTE_CAPABLE and n in tools.HOST_LOCAL_TOOLS
 
 
 if __name__ == "__main__":
