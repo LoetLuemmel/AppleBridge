@@ -587,7 +587,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d60 ("welcome window as an alert, a System 7 console look") — the version the
+**Current daemon:** 0.8d61 ("tells you when a new release exists") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect
@@ -595,6 +595,11 @@ daemon itself reports, from `mac/vers.r`.
   **Open Transport**, **MacTCP** and **Serial** — the last reaches a machine with no
   Ethernet at all, which is how the SE/30 is driven
 - Application-level heartbeat + watchdog, so a host that goes away cannot freeze the guest
+- **Tells you when a newer release exists** (daemon 0.8d61+): the host checks the latest
+  guest kit on GitHub at most once a day and, once per version and guest, has the daemon
+  raise a System 7 notice (the Notification Manager: a mark in the application menu, the
+  alert sound, a small alert). It only tells — installing stays your step with the kit.
+  Switch it off with `APPLEBRIDGE_UPDATE_CHECK=0` in `host/local.env`
 - Apple Events command execution (ToolServer returns output; MPW Shell does not)
 - Remote compilation and linking
 - 36 MCP tools for Claude Code — optional, on top of the control port

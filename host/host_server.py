@@ -34,6 +34,7 @@ import re
 import select
 import socket
 import sys
+import threading
 import time
 
 import screenshot_decode  # stdlib-only raw-pixmap -> PNG (runs under /usr/bin/python3)
@@ -58,6 +59,7 @@ except Exception:         # deployed copy predating it, or an unreadable channel
     notes = None
 
 import host_config                 # where the host's own address comes from (R1)
+import update_check                # "a newer AppleBridge exists" -> NOTIFY (0.8d61)
 
 # Resolved, never hardcoded: APPLEBRIDGE_HOST_IP -> host/local.env -> 0.0.0.0.
 # A literal here was correct on exactly one machine and produced an unreadable
@@ -363,7 +365,7 @@ ROUTED_VERBS = ("PING", "STATUS-via-mac_status", "DISKINFO", "LISTDIR", "MONITOR
                 "PROCLIST", "SCREENSHOT", "NBPLOOK", "AFPMOUNT", "AFPUNMOUNT",
                 "CLIPGET", "CLIPSET", "LAUNCH:", "QUIT:", "KEY:", "TYPE:",
                 "CLICK:", "REBOOT", "SHUTDOWN", "SWAPSELF", "QUITDAEMON",
-                "DELETE:", "MKDIR:", "TREE:", "TREE/")
+                "DELETE:", "MKDIR:", "TREE:", "TREE/", "NOTIFY:")
 
 
 def looks_like_verb(cmd):
@@ -597,6 +599,25 @@ def parse_hello_reply(resp):
     return (version, feat, nonce, proof)
 
 
+def parse_hello_build(resp):
+    """-> the build a daemon reports in its HELLO reply (';BUILD=0.8d61', daemon 0.8d61+), or '' if none."""
+    idx = (resp or "").find("ABVERSION:")
+    if idx < 0:
+        return ""
+    line = resp[idx:].split("\r")[0].split("\n")[0]
+    for f in line.split(";"):
+        if f.startswith("BUILD="):
+            return f[len("BUILD="):].strip()
+    return ""
+
+
+def update_check_enabled():
+    """APPLEBRIDGE_UPDATE_CHECK from the environment, else host/local.env; on by default."""
+    if "APPLEBRIDGE_UPDATE_CHECK" in os.environ:
+        return update_check.enabled()
+    return update_check.enabled(host_config.read_local_env())
+
+
 def parse_hello_name(resp):
     """-> the guest name a daemon reports in its HELLO reply (';NAME=<name>', daemon 0.8d48+), or '' if none.
 
@@ -771,6 +792,8 @@ class AppleBridgeServer:
         self.peer_version = 1     # negotiated protocol version (1 = legacy v0.1)
         self.peer_feat = set()    # capability tokens advertised by a v0.2 daemon
         self.peer_name = ""      # NAME= the daemon reported in HELLO (0.8d48+, D-028); '' = none
+        self.peer_build = ""     # BUILD= the daemon reported in HELLO (0.8d61+); '' = an older daemon
+        self.pending_notice = None   # (text, build) for NOTIFY, set by the update check thread
         self.authed = True        # command flow permitted (False only mid-auth-fail)
         # Crash black-box: the last verb/command handed to the daemon + when. If the
         # daemon drops right after (a guest fault killing the emulator), we log which
@@ -1466,6 +1489,41 @@ class AppleBridgeServer:
         resp = self.send_raw("PING", timeout=HEARTBEAT_TIMEOUT)
         return resp is not None
 
+    def start_update_check(self):
+        """Ask (in the background) whether a newer release exists for this daemon.
+
+        Only the GitHub lookup runs in the thread. The NOTIFY itself is sent by
+        the main loop on an idle tick (deliver_notice), because this link has no
+        lock: a second thread writing to the socket would interleave with a
+        command and every reply after it would be a frame behind. A daemon
+        before 0.8d61 reports no BUILD= and is not told - it would not know the
+        verb, and an unknown verb falls through to ToolServer and "succeeds"."""
+        if not self.peer_build or not update_check_enabled():
+            return
+        build, guest = self.peer_build, GUEST_NAME
+
+        def work():
+            try:
+                self.pending_notice = update_check.pending_notice(guest, build)
+            except Exception as e:          # never let a lookup take the server down
+                log(f"update check failed: {e}")
+        threading.Thread(target=work, name="update-check", daemon=True).start()
+
+    def deliver_notice(self):
+        """Send a pending NOTIFY (main loop only). Remembered as told only when
+        the daemon confirms; otherwise the next connect tries again."""
+        notice, self.pending_notice = self.pending_notice, None
+        if not notice or not self.connected:
+            return
+        text, build = notice
+        resp = self.send_raw(f"NOTIFY:{text}")
+        if resp and resp.startswith("STATUS:0"):
+            update_check.mark_notified(GUEST_NAME, build)
+            log(f"update notice: told the guest that AppleBridge {build} is available "
+                f"(it runs {self.peer_build})")
+        else:
+            log(f"update notice: NOTIFY not confirmed ({(resp or 'no reply')[:60]!r}); will try again")
+
     def negotiate_version(self):
         """HELLO probe right after (re)connect: agree a protocol version and,
         when a token is configured, complete the mutual auth handshake. Sets
@@ -1486,6 +1544,7 @@ class AppleBridgeServer:
         self.peer_version = 1
         self.peer_feat = set()
         self.peer_name = ""
+        self.peer_build = ""
         self.authed = not AUTH_TOKEN     # no token => auth not required => open
         if not self.connected or not self.client_socket:
             return
@@ -1543,6 +1602,8 @@ class AppleBridgeServer:
             return
         if verdict == "nameless":
             log(f"HELLO: guest reports no NAME= (daemon older than 0.8d48?) - accepted as {GUEST_NAME!r} UNVERIFIED")
+        self.peer_build = parse_hello_build(resp or "")
+        self.start_update_check()
 
         if not AUTH_TOKEN:
             if self.peer_version >= 2:
@@ -2231,6 +2292,9 @@ def run_control_server(server):
                 # so the daemon's watchdog stays fed and we notice a dead/replaced
                 # connection. Skip while a real command is obviously not in flight.
                 server.refuse_extra_daemons()   # a second daemon on this port: say so, close it
+                if server.connected and server.pending_notice:
+                    server.deliver_notice()        # a newer release exists (0.8d61): tell the Mac
+                    last_io = time.monotonic()
                 if server.connected and time.monotonic() - last_io >= HEARTBEAT_INTERVAL:
                     if server.heartbeat():
                         missed = 0
@@ -2668,6 +2732,11 @@ def run_control_server(server):
                         out = resp if resp is not None else "No response"
                     elif cmd == "MONITOR" or cmd.startswith("MONITOR:"):
                         # MONITOR:0|1 -> hide/show the daemon's Verbose window
+                        resp = server.send_raw(cmd)
+                        out = resp if resp is not None else "No response"
+                    elif cmd.startswith("NOTIFY:"):
+                        # NOTIFY:<text> -> a Notification Manager notice on the Mac (0.8d61)
+                        log(f"verb: {cmd[:60]!r}")
                         resp = server.send_raw(cmd)
                         out = resp if resp is not None else "No response"
                     elif cmd.startswith("AFPMOUNT:"):
