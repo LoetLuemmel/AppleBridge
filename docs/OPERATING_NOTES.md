@@ -2853,3 +2853,30 @@ took the front and gave it back, and changed nothing. The host server now
   contents instead of renaming. When a guest reports a version you did not install,
   read the alias's original (Finder → Get Info) before anything else; an old build
   also tends to drop `TCPPORT=`/`NAME=` from the prefs on its next save.
+
+## 2026-12-01 — driving the THINK Project Manager for a lesson: three things that did not do what they said
+
+Lesson 1 (THINK C splash screen, D-031) built a project in the THINK Project Manager
+(Symantec C++ 8) on dev2019 entirely by remote control. Three steps reported success
+and did nothing, or did the wrong thing:
+
+* **`mac_type` / `mac_key` reach nowhere in TPM's Standard File dialogs.** In "Name new
+  project:" ten typed characters and an Option-P came back `Typed` / `Key` — and the
+  field stayed empty. The host's real keyboard works: `guest_input.py --keep-front click
+  <field>` then `cliclick -w 60 t:SplashDemo kd:alt t:p ku:alt` (π = Option-P). The same
+  real keyboard is how Standard File's type-select works (`t:Sym` + `kp:enter` opened the
+  Symantec folder). Check the field by a framebuffer shot, never by the reply.
+* **A Standard File popup stayed open after `guest_input.py menu`.** The second popup
+  gesture of the session (folder popup → "Development") left the menu drawn and held
+  across two fb shots — the release had not registered. A plain `guest_input.py click`
+  on the wanted item closed it and selected the folder. A menu held open starves the
+  daemon (see the root `CLAUDE.md`), so after every popup gesture take one shot and,
+  if the menu is still drawn, release it at once.
+* **TPM does not notice a source file changed behind its back.** After `mac_put_file`
+  replaced `SplashDemo.c`, Project ▸ Run started the OLD build without asking to update
+  (Code size unchanged). Project ▸ Remove Objects (confirm OK) then Run → "Bring the
+  project up to date?" → Update rebuilt it. Same class as the earlier stale-editor-buffer
+  note in the THINK C remote demo: a host-side edit is invisible to TPM's change tracking.
+
+Also measured: a `WaitNextEvent` loop holding a splash window for 2.5 s left the bridge
+answering (`STAT` 150 ms, `mac_status` normal) — the yield obligation, confirmed once more.

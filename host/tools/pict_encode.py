@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""pict_encode.py - turn a host image into a classic-Mac 'PICT' (version 2, 8-bit, PackBits).
+
+Made for the THINK C splash-screen lesson (2026-12-01): the guest app does
+GetPicture(128) + DrawPicture, so the artwork has to arrive as a real 'PICT'
+resource. The picture is a single PackBitsRect (opcode $0098) with its own
+colour table, which is what Photoshop or ResEdit would paste.
+
+    uv run --with Pillow python host/tools/pict_encode.py SRC.png OUT_DIR \
+        [--size 200x200] [--id 128] [--system-palette] [--dither]
+
+Writes into OUT_DIR:
+    splash.pict      the bare PICT (no 512-byte file header) = the resource's bytes
+    splash.r         Rez source:  data 'PICT' (ID) { $"..." };
+    splash.rsrc      a resource fork holding only that 'PICT' (for mac_put_file resource_path)
+    preview.png      what the guest will draw, for eyeballing on the host
+
+--system-palette maps to the Mac's 8-bit system CLUT (what an 8-bit guest screen shows
+anyway, so no surprise colour shifts); without it an adaptive 256-colour table is used.
+"""
+import argparse
+import os
+import struct
+import sys
+
+try:
+    from PIL import Image
+except ImportError:          # the encoders below run on stdlib; only image I/O needs Pillow
+    Image = None
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from gif_to_rez import packbits_row      # noqa: E402  (Apple PackBits, round-trip tested there)
+import kit_icon                          # noqa: E402  (minimal resource-fork writer)
+
+FIXED_72 = 0x00480000                     # 72 dpi as Fixed
+
+
+def system_palette():
+    """The Mac 8-bit system CLUT in index order: white (0) ... black (255)."""
+    lv = [0xFF, 0xCC, 0x99, 0x66, 0x33, 0x00]
+    pal = [(r, g, b) for r in lv for g in lv for b in lv][:215]
+    ramp = [0xEE, 0xDD, 0xBB, 0xAA, 0x88, 0x77, 0x55, 0x44, 0x22, 0x11]
+    pal += [(v, 0, 0) for v in ramp] + [(0, v, 0) for v in ramp] + [(0, 0, v) for v in ramp] \
+        + [(v, v, v) for v in ramp]
+    pal += [(0, 0, 0)]
+    return pal
+
+
+def quantize(img, w, h, use_system=False, dither=False):
+    """RGB image -> (indexed pixels bytes, palette list of (r,g,b))."""
+    img = img.convert("RGBA")
+    bg = Image.new("RGBA", img.size, (255, 255, 255, 255))     # transparency -> white window
+    img = Image.alpha_composite(bg, img).convert("RGB").resize((w, h), Image.LANCZOS)
+    d = Image.FLOYDSTEINBERG if dither else Image.NONE
+    if use_system:
+        pal = system_palette()
+        p = Image.new("P", (1, 1))
+        p.putpalette([c for rgb in pal for c in rgb])
+        q = img.quantize(palette=p, dither=d)
+    else:
+        q = img.quantize(colors=256, method=Image.MEDIANCUT, dither=d)
+        flat = q.getpalette()[:256 * 3]
+        flat += [0] * (256 * 3 - len(flat))
+        pal = [tuple(flat[i:i + 3]) for i in range(0, 256 * 3, 3)]
+    return q.tobytes(), pal
+
+
+def rect(top, left, bottom, right):
+    return struct.pack(">hhhh", top, left, bottom, right)
+
+
+def encode(pixels, pal, w, h):
+    """PICT v2 bytes for one 8-bit WxH image with colour table `pal` (256 entries)."""
+    assert len(pixels) == w * h and len(pal) == 256
+    frame = rect(0, 0, h, w)
+    rowbytes = w if w % 2 == 0 else w + 1             # rowBytes must be even
+    ops = bytearray()
+    ops += struct.pack(">HH", 0x0011, 0x02FF)         # VersionOp, version 2
+    ops += struct.pack(">H", 0x0C00)                  # HeaderOp: extended v2 header
+    ops += struct.pack(">hhII", -2, 0, FIXED_72, FIXED_72) + frame + b"\0\0\0\0"
+    ops += struct.pack(">H", 0x001E)                  # DefHilite
+    ops += struct.pack(">HH", 0x0001, 10) + frame     # Clip region = the frame
+    ops += struct.pack(">H", 0x0098)                  # PackBitsRect
+    # PixMap minus baseAddr
+    ops += struct.pack(">H", rowbytes | 0x8000) + frame
+    ops += struct.pack(">hhIII", 0, 0, 0, FIXED_72, FIXED_72)          # pmVersion, packType, packSize, h/vRes
+    ops += struct.pack(">hhhhIII", 0, 8, 1, 8, 0, 0, 0)               # pixelType..pmReserved
+    # ColorTable
+    ops += struct.pack(">IHH", 0, 0, 255)
+    for i, (r, g, b) in enumerate(pal):
+        ops += struct.pack(">HHHH", i, r * 257, g * 257, b * 257)
+    ops += frame + frame + struct.pack(">h", 0)       # srcRect, dstRect, mode srcCopy
+    for y in range(h):
+        row = pixels[y * w:(y + 1) * w] + (b"\0" if rowbytes != w else b"")
+        packed = packbits_row(row)
+        ops += (struct.pack(">H", len(packed)) if rowbytes > 250 else struct.pack(">B", len(packed))) + packed
+    if len(ops) % 2:
+        ops += b"\0"                                  # opcodes stay word-aligned
+    ops += struct.pack(">H", 0x00FF)                  # EndOfPicture
+    body = frame + bytes(ops)
+    return struct.pack(">H", (len(body) + 2) & 0xFFFF) + body
+
+
+def rez_text(data, rid, name="Splash"):
+    lines = [f"/* Generated by host/tools/pict_encode.py - {len(data)} bytes */",
+             f"data 'PICT' ({rid}, \"{name}\", purgeable) {{"]
+    for i in range(0, len(data), 16):
+        chunk = data[i:i + 16].hex()
+        lines.append('\t$"' + " ".join(chunk[j:j + 4] for j in range(0, len(chunk), 4)) + '"')
+    lines.append("};")
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("src")
+    ap.add_argument("out_dir")
+    ap.add_argument("--size", default="200x200")
+    ap.add_argument("--id", type=int, default=128)
+    ap.add_argument("--system-palette", action="store_true")
+    ap.add_argument("--dither", action="store_true")
+    a = ap.parse_args()
+    w, h = (int(v) for v in a.size.lower().split("x"))
+    pixels, pal = quantize(Image.open(a.src), w, h, a.system_palette, a.dither)
+    pict = encode(pixels, pal, w, h)
+    os.makedirs(a.out_dir, exist_ok=True)
+    open(os.path.join(a.out_dir, "splash.pict"), "wb").write(pict)
+    open(os.path.join(a.out_dir, "splash.r"), "w", encoding="utf-8").write(rez_text(pict, a.id))
+    open(os.path.join(a.out_dir, "splash.rsrc"), "wb").write(kit_icon.resource_fork({"PICT": pict}, rid=a.id))
+    prev = Image.frombytes("P", (w, h), pixels)
+    prev.putpalette([c for rgb in pal for c in rgb])
+    prev.convert("RGB").save(os.path.join(a.out_dir, "preview.png"))
+    print(f"PICT {w}x{h}, {len(pict):,} bytes ({len(pict) * 100 // (w * h)}% of raw) -> {a.out_dir}")
+
+
+if __name__ == "__main__":
+    main()
