@@ -111,11 +111,12 @@ def test_unpatched_emulator_is_never_signalled():
     fb_export.find_basilisk = lambda: (os.getpid(), unpatched)
     os.kill = lambda pid, sig: kills.append((pid, sig))
     try:
-        try:
-            fb_export.capture_png()
-            assert False, "capture accepted an unpatched binary"
-        except fb_export.FbExportError as e:
-            assert e.reason == "unpatched", e.reason
+        for capture in (fb_export.capture_png, fb_export.capture_frame):   # capture_frame: the menu check's look
+            try:
+                capture()
+                assert False, f"{capture.__name__} accepted an unpatched binary"
+            except fb_export.FbExportError as e:
+                assert e.reason == "unpatched", e.reason
         assert kills == [], f"an unpatched emulator was signalled: {kills}"
     finally:
         fb_export.find_basilisk, os.kill = real_find, real_kill

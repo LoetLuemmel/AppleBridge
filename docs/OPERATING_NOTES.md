@@ -2880,3 +2880,24 @@ and did nothing, or did the wrong thing:
 
 Also measured: a `WaitNextEvent` loop holding a splash window for 2.5 s left the bridge
 answering (`STAT` 150 ms, `mac_status` normal) — the yield obligation, confirmed once more.
+
+## 2026-12-01 — lesson 2 (ResEdit): the host keyboard's named keys never arrived
+
+The first run of `mac_host_type` in a real job — typing four menu resources
+into ResEdit 2.1.1 on dev2019 — found that only half of it worked:
+
+* **Text, ⌘ shortcuts and Option characters arrived; named keys did not.** cliclick's
+  `t:` text and `kd:`/`ku:` modifiers reach Basilisk II, but `kp:return`, `kp:delete`,
+  `kp:arrow-left` and `kp:end` did nothing at all (the reply said success). System
+  Events `key code 51` deleted at once. Named keys now go through System Events.
+  The live test that shipped the tool typed only text and Option-P, so it could not see this —
+  a key the test never pressed is a key the test never checked.
+* **The guest's keyboard layout is German.** … is Option-period there; Option-semicolon
+  (the US position) produced a character Chicago has no glyph for, drawn as an empty box.
+* **A menu stayed open after `mac_host_menu`** (ResEdit's Edit → Clear Item), the
+  second case after lesson 1's popup. A highlighted menu bar title is measurable
+  (rows 2, 3, 16, 17 under the title: 0.87–0.90 dark when highlighted, 0.00 when not),
+  so the tool now looks once more and releases the button at the item if the menu is
+  still open.
+* `home`/`end` in a classic TextEdit field insert a control character (a box), not a
+  caret move — the Standard File name field showed `AX□b` after `end`.

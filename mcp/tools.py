@@ -643,7 +643,10 @@ gesture — press, drag, release in a single motion. There is deliberately no
 "open the menu and look around" mode: a menu left open blocks the guest's event
 loop, which starves the background daemon and drops the bridge for ~30 s. So
 the item's position must be known BEFORE the call (from an earlier capture of
-that menu, or the app's known layout).
+that menu, or the app's known layout). For a menu bar title the tool looks once
+more afterwards: if the title is still highlighted (the release was lost - seen
+twice on 2026-12-01) it releases the button at the item and says
+`released_open_menu`.
 
 SUBMENUS: pass `via`, the points the pointer rests on between title and item,
 in order — typically the parent item, then a point inside the submenu on the
@@ -705,8 +708,11 @@ ten typed characters came back "Typed" and the name field stayed EMPTY
 front, so the guest gets real key-down events — the same path a person takes.
 
 `text` (printable ASCII, up to 256 characters) is typed first, then `key` is
-pressed (return, enter, tab, space, delete, forwarddelete, left, right, up, down,
-home, end, pageup, pagedown). `modifiers` are held around both — that is how a
+pressed (return, enter, tab, space, backspace = delete, forwarddelete, left,
+right, up, down, home, end, pageup, pagedown — sent as System Events key codes,
+because cliclick's named keys never reached Basilisk II, 2026-12-01). A classic
+TextEdit field does not understand home/end/pageup/pagedown: it inserts them
+as a character (an empty box) — use them only where the app handles them. `modifiers` are held around both — that is how a
 Mac makes characters beyond ASCII: π is text "p" with modifiers ["option"].
 Non-ASCII text is refused rather than typed wrong. Esc is never pressed: it is
 the operator's stop key — use mac_key escape.
@@ -719,7 +725,7 @@ LOCAL emulator, or a remote guest with an ssh row in guests.conf.""",
             "type": "object",
             "properties": {
                 "text": {"type": "string", "description": "Printable ASCII typed first (max 256)"},
-                "key": {"type": "string", "description": "Then press this key: return, enter, tab, space, delete, forwarddelete, left, right, up, down, home, end, pageup, pagedown"},
+                "key": {"type": "string", "description": "Then press this key: return, enter, tab, space, backspace (= delete), forwarddelete, left, right, up, down, home, end, pageup, pagedown"},
                 "modifiers": {"type": "array", "items": {"type": "string"},
                               "description": "Held around text and key: cmd, shift, option/alt, control/ctrl"},
                 "keep_front": {"type": "boolean", "description": "Leave the emulator frontmost afterwards (saves ~0.7 s on the next gesture of a run; the last one should omit it)."}
@@ -2646,9 +2652,14 @@ def mac_host_menu(title_x: int, title_y: int,
             hvia = [guest_input.guest_to_host(g["origin"], g["title_h"], vx, vy)
                     for vx, vy in pts]
             s.cliclick(guest_input.build_menu_gesture(title, item, hvia))
+            released = guest_input.release_menu_if_open(s, int(title_x), int(title_y), item)
         r = {"success": True, "title": [int(title_x), int(title_y)],
              "item": [int(item_x), int(item_y)],
              "kept_front": bool(keep_front)}
+        if released:
+            r["released_open_menu"] = True
+            r["hint"] = ("the menu was still open after the gesture (release lost); a mouse-up at the "
+                         "item released it - check the result by a screenshot")
         if pts:
             r["waypoints"] = [list(p) for p in pts]
         return r
@@ -2703,9 +2714,16 @@ def mac_host_type(text: Optional[str] = None, key: Optional[str] = None,
     """
     hold = ",".join(modifiers) if modifiers else None
     try:
-        args = guest_input.build_type(text, key, hold)      # refuses before any focus change
+        # both are built (and refused) before any focus change or keystroke
+        text_args = guest_input.build_type(text, hold) if text else None
+        key_script = guest_input.build_key_script(key, hold) if key else None
+        if not text_args and not key_script:
+            raise guest_input.InputError("nothing to type: give text, key, or both")
         with guest_input.Session(keep_front=bool(keep_front)) as s:
-            s.cliclick(args)
+            if text_args:
+                s.cliclick(text_args)               # text: cliclick, which arrives
+            if key_script:
+                s.keyscript(key_script)             # named keys: System Events (cliclick kp: does not)
         r = {"success": True, "typed": text or "", "key": key or None,
              "modifiers": modifiers or [], "kept_front": bool(keep_front),
              "hint": "sent as physical keys; the guest's layout decides the characters - verify by a screenshot"}
