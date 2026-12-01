@@ -107,6 +107,14 @@ Negotiated version = `min(hostVer, daemonVer)`. `FEAT=` is a CSV of optional
 capabilities (`auth`, later `persist`, `compress`) so features can be added
 without bumping the integer each time.
 
+Two more fields follow, each ignored by a host that does not know it:
+`;NAME=<guest>` (daemon 0.8d48+), which the hub checks against its guest table
+(D-028), and `;BUILD=<short version>` (daemon 0.8d61+, from the daemon's `'vers'`
+1, e.g. `0.8d61`). The host compares `BUILD=` with the latest release
+(`host/update_check.py`) and, when it is older, sends `NOTIFY:<text>`. The daemon
+shows that text with the Notification Manager. A daemon that reports no `BUILD=`
+is never sent `NOTIFY`: it would not know the verb.
+
 **Why HELLO rides in STDOUT of a STATUS frame** (not a brand-new top-level frame):
 it reuses the length-framed reader on both sides, and an old host (v0.1) that ever
 meets a v0.2 daemon just sees a normal command reply it can ignore.

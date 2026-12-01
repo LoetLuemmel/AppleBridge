@@ -25,6 +25,7 @@
 #include <Aliases.h>
 #include <AppleEvents.h>
 #include <Balloons.h>      /* HMGetHelpMenuHandle: our item in the system Help menu */
+#include <Notification.h>  /* NMInstall: NOTIFY, e.g. "a new AppleBridge is available" (0.8d61) */
 #include <Gestalt.h>
 #include <Shutdown.h>
 #include <OSUtils.h>
@@ -4058,10 +4059,94 @@ static long ReadFrontScrap(Handle h)
 /* STAT, in its own function (0.8d50): the heap fields made its buffers larger,
  * and inside ProcessRequest that tipped the 68K 32 KB frame over the edge --
  * SC answered "Internal error compiling ProcessRequest" (2026-11-21). */
+/* This daemon's build, "0.8d61", from its own 'vers' 1 (the short version
+ * string), read once. STAT and HELLO report it so the host can tell whether a
+ * newer release exists (0.8d61). Empty if the resource is missing. */
+static const char *BuildVersion(void)
+{
+    static char v[16];
+    static Boolean done = false;
+    if (!done) {
+        Handle h = GetResource('vers', 1);
+        short  n = 0, k;
+        done = true;
+        if (h != NULL && *h != NULL) {
+            n = (short)((unsigned char *)*h)[6];
+            if (n > (short)sizeof(v) - 1) n = (short)sizeof(v) - 1;
+            for (k = 0; k < n; k++) v[k] = (char)((unsigned char *)*h)[7 + k];
+        }
+        v[n] = '\0';
+    }
+    return v;
+}
+
+/* NOTIFY:<text> - tell the person at the Mac something, the System 7 way.
+ *
+ * The daemon is a background application, and the Notification Manager is how
+ * one of those asks for attention: a diamond beside its name in the
+ * application menu, the alert sound, and a small alert with the text. It does
+ * not stop the event loop - the bridge keeps running while the alert is up -
+ * and nmResp = -1 has the Notification Manager remove the request by itself
+ * once the alert is dismissed. The host sends it when a newer release exists
+ * (host/update_check.py), once per version and guest. The record and its string
+ * must outlive the call, so both are static; a second NOTIFY replaces the
+ * first. The text also goes to the console. */
+static NMRec   gNote;
+static Str255  gNoteStr;
+static Boolean gNoteUp = false;
+
+static Boolean NotifyVerb(ABConn *conn, char *request, long requestLen)
+{
+    CommandResult res;
+    long   i = (long)strlen(PROTO_NOTIFY);
+    short  n = 0;
+    OSErr  err;
+    char   line[LOG_W];
+    const char *state;
+    Handle h;
+    short  len, k;
+
+    while (i < requestLen && n < 250 && request[i] != '\r' && request[i] != '\n' && request[i] != '\0')
+        gNoteStr[1 + n++] = (unsigned char)request[i++];
+    gNoteStr[0] = (unsigned char)n;
+
+    if (gNoteUp) (void)NMRemove(&gNote);   /* gone already if it was answered: harmless */
+    gNote.qType    = nmType;
+    gNote.nmMark   = 1;                    /* the diamond in the application menu */
+    gNote.nmIcon   = NULL;
+    gNote.nmSound  = (Handle)-1;           /* the system alert sound */
+    gNote.nmStr    = (n > 0) ? (StringPtr)gNoteStr : NULL;
+    gNote.nmResp   = (NMUPP)-1;            /* removed by the Notification Manager once seen */
+    gNote.nmRefCon = 0;
+    err = NMInstall(&gNote);
+    gNoteUp = (err == noErr);
+
+    for (k = 0; k < n && k < LOG_W - 1; k++) line[k] = (char)gNoteStr[1 + k];
+    line[k] = '\0';
+    StatusMessage(line);
+
+    state = (err == noErr) ? "notified" : "NMInstall failed";
+    len = (short)strlen(state);
+    h = NewHandle(len + 1);
+    if (h != NULL) {
+        HLock(h);
+        for (k = 0; k < len; k++) (*h)[k] = state[k];
+        (*h)[len] = '\r';
+        HUnlock(h);
+    }
+    res.exitCode = (err == noErr) ? 0 : -1;
+    res.outData  = h;
+    res.outLen   = (h != NULL) ? (len + 1) : 0;
+    res.errData[0] = '\0';
+    SendCommandResult(conn, &res);
+    if (h != NULL) DisposeHandle(h);
+    return true;
+}
+
 static void StatVerb(ABConn *conn)
 {
-    char frame[512];
-    char body[448];   /* counters + net= + heap= + the install path (home=, up to 256) */
+    char frame[576];
+    char body[512];   /* counters + net= + heap= + build= + the install path (home=, up to 256) */
     char *b = body;
     char *f = frame;
     long now = TickCount();
@@ -4079,6 +4164,7 @@ static void StatVerb(ABConn *conn)
     b = StatStr(b, ";heapused=");   b = StatDec(b, HeapZoneSize() - FreeMem());
     b = StatStr(b, ";heappeak=");   b = StatDec(b, HeapPeak());
     b = StatStr(b, ";heaplimit=");  b = StatDec(b, HeapLimit());
+    b = StatStr(b, ";build=");      b = StatStr(b, BuildVersion());   /* 0.8d61: for the update notice */
     *b = '\0';
     f = StatStr(f, "STATUS:0\rSTDOUT:");
     f = StatDec(f, (long)(b - body));
@@ -4202,6 +4288,10 @@ Boolean ProcessRequest(ABConn *conn, char *request, long requestLen)
             bp = StatStr(bp, ";NAME=");
             bp = StatStr(bp, gPrefs.name);
         }
+        /* The build (0.8d61), so the host can tell this daemon a newer release
+         * exists. Unknown to older hosts, which ignore the field. */
+        bp = StatStr(bp, ";BUILD=");
+        bp = StatStr(bp, BuildVersion());
         *bp = '\0';
 
         fp = StatStr(fp, "STATUS:0\rSTDOUT:");
@@ -6392,6 +6482,16 @@ msinstall_reply:
         SetActivity("DISKINFO");
         ok = DiskInfoVerb(conn, request, requestLen);
         ShowDiskInfoRequest(request);   /* and on screen, not only to the host */
+        gLastTX = TickCount();
+        gTXCount++;
+        return ok;
+    }
+
+    /* NOTIFY: verb: a notice for the person at the Mac (Notification Manager). */
+    if (strncmp(request, PROTO_NOTIFY, strlen(PROTO_NOTIFY)) == 0) {
+        Boolean ok;
+        SetActivity("NOTIFY");
+        ok = NotifyVerb(conn, request, requestLen);
         gLastTX = TickCount();
         gTXCount++;
         return ok;

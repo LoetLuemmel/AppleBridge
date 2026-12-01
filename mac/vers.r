@@ -6,7 +6,11 @@
  * the classic way to tell builds apart (replacing ad-hoc names like
  * "AppleBridge5"). One 'vers' file stamps the whole suite uniformly.
  *
- * This build: 0.8 development — d60 lays the one-shot welcome window out like a System 7 alert
+ * This build: 0.8 development — d61 tells the person at the Mac when a newer release exists: STAT and
+ * HELLO report the build (build= / BUILD=), and the new NOTIFY:<text> verb raises a Notification Manager
+ * notice (the diamond in the application menu, the alert sound, a small alert) without stopping the
+ * event loop. The host decides when (host/update_check.py, once per version and guest) (2026-12-01).
+ * d60 lays the one-shot welcome window out like a System 7 alert
  * (HIG: the daemon's own icon at the upper left, Chicago 12 text beside it, a default OK button with
  * its outline in the lower right, a movable-modal frame without a close box) -- still modeless, so the
  * bridge keeps running -- rebuilds the installer against the 0.8d52 prefs code, and adds
@@ -171,16 +175,16 @@
 
 resource 'vers' (1) {
     0x00, 0x80,          /* 0.8.0 in BCD: major=0, minor=8, bugfix=0 */
-    development, 0x60,   /* development stage, non-release revision 60 (BCD) */
+    development, 0x61,   /* development stage, non-release revision 61 (BCD) */
     verUS,
-    "0.8d60",            /* short version -> Finder "Version" column + Get Info */
-    "AppleBridge 0.8d60 - welcome window as an alert"  /* long -> Get Info */
+    "0.8d61",            /* short version -> Finder "Version" column + Get Info */
+    "AppleBridge 0.8d61 - tells you when a new release exists"  /* long -> Get Info */
 };
 
 resource 'vers' (2) {
     0x00, 0x80,
-    development, 0x60,
+    development, 0x61,
     verUS,
-    "0.8d60",
+    "0.8d61",
     "AppleBridge"        /* the shared/suite version line */
 };
