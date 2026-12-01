@@ -237,6 +237,15 @@ def check():
     return pid, exe
 
 
+def capture_frame(timeout=5.0):
+    """One frame as the parse_dump dict (raw pixels + palette), for code that
+    LOOKS at the screen instead of saving it - e.g. guest_input's check that a
+    menu really closed. Same safety as capture_png: never signals an unverified
+    process."""
+    pid, _ = check()
+    return parse_dump(request_dump(pid, timeout=timeout))
+
+
 def capture_png(region=None, timeout=5.0):
     """One frame as (png_bytes, meta). Raises FbExportError, never signals an
     unverified process. `region` = (x, y, w, h) guest pixels, cropped at

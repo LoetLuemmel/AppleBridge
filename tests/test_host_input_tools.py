@@ -77,11 +77,23 @@ class FakeSession:
         CALLS.append(("cliclick", args))
         return ""
 
+    def keyscript(self, script):
+        CALLS.append(("keyscript", script))
+        return ""
+
+
+REAL_RELEASE = gi.release_menu_if_open
+RELEASE_RESULT = [False]
+
 
 def setup():
     CALLS.clear()
     FakeSession.raise_on_enter = None
     gi.Session = FakeSession
+    RELEASE_RESULT[0] = False
+    # never look at the real emulator from a unit test
+    gi.release_menu_if_open = lambda s, tx, ty, item, **k: (
+        CALLS.append(("release_check", tx, ty, tuple(item))) or RELEASE_RESULT[0])
 
 
 def last_cliclick():
@@ -294,8 +306,29 @@ def test_type_sends_text_then_key_on_the_real_keyboard():
     r = tools.mac_host_type(text="SplashDemo", key="return")
     assert r["success"] is True
     args = last_cliclick()
-    assert args.index("t:SplashDemo") < args.index("kp:return")
+    assert "t:SplashDemo" in args and not any(a.startswith("kp:") for a in args), \
+        "cliclick kp: never reached Basilisk II (lesson 2)"
     assert "-w" in args, "keystrokes need a gap or a dialog drops some"
+    kinds = [c[0] for c in CALLS if c[0] in ("cliclick", "keyscript")]
+    assert kinds == ["cliclick", "keyscript"], "text first, then the key"
+    assert CALLS[-1][1].endswith("key code 36")
+
+
+def test_backspace_is_a_key_name():
+    setup()
+    assert tools.mac_host_type(key="backspace")["success"] is True
+    assert CALLS[-1] == ("keyscript", 'tell application "System Events" to key code 51')
+
+
+def test_menu_checks_that_the_menu_closed_and_reports_a_release():
+    setup()
+    r = tools.mac_host_menu(18, 9, 70, 112)
+    assert ("release_check", 18, 9, (675, 244)) in CALLS     # item 605+70, 104+28+112
+    assert "released_open_menu" not in r
+    setup()
+    RELEASE_RESULT[0] = True
+    r = tools.mac_host_menu(18, 9, 70, 112)
+    assert r["released_open_menu"] is True and "screenshot" in r["hint"]
 
 
 def test_type_holds_modifiers_around_the_text():

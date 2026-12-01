@@ -668,32 +668,49 @@ def test_esc_stop_can_be_switched_off():
             os.environ["APPLEBRIDGE_ESC_STOP"] = old
 
 
-# --- typing on the real keyboard (2026-12-01, lesson 1) ---------------------
-def test_build_type_types_then_presses_with_a_gap():
-    args = gi.build_type("SplashDemo", "return")
-    assert args[:2] == ["-w", str(gi.TYPE_DELAY_MS)]
-    assert args[2:] == ["t:SplashDemo", "kp:return"]
+# --- typing on the real keyboard (2026-12-01, lessons 1 and 2) --------------
+def test_build_type_types_text_with_a_gap():
+    args = gi.build_type("SplashDemo")
+    assert args == ["-w", str(gi.TYPE_DELAY_MS), "t:SplashDemo"]
 
 
 def test_build_type_makes_pi_the_mac_way():
     assert gi.build_type("p", hold="option")[2:] == ["kd:alt", "t:p", "ku:alt"]
 
 
-def test_build_type_refuses_what_has_no_key_or_means_stop():
-    for kw in ({"text": "\u03c0"}, {"text": "a\tb"}, {"key": "esc"}, {"key": "hyper"},
-               {}, {"text": "x" * (gi.MAX_TYPE_CHARS + 1)}):
+def test_build_type_refuses_what_has_no_key():
+    for text in ("\u03c0", "a\tb", "", "x" * (gi.MAX_TYPE_CHARS + 1)):
         try:
-            gi.build_type(**kw)
+            gi.build_type(text)
         except gi.InputError:
             continue
-        raise AssertionError(f"build_type accepted {kw!r}")
+        raise AssertionError(f"build_type accepted {text!r}")
+
+
+def test_named_keys_go_through_system_events_not_cliclick_kp():
+    """Lesson 2: cliclick kp:return/delete/left/end never reached Basilisk II;
+    System Events key code 51 deleted at once."""
+    assert gi.build_key_script("return") == 'tell application "System Events" to key code 36'
+    assert gi.build_key_script("backspace") == gi.build_key_script("delete")
+    assert gi.build_key_script("delete").endswith("key code 51")
+    assert gi.build_key_script("left", hold="cmd,shift").endswith(
+        "key code 123 using {command down, shift down}")
+
+
+def test_build_key_script_refuses_esc_and_unknown_keys():
+    for key in ("esc", "escape", "hyper", ""):
+        try:
+            gi.build_key_script(key)
+        except gi.InputError:
+            continue
+        raise AssertionError(f"build_key_script accepted {key!r}")
 
 
 def test_build_move_moves_twice_and_never_clicks():
     assert gi.build_move((7, 8)) == ["m:7,8", "m:7,8"]
 
 
-def test_cmd_type_drives_one_session_with_the_built_args():
+def test_cmd_type_types_with_cliclick_and_presses_keys_with_system_events():
     import argparse
     sent = []
 
@@ -708,7 +725,10 @@ def test_cmd_type_drives_one_session_with_the_built_args():
             return False
 
         def cliclick(self, args):
-            sent.append(args)
+            sent.append(("cliclick", args))
+
+        def keyscript(self, script):
+            sent.append(("keyscript", script))
 
     real = gi.Session
     gi.Session = FakeSession
@@ -718,7 +738,57 @@ def test_cmd_type_drives_one_session_with_the_built_args():
         assert gi.cmd_type(ns) == 0
     finally:
         gi.Session = real
-    assert sent == [gi.build_type("Sym", "enter")]
+    assert sent == [("cliclick", gi.build_type("Sym")), ("keyscript", gi.build_key_script("enter"))]
+
+
+# --- a menu that stayed open (2026-12-01, lessons 1 and 2) -------------------
+def _frame(lit_x=None, w=120):
+    """An 8-bit 120x20 menu bar: white, and black around `lit_x` if a title is highlighted."""
+    pal = bytes([255, 255, 255] + [0, 0, 0] + [0] * (256 * 3 - 6))
+    pix = bytearray(w * 20)
+    if lit_x is not None:
+        for y in range(1, 19):
+            for x in range(lit_x - 12, lit_x + 13):
+                pix[y * w + x] = 1
+    return {"width": w, "height": 20, "row_bytes": w, "depth": 8, "palette": pal, "pixels": bytes(pix)}
+
+
+def test_title_highlighted_reads_the_inverted_rows():
+    assert gi.title_highlighted(_frame(lit_x=52), 52) is True
+    assert gi.title_highlighted(_frame(lit_x=52), 90) is False
+    assert gi.title_highlighted(_frame(), 22) is False
+    assert gi.title_highlighted(dict(_frame(), depth=16), 22) is None
+
+
+class _Recorder:
+    def __init__(self):
+        self.sent = []
+
+    def cliclick(self, args):
+        self.sent.append(args)
+
+
+def test_an_open_menu_is_released_at_the_item():
+    s = _Recorder()
+    assert gi.release_menu_if_open(s, 52, 9, (700, 200), frame_fn=lambda: _frame(lit_x=52), settle=0) is True
+    assert s.sent == [["du:700,200"]], "a lone mouse-up: the person's way out of a held menu"
+
+
+def test_a_closed_menu_is_left_alone():
+    s = _Recorder()
+    assert gi.release_menu_if_open(s, 52, 9, (700, 200), frame_fn=lambda: _frame(), settle=0) is False
+    assert not s.sent
+
+
+def test_no_look_no_action():
+    s = _Recorder()
+
+    def broken():
+        raise RuntimeError("no fb export")
+    assert gi.release_menu_if_open(s, 52, 9, (1, 1), frame_fn=broken, settle=0) is None
+    assert gi.release_menu_if_open(s, 400, 200, (1, 1), frame_fn=lambda: _frame(lit_x=52), settle=0) is None, \
+        "a pop-up is not a menu bar title"
+    assert not s.sent
 
 
 if __name__ == "__main__":

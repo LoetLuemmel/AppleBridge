@@ -149,10 +149,10 @@ def check_in_bounds(gx, gy, guest_size):
                          f"emulated screen — refusing to click outside the emulator")
 
 
-def modifier_args(hold):
-    """Turn 'cmd,shift' into the cliclick key-down/key-up pair."""
+def parse_modifiers(hold):
+    """'cmd,shift' -> ['cmd', 'shift'] in cliclick's words; refuses an unknown one."""
     if not hold:
-        return [], []
+        return []
     known = {"cmd": "cmd", "command": "cmd", "shift": "shift",
              "alt": "alt", "option": "alt", "ctrl": "ctrl", "control": "ctrl"}
     keys = []
@@ -164,6 +164,12 @@ def modifier_args(hold):
             raise InputError(f"unknown modifier {raw!r} "
                              f"(use: {', '.join(sorted(set(known)))})")
         keys.append(known[k])
+    return keys
+
+
+def modifier_args(hold):
+    """Turn 'cmd,shift' into the cliclick key-down/key-up pair."""
+    keys = parse_modifiers(hold)
     if not keys:
         return [], []
     joined = ",".join(keys)
@@ -183,59 +189,118 @@ def build_click(host_pt, count=1, hold=None):
     return args + up
 
 
-# Keys the real keyboard can press by name, and cliclick's word for each (`kp:`).
+# Keys the real keyboard can press by name, as macOS virtual key codes.
+# They go through System Events (`key code`), NOT cliclick's `kp:`: in lesson 2
+# (2026-12-01, ResEdit on dev2019) return, delete, left and end sent with `kp:`
+# never reached Basilisk II at all - while `key code 51` from System Events
+# deleted at once, and cliclick's `t:` text and `kd:` modifiers arrive fine.
 # Esc is left out on purpose: it is the operator's stop key while a Session runs
 # (EscWatch), and a driver must not press the key that means "a person wants the
 # mouse back". mac_key escape (synthetic) reaches nearly every dialog anyway.
 HOST_KEYS = {
-    "return": "return", "enter": "enter", "tab": "tab", "space": "space",
-    "delete": "delete", "forwarddelete": "fwd-delete",
-    "left": "arrow-left", "right": "arrow-right", "up": "arrow-up", "down": "arrow-down",
-    "home": "home", "end": "end", "pageup": "page-up", "pagedown": "page-down",
+    "return": 36, "enter": 76, "tab": 48, "space": 49,
+    "delete": 51, "backspace": 51, "forwarddelete": 117,
+    "left": 123, "right": 124, "down": 125, "up": 126,
+    "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
 }
+APPLESCRIPT_MODIFIER = {"cmd": "command down", "shift": "shift down",
+                        "alt": "option down", "ctrl": "control down"}
 TYPE_DELAY_MS = 60          # between keystrokes; TPM's Standard File took every one at 60 ms (2026-12-01)
 MAX_TYPE_CHARS = 256
 
 
-def build_type(text=None, key=None, hold=None, delay_ms=TYPE_DELAY_MS):
-    """cliclick args that type on the HOST's real keyboard into the guest.
+def build_type(text, hold=None, delay_ms=TYPE_DELAY_MS):
+    """cliclick args that type `text` on the HOST's real keyboard into the guest.
 
     Exists because synthetic keystrokes (mac_type/mac_key, posted into the guest's
     event queue) never reached the THINK Project Manager's Standard File dialog -
     `Typed` came back and the field stayed empty - while the real keyboard worked
-    (2026-12-01, lesson 1). `text` is typed first, then `key` is pressed; `hold`
-    (e.g. "alt") is held around both, which is how characters beyond ASCII are made
-    the Mac way: pi is text "p" held with option.
+    (2026-12-01, lesson 1). `hold` (e.g. "alt") is held around the text, which is
+    how characters beyond ASCII are made the Mac way: pi is "p" held with option.
 
     The emulator sees PHYSICAL keys: cliclick turns each character into the host
     layout's key, Basilisk II passes that key on, and the guest's own keyboard
     layout decides the character. Only printable ASCII is accepted - anything else
     has no key of its own on the host and would arrive as the wrong letter.
     """
-    if not text and not key:
-        raise InputError("nothing to type: give text, key, or both")
-    args = ["-w", str(int(delay_ms))]
+    if not text:
+        raise InputError("no text to type")
+    if len(text) > MAX_TYPE_CHARS:
+        raise InputError(f"at most {MAX_TYPE_CHARS} characters per call, got {len(text)}")
+    bad = sorted({c for c in text if not (32 <= ord(c) < 127)})
+    if bad:
+        raise InputError("only printable ASCII can be typed on the host keyboard; "
+                         f"not {''.join(bad)!r} - type the base key with modifiers "
+                         "instead (e.g. text 'p' + modifiers ['option'] = pi), or use "
+                         "\"key\" for return/tab/backspace/arrows")
     down, up = modifier_args(hold)
-    args += down
-    if text:
-        if len(text) > MAX_TYPE_CHARS:
-            raise InputError(f"at most {MAX_TYPE_CHARS} characters per call, got {len(text)}")
-        bad = sorted({c for c in text if not (32 <= ord(c) < 127)})
-        if bad:
-            raise InputError("only printable ASCII can be typed on the host keyboard; "
-                             f"not {''.join(bad)!r} - type the base key with modifiers "
-                             "instead (e.g. text 'p' + modifiers ['option'] = pi), or use "
-                             "\"key\" for return/tab/arrows")
-        args.append("t:" + text)
-    if key:
-        k = key.strip().lower()
-        if k in ("esc", "escape"):
-            raise InputError("Esc is the operator's stop key and is not pressed by the driver - "
-                             "use mac_key escape (synthetic) instead")
-        if k not in HOST_KEYS:
-            raise InputError(f"unknown key {key!r} (use: {', '.join(sorted(HOST_KEYS))})")
-        args.append("kp:" + HOST_KEYS[k])
-    return args + up
+    return ["-w", str(int(delay_ms))] + down + ["t:" + text] + up
+
+
+def build_key_script(key, hold=None):
+    """The AppleScript that presses one named key, modifiers held (System Events)."""
+    k = (key or "").strip().lower()
+    if k in ("esc", "escape"):
+        raise InputError("Esc is the operator's stop key and is not pressed by the driver - "
+                         "use mac_key escape (synthetic) instead")
+    if k not in HOST_KEYS:
+        raise InputError(f"unknown key {key!r} (use: {', '.join(sorted(HOST_KEYS))})")
+    mods = [APPLESCRIPT_MODIFIER[m] for m in parse_modifiers(hold)]
+    using = f" using {{{', '.join(mods)}}}" if mods else ""
+    return f'tell application "System Events" to key code {HOST_KEYS[k]}{using}'
+
+
+# A menu bar title MenuSelect has highlighted is drawn inverted: the rows above
+# and below its text turn black. Measured on dev2019's captures (2026-12-01):
+# 0.87-0.90 of those pixels dark on a highlighted title (Apple, File, Edit), 0.00
+# on a plain one - so a threshold in the middle cannot confuse the two.
+TITLE_DARK_ROWS = (2, 3, 16, 17)
+TITLE_HALF_W = 8
+TITLE_DARK_MIN = 0.5
+
+
+MENU_SETTLE_S = 0.35        # after the release, before looking: MenuSelect un-highlights within a frame or two
+
+
+def release_menu_if_open(session, title_gx, title_gy, item_host_pt, frame_fn=None, settle=MENU_SETTLE_S):
+    """After a menu gesture: if the title is STILL highlighted, the release was lost and the
+    menu is open - release the button at the item. Returns True (released), False (closed as
+    it should be) or None (could not look: no fb export, not a menu bar title, not 8-bit).
+
+    Seen twice (2026-12-01): a Standard File popup in TPM and ResEdit's Edit menu stayed open
+    after the press-drag-release, and a menu left open starves the daemon. A lone mouse-up at
+    the item is the person's way out, and harmless when the app is merely slow to call
+    HiliteMenu(0): a mouse-up without a mouse-down presses nothing."""
+    if title_gy >= 20:                      # a pop-up, not the menu bar: no title to read
+        return None
+    if frame_fn is None:
+        import fb_export
+        frame_fn = fb_export.capture_frame
+    time.sleep(settle)
+    try:
+        lit = title_highlighted(frame_fn(), title_gx)
+    except Exception:                       # noqa: BLE001  (no fb export here: cannot look, do not guess)
+        return None
+    if not lit:
+        return lit
+    session.cliclick(["du:%d,%d" % tuple(item_host_pt)])
+    return True
+
+
+def title_highlighted(frame, gx):
+    """True when the menu bar title at guest x `gx` is drawn highlighted in an
+    fb_export frame (parse_dump dict); None when the frame cannot say (not 8-bit)."""
+    if frame.get("depth") != 8:
+        return None
+    w, rb, pal, pix = frame["width"], frame["row_bytes"], frame["palette"], frame["pixels"]
+    dark = total = 0
+    for y in TITLE_DARK_ROWS:
+        for x in range(max(0, gx - TITLE_HALF_W), min(w, gx + TITLE_HALF_W + 1)):
+            i = pix[y * rb + x]
+            r, g, b = pal[i * 3], pal[i * 3 + 1], pal[i * 3 + 2]
+            dark += (r * 299 + g * 587 + b * 114) < 96000
+            total += 1
+    return total > 0 and dark / total >= TITLE_DARK_MIN
 
 
 def build_move(host_pt):
@@ -613,6 +678,16 @@ class Session:
                                "ask before driving the mouse again")
         return run_stoppable(argv, self.esc, timeout, release=["cliclick"] + RELEASE_ALL)
 
+    def keyscript(self, script):
+        """Press a named key through System Events (see HOST_KEYS for why not cliclick)."""
+        if self.dry_run:
+            print("osascript -e " + script)
+            return ""
+        if self.esc.pressed.is_set():
+            raise OperatorStop("stopped by the operator (Esc) before the next gesture - "
+                               "ask before driving the keyboard again")
+        return _osascript(script)
+
     def point(self, gx, gy):
         g = self.geometry()
         check_in_bounds(gx, gy, g["guest_size"])
@@ -651,9 +726,16 @@ def cmd_click(args):
 
 
 def cmd_type(args):
+    text_args = build_type(args.text, args.hold) if args.text else None
+    key_script = build_key_script(args.key, args.hold) if args.key else None
+    if not text_args and not key_script:
+        raise InputError("nothing to type: give text, --key, or both")
     with Session(args.app, not args.no_activate, args.dry_run,
                  keep_front=args.keep_front) as s:
-        s.cliclick(build_type(args.text, args.key, args.hold))
+        if text_args:
+            s.cliclick(text_args)
+        if key_script:
+            s.keyscript(key_script)
     return 0
 
 
@@ -670,6 +752,9 @@ def cmd_menu(args):
         item = guest_to_host(g["origin"], g["title_h"], args.item_x, args.item_y)
         hvia = [guest_to_host(g["origin"], g["title_h"], vx, vy) for vx, vy in via]
         s.cliclick(build_menu_gesture(title, item, hvia))
+        if not args.dry_run and release_menu_if_open(s, args.title_x, args.title_y, item):
+            print("guest_input: the menu stayed open after the release - released it at the item",
+                  file=sys.stderr)
     return 0
 
 
