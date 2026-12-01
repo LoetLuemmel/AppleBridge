@@ -26,7 +26,10 @@ import subprocess
 import sys
 import tempfile
 
-from PIL import Image
+try:
+    from PIL import Image
+except ImportError:          # the encoders below run on stdlib; only image I/O needs Pillow
+    Image = None
 
 
 def coalesce_and_scale(src, w, h, tmp):
