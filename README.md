@@ -268,7 +268,7 @@ relaunch, because the disk list is read at launch only:
 disk /path/to/AppleBridgeKit.dmg
 ```
 
-![The mounted AppleBridge Kit volume in the guest: ABJournalDRVR, AppleBridge, AppleBridge Prefs, AppleBridgeConfig, AppleBridgeInstaller and AppleBridgeWatchdog](docs/images/installer-guest-kit-window.png)
+![The mounted AppleBridge Kit volume in the guest: ABJournalDRVR, AppleBridge, AppleBridge CP, AppleBridge Prefs, AppleBridgeConfig, AppleBridgeInstaller and AppleBridgeWatchdog](docs/images/installer-guest-kit-window.png)
 
 **There is nothing to stamp on it.** The prefs ship `IP=10.0.2.2` — not the
 address of the machine that built the kit, which a public artifact must never
@@ -344,7 +344,7 @@ Then open the **AppleBridge Kit** volume and run **AppleBridgeInstaller** from
 it. It preflights the machine, refuses environments that cannot work, copies the
 suite, and installs the autostart so the bridge comes up on every boot.
 
-![The installer's preflight screen: System 7.0 or later, Apple Events, network transport, 32-bit addressing and RAM all OK, ToolServer marked optional](docs/images/installer-preflight-0.8d33.png)
+![The installer's preflight screen (0.8d60): System 7.0 or later, Apple Events, network transport, 32-bit addressing, memory profile and disk space all OK, ToolServer marked optional](docs/images/installer-preflight-0.8d60.png)
 
 It says what it found before it does anything, and it names its own version so a
 screenshot is answerable. On a Mac with 32 MB or less it also sizes the daemon for
@@ -353,14 +353,14 @@ it — 1,000 K up to 16 MB, 2,000 K up to 32 MB — and an update through
 says so. If a **required** check fails, the Install button stays disabled rather
 than letting you start something that cannot finish.
 
-Press **Install**, and it reports where everything went and offers **Restart**:
-
-![The installer after a successful run: installed to MeinMac:AppleBridge, prefs in the Preferences folder, Restart to start the bridge](docs/images/installer-run.gif)
+Press **Install**, and it reports where everything went and offers **Restart** —
+what it copies where, the install log and both configuration panels are shown
+step by step in [docs/SETUP.md § 3.0](docs/SETUP.md#30-installing-from-the-kit-step-by-step).
 
 When it is done, drag the kit volume to the Trash and remove its `disk` line.
 On the first boot afterwards the daemon confirms it is running:
 
-![The daemon's one-shot confirmation window: AppleBridge is installed and running, and the bridge starts by itself every time this Mac boots](docs/images/installer-guest-installed-and-running.png)
+![The daemon's one-shot confirmation, laid out like a System 7 alert: the AppleBridge icon at the upper left, "AppleBridge is installed and running", the kit can go to the Trash, and an OK button](docs/images/installer-guest-installed-and-running.png)
 
 **If it does not go to plan, the installer wrote down why.** It leaves a text
 file called `AppleBridge Install Log` at the root of the guest's boot volume —
@@ -374,21 +374,25 @@ usually in it. (The host installer does the same into
 #### The control panel
 
 The daemon is **faceless** — it runs as a service with no window — so everything a
-human needs to change about it lives in **AppleBridgeConfig**, installed alongside
-it. Open it from the installation folder whenever you need to look:
+human needs to change about it lives in two panels the installer puts in place:
+**AppleBridgeConfig**, an application in the installation folder, and
+**AppleBridge CP**, a real System 7 control panel in *Control Panels* (Apple menu ▸
+Control Panels) with the everyday subset — status, helper apps and the console look.
+Both write the same prefs file:
 
-![AppleBridgeConfig: daemon status and autostart, an editable host address with a Set button, the three networking radios with the serial options dimmed, the helper-app list, and the four buttons](docs/images/config-panel-0.8d52.png)
+![AppleBridgeConfig: the animated logo and the program's name in a banner, then titled groups — Status (a light, and the startup checkbox), Host (the address with Set), Network (service, port and speed), Console Look (System 7 / NeXT) and Helper Applications (a list with Add… and Remove)](docs/images/config-panel-0.8d60.png) ![AppleBridge CP in the Control Panels: daemon and autostart lights, the host address, the helper list with Add and Remove, and the Console radios](docs/images/control-panel-cdev-0.8d60.png)
 
 | | |
 |---|---|
-| **Daemon / Autostart** | whether the service is running, and whether it starts at boot |
-| **Host IP** | the one value a kit cannot know — **the host's** address, not the guest's, which is the confusion the label exists to end. `Set` writes it and the daemon picks it up |
-| **Networking service** | Open Transport, MacTCP or Serial. `NET=` hot-swaps between commands, without relaunching the daemon |
-| **Serial port / Baud** | dimmed unless Serial is selected. Read at startup, not hot-swapped, so they take effect on the next launch — and the host must be set to the same baud, as there is no autobaud |
-| **Add Helper App…** | appends an `APP=` line; the daemon chain-launches these at startup, ToolServer first |
-| **Install Autostart** / **Remove Autostart** | writes (or deletes) the Startup Items alias. It points at the *watchdog*, not the daemon, because the watchdog owns the daemon's lifecycle |
+| **Status** | a light and a sentence: whether the service is running |
+| **Start AppleBridge when this Mac starts up** | the checkbox writes (or deletes) the Startup Items alias. It points at the *watchdog*, not the daemon, because the watchdog owns the daemon's lifecycle |
+| **Host address** | the one value a kit cannot know — **the host's** address, not the guest's, which is the confusion the label exists to end. **Set** (or Return) writes it and the daemon picks it up |
+| **Network** | Open Transport, MacTCP or Serial. `NET=` hot-swaps between commands, without relaunching the daemon |
+| **Port / Speed** | dimmed unless Serial is selected. Read at startup, not hot-swapped, so they take effect on the next launch — and the host must be set to the same baud, as there is no autobaud |
+| **Helper Applications** | the applications the daemon chain-launches at startup, ToolServer first. **Add…** appends an `APP=` line, **Remove** deletes the selected one |
+| **Console look** | the frame of the daemon's Verbose console: **NeXT** (the default) or **System 7** — classic scroll bars at the right and bottom. Takes effect within seconds; also in AppleBridge CP. Pictures of both in [docs/SETUP.md § 3.0](docs/SETUP.md#30-installing-from-the-kit-step-by-step) |
 | *Not on the panel* | the daemon keeps its own settings in the same prefs file: `WIN=` (the console's position), `CONSOLE=classic\|dark` (the half moon, or **View → Night mode**; **File → Close** ⌘W hides the console, **View → Console** brings it back — there is deliberately no Quit). **Typing into the console:** click the window, type one of the daemon's own read-only commands and press Return — `TREE <path>` (`/F` files, `/D` to disk), `DISKINFO [vol]`, `PROCLIST`, `LISTDIR <folder>`, `HELP`; a bare volume name (`TREE MeinMac`) means the volume, ↑ recalls the last line. Nothing that writes, launches, mounts or restarts runs from there, and, by hand, `FONT=<name> <size>` for the console log (default Monaco 9). It applies `CONSOLE=` and `FONT=` live. Not saved: **View → Show details** (the AE trace and a volume list) and **View → Ping** (Cmd-P: the `PING`/`STAT` heartbeat and the watchdogs' `PROCLIST/Q` polls, hidden by default; a repeat counts up, `PING (x7)`) — [mac/config/README.md](mac/config/README.md) |
-| **Quit** | quits the panel — not the daemon |
+| **File ▸ Quit** (⌘Q) | quits the panel — not the daemon. The copyright and version are under **Apple ▸ About AppleBridge Config…**; **Edit** cuts, copies and pastes in the address field |
 
 There are deliberately **no Launch/Stop buttons**. The daemon is meant to run
 continuously, and quitting it tears down Open Transport in a way that has cost a
@@ -583,7 +587,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d59 ("a photographic icon") — the version the
+**Current daemon:** 0.8d60 ("welcome window as an alert, a System 7 console look") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect

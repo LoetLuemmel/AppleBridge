@@ -43,6 +43,7 @@
 #include <Gestalt.h>
 #include <Devices.h>     /* OpenDriver -> reliable classic-MacTCP '.IPP' probe */
 #include <OSUtils.h>     /* GetDateTime/SecondsToDate - the log's timestamp */
+#include <ToolUtils.h>
 #include <prefs.h>
 #include <mystring.h>
 
@@ -74,6 +75,12 @@ QDGlobals qd;
  * looks healthy. OPTIONAL: it is a separate build step, and a payload without
  * it still yields a working bridge — journaling is an extra. */
 #define LEAF_JOURNAL  "ABJournalDRVR"
+/* The control panel ('cdev', creator 'ABcp', mac/controlpanel). It goes to the
+ * System Folder's Control Panels folder, not to the AppleBridge folder: a cdev
+ * anywhere else is a document. OPTIONAL like the driver - a kit without it
+ * still installs a working bridge, and AppleBridgeConfig does the same job
+ * (2026-12-01). */
+#define LEAF_CP       "AppleBridge CP"
 
 #define ST_FAIL  0
 #define ST_WARN  1
@@ -92,6 +99,7 @@ static Boolean      gRunning = true;
 static WindowPtr    gWin = NULL;
 static AppPrefs     gPrefs;
 static ControlHandle gInstallBtn, gQuitBtn, gRestartBtn;
+static MenuHandle    gAppleMenu = NULL, gFileMenu = NULL, gEditMenu = NULL;
 static short   gLogoFrame = 0;
 static long    gLogoNext  = 0;    /* TickCount of the next frame */
 static Rect    gLogoRect;
@@ -110,6 +118,8 @@ static char    gStatus4[160];   /* line 4: the optional extra */
  * none, which is normal and silent; anything else is worth telling, because an
  * install that quietly lacks it answers every journal verb with fnfErr. */
 static OSErr   gJournalErr = fnfErr;
+/* The same for the control panel. */
+static OSErr   gCpErr = fnfErr;
 
 /* Memory profile (2026-11-21). The daemon's SIZE asks 12 MB preferred / 8 MB
  * minimum — headroom for 4 MB replies on the emulators. On a 12 MB PowerBook
@@ -428,12 +438,12 @@ static void RunChecks(void)
         long  srcD, sysD, destD;
         HParamBlockRec vp;
         char  d[48];
-        static const char *kPay[4] = { LEAF_DAEMON, LEAF_WATCHDOG, LEAF_CONFIG, LEAF_JOURNAL };
+        static const char *kPay[5] = { LEAF_DAEMON, LEAF_WATCHDOG, LEAF_CONFIG, LEAF_JOURNAL, LEAF_CP };
         short k;
         gNeedBytes = 256L * 1024L;
         gFreeBytes = 0;
         if (MyFolder(&srcV, &srcD) == noErr)
-            for (k = 0; k < 4; k++) gNeedBytes += ForkBytes(srcV, srcD, kPay[k]);
+            for (k = 0; k < 5; k++) gNeedBytes += ForkBytes(srcV, srcD, kPay[k]);
         if (FindFolder(kOnSystemDisk, kSystemFolderType, kDontCreateFolder, &sysV, &sysD) == noErr) {
             vp.volumeParam.ioCompletion = NULL;
             vp.volumeParam.ioNamePtr = NULL;
@@ -816,6 +826,32 @@ static OSErr CopyBinary(short srcV, long srcD, short dstV, long dstD, const char
     return CopyForks(&src, &dst);
 }
 
+/* The control panel into the Control Panels folder. NOT through
+ * ClearDestination's rename-aside: an OPEN control panel holds its file, and
+ * "AppleBridge CP old" left in Control Panels would be a second panel at the
+ * next boot. A file that cannot be deleted is reported instead, so the reader
+ * closes the panel and installs again. fnfErr = not in this payload. */
+static OSErr CopyCdev(short srcV, long srcD)
+{
+    Str255 pLeaf;
+    FSSpec src, dst;
+    short  cpV;
+    long   cpD;
+    OSErr  err;
+    CtoP(LEAF_CP, pLeaf);
+    if (FSMakeFSSpec(srcV, srcD, pLeaf, &src) != noErr) return fnfErr;
+    err = FindFolder(kOnSystemDisk, kControlPanelFolderType, kCreateFolder, &cpV, &cpD);
+    if (err != noErr) return err;
+    err = FSMakeFSSpec(cpV, cpD, pLeaf, &dst);
+    if (err == noErr) {
+        err = FSpDelete(&dst);
+        if (err != noErr) return err;
+    } else if (err != fnfErr) {
+        return err;
+    }
+    return CopyForks(&src, &dst);
+}
+
 /* Append one CR-terminated line, never overrunning the buffer. Classic Mac
  * text is CR-separated; a log full of LFs opens as one long line in every
  * editor on this machine, which is exactly the kind of small wrongness that
@@ -944,6 +980,11 @@ static void WriteInstallLog(void)
         if (gJournalErr == noErr)       mystrcat(buf, "copied");
         else if (gJournalErr == fnfErr) mystrcat(buf, "not in this payload (normal)");
         else { mystrcat(buf, "FAILED - error "); LogErrNum(buf, gJournalErr); }
+        LogLine(buf, "");
+        LogPad(buf, LEAF_CP, 24);
+        if (gCpErr == noErr)       mystrcat(buf, "copied to Control Panels");
+        else if (gCpErr == fnfErr) mystrcat(buf, "not in this payload (normal)");
+        else { mystrcat(buf, "FAILED - error "); LogErrNum(buf, gCpErr); }
         LogLine(buf, "");
         mystrcat(buf, "physical RAM: ");
         CatNum(buf, gPhysRAM / (1024L * 1024L)); mystrcat(buf, " MB; daemon memory: ");
@@ -1100,6 +1141,7 @@ static void DoInstallRun(void)
      * does nothing" shape this project keeps paying for. It does not abort the
      * install: an optional extra must not cost somebody their bridge. */
     gJournalErr = CopyBinary(srcV, srcD, dstV, dstD, LEAF_JOURNAL);
+    gCpErr = CopyCdev(srcV, srcD);
 
     /* Size the installed daemon to this machine (see gProfilePrefK). A failure
      * here does not fail the install — the daemon still runs with its built-in
@@ -1236,6 +1278,17 @@ static void DoInstallRun(void)
         else                 { CatNum(gStatus4, (long)gJournalErr); }
         mystrcat(gStatus4, "); menu journaling stays unavailable.");
     }
+    /* The panel: a busy file means it is open - say how to fix it. */
+    if (gCpErr != noErr && gCpErr != fnfErr) {
+        gStatus4[0] = '\0';
+        mystrcat(gStatus4, "AppleBridge CP was not installed (error ");
+        if (gCpErr < 0) { mystrcat(gStatus4, "-"); CatNum(gStatus4, -(long)gCpErr); }
+        else            { CatNum(gStatus4, (long)gCpErr); }
+        if (gCpErr == fBsyErr || gCpErr == opWrErr || gCpErr == permErr)
+            mystrcat(gStatus4, "): close the control panel and install again.");
+        else
+            mystrcat(gStatus4, ").");
+    }
 }
 
 /* ---- UI ---------------------------------------------------------------- */
@@ -1258,6 +1311,109 @@ static void DrawLogLine(short *y)
  * assumed to return int and the link would not care. */
 static void FrameDefaultButton(ControlHandle c);
 
+/* ---- the window, laid out by the Human Interface Guidelines (2026-12-01) --
+ * The suite's banner at the top (the animated logo at the upper left, name and
+ * version beside it, a gray rule - the same head as AppleBridgeConfig), the
+ * checks in a titled group with a status light each, the outcome below it in
+ * Chicago 12, and the buttons at the lower right with the default one
+ * rightmost. The copyright moved to the About box (Apple menu). */
+#define kW          460
+#define kH          328
+#define kMargin     12
+#define kGeneva     3
+#define kGroupTop   66
+#define kRowH       15
+#define rAboutAlert 303
+
+static Boolean IsColorPort(void)
+{
+    return (((CGrafPtr)gWin)->portVersion & 0xC000) == 0xC000 &&
+           (**((CGrafPtr)gWin)->portPixMap).pixelSize > 1;
+}
+
+static void GrayPen(void)
+{
+    if (IsColorPort()) {
+        RGBColor g;
+        g.red = g.green = g.blue = 0x8888;
+        RGBForeColor(&g);
+    } else {
+        PenPat(&qd.gray);
+    }
+}
+
+static void BlackPen(void)
+{
+    ForeColor(blackColor);
+    PenNormal();
+}
+
+static void DrawGroup(const Rect *r, ConstStr255Param title)
+{
+    Rect t;
+    short w;
+    GrayPen();
+    FrameRect(r);
+    BlackPen();
+    TextFont(0); TextSize(12); TextFace(0);
+    w = StringWidth(title);
+    SetRect(&t, (short)(r->left + 8), (short)(r->top - 8), (short)(r->left + 14 + w), (short)(r->top + 8));
+    EraseRect(&t);
+    MoveTo((short)(r->left + 11), (short)(r->top + 4));
+    DrawString(title);
+}
+
+/* A check's light: green / yellow / red on colour; on a 1-bit screen filled
+ * (pass), gray (optional) or crossed (failed). */
+static void DrawCheckLight(short left, short baseline, short status)
+{
+    Rect led;
+    SetRect(&led, left, (short)(baseline - 9), (short)(left + 10), (short)(baseline + 1));
+    if (IsColorPort()) {
+        RGBColor c;
+        if (status == ST_PASS)      { c.red = 0x2000; c.green = 0xD000; c.blue = 0x2000; }
+        else if (status == ST_WARN) { c.red = 0xF000; c.green = 0xC000; c.blue = 0x0000; }
+        else                        { c.red = 0xF000; c.green = 0x3000; c.blue = 0x3000; }
+        RGBForeColor(&c);
+        PaintOval(&led);
+        ForeColor(blackColor);
+        FrameOval(&led);
+    } else {
+        EraseOval(&led);
+        if (status == ST_PASS)      PaintOval(&led);
+        else if (status == ST_WARN) FillOval(&led, &qd.gray);
+        FrameOval(&led);
+        if (status == ST_FAIL) {
+            MoveTo(led.left + 2, led.top + 2); LineTo(led.right - 3, led.bottom - 3);
+            MoveTo(led.right - 3, led.top + 2); LineTo(led.left + 2, led.bottom - 3);
+        }
+    }
+}
+
+static void DrawHeader(void)
+{
+    char   vbuf[64];
+    Str255 pv;
+    short  x = gGifReady ? (short)(gLogoRect.right + 12) : kMargin;
+    TextFont(0); TextSize(12); TextFace(0);
+    MoveTo(x, 26);
+    DrawString("\pAppleBridge Installer");
+    /* The build, beside the name. It is stamped into the log too, but a log is
+     * read after the fact - somebody looking at the screen, or at a screenshot
+     * in a bug report, has to be able to tell which installer it was (asked
+     * for 2026-08-01). */
+    TextFont(kGeneva); TextSize(9);
+    MoveTo(x, 42);
+    vbuf[0] = '\0';
+    LogVersion(vbuf);
+    if (vbuf[0]) { DrawString("\pVersion "); CtoP(vbuf, pv); DrawString(pv); DrawString("\p — "); }
+    DrawString("\pinstalls the AppleBridge daemon on this Mac");
+    GrayPen();
+    MoveTo(kMargin, 56);
+    LineTo((short)(kW - kMargin - 1), 56);
+    BlackPen();
+}
+
 static void DrawContent(void)
 {
     Rect r;
@@ -1267,87 +1423,57 @@ static void DrawContent(void)
     r = gWin->portRect;
     r.bottom -= 44;
     EraseRect(&r);
+    DrawHeader();
 
-    TextFont(0); TextFace(bold); TextSize(12);
-    MoveTo(16, 22);
-    DrawString("\pAppleBridge Installer");
-    /* The build, beside the title. It was already stamped into the log, but a
-     * log is read after the fact — somebody looking at the screen, or at a
-     * screenshot in a bug report, could not tell which installer they were
-     * looking at (asked for 2026-08-01). Plain and small: it identifies the
-     * program, it is not a heading. */
-    {
-        char vbuf[64];
-        Str255 pv;
-        vbuf[0] = '\0';
-        LogVersion(vbuf);
-        if (vbuf[0]) {
-            TextFace(normal); TextSize(10);
-            DrawString("\p  ");
-            CtoP(vbuf, pv);
-            DrawString(pv);
-        }
-    }
-
-    TextFace(0); TextSize(10);
-    MoveTo(16, 40);
-    DrawString("\pPreflight checks:");
-
-    y = 58;
+    /* The checks, one row each: light, what was checked, what was found. */
+    SetRect(&r, kMargin, kGroupTop, kW - kMargin, (short)(kGroupTop + 14 + gNumChecks * kRowH));
+    DrawGroup(&r, "\pThis Mac");
+    TextFont(kGeneva); TextSize(10);
+    y = kGroupTop + 22;
     for (i = 0; i < gNumChecks; i++) {
         Str255 p;
-        MoveTo(28, y);
-        if (gChecks[i].status == ST_PASS)      DrawString("\pOK  ");
-        else if (gChecks[i].status == ST_WARN) DrawString("\p?   ");
-        else                                   DrawString("\pX   ");
+        DrawCheckLight(24, y, gChecks[i].status);
+        MoveTo(42, y);
         CtoP(gChecks[i].label, p); DrawString(p);
-        DrawString("\p  -  ");
+        MoveTo(200, y);
         CtoP(gChecks[i].detail, p); DrawString(p);
-        y += 15;
+        y += kRowH;
     }
 
-    y += 6;
+    /* The outcome, in the dialog font. */
+    y = (short)(r.bottom + 20);
+    TextFont(0); TextSize(12);
     if (!gCanInstall) {
-        MoveTo(16, y);
-        DrawString("\pA required check failed - install is disabled.");
-        y += 15;
+        MoveTo(kMargin + 4, y);
+        DrawString("\pA required check failed, so AppleBridge cannot be installed here.");
+        y += 16;
+        TextFont(kGeneva); TextSize(10);
         DrawLogLine(&y);
     } else if (gInstalled) {
-        DrawWrapped(gStatus,  16, &y, gWin->portRect.right - 16);
-        DrawWrapped(gStatus2, 16, &y, gWin->portRect.right - 16);
-        DrawWrapped(gStatus3, 16, &y, gWin->portRect.right - 16);
-        DrawWrapped(gStatus4, 16, &y, gWin->portRect.right - 16);
+        DrawWrapped(gStatus,  kMargin + 4, &y, kW - kMargin - 4);
+        TextFont(kGeneva); TextSize(10);
+        DrawWrapped(gStatus2, kMargin + 4, &y, kW - kMargin - 4);
+        DrawWrapped(gStatus3, kMargin + 4, &y, kW - kMargin - 4);
+        DrawWrapped(gStatus4, kMargin + 4, &y, kW - kMargin - 4);
     } else {
-        MoveTo(16, y);
-        DrawString("\pReady to install. Binaries must sit beside this app.");
-        y += 15;
+        MoveTo(kMargin + 4, y);
+        DrawString(gStatus[0] ? "\pThe install did not finish." : "\pReady to install.");
+        y += 16;
+        TextFont(kGeneva); TextSize(10);
         if (gStatus[0]) {
-            DrawWrapped(gStatus, 16, &y, gWin->portRect.right - 16);
+            DrawWrapped(gStatus, kMargin + 4, &y, kW - kMargin - 4);
             DrawLogLine(&y);          /* a failed attempt: point at the record */
+        } else {
+            MoveTo(kMargin + 4, y);
+            DrawString("\pInstall copies AppleBridge to this Mac and starts it with every startup.");
         }
     }
+    TextFont(0); TextSize(12);
 
-    /* Credit line, just above the button strip. Small and grey so it reads as
-       a footer rather than as one more thing to act on. The characters are
-       real MacRoman -- (C) and (R) are typewriter substitutes for glyphs this
-       machine has had since 1984: © is $A9, ® is $A8, the em-dash $D1. */
-    TextSize(9);
-    TextFace(0);
-    MoveTo(16, gWin->portRect.bottom - 44);
-    if ((**((CGrafPtr)gWin)->portPixMap).pixelSize > 1) {
-        RGBColor grey;
-        grey.red = grey.green = grey.blue = 0x7777;
-        RGBForeColor(&grey);
-    }
-    DrawString("\p© 2026 the Loetluemmel ® — and Claude, his friend");
-    ForeColor(blackColor);
-    TextSize(12);
-
-    /* Wipe both ring positions before redrawing. The erase above stops at
-     * bottom-44 and deliberately leaves the button strip alone — which is
-     * where the ring lives, so a ring that has moved would otherwise stay
-     * behind and the window would advertise two default buttons at once
-     * (seen 2026-07-31, the first thing a screenshot showed). */
+    /* Wipe both ring positions before redrawing: the erase above stops at the
+     * button strip, which is where the ring lives, so a ring that moved would
+     * otherwise stay behind and the window would advertise two default
+     * buttons at once (seen 2026-07-31). */
     {
         Rect rr;
         if (gInstallBtn) { rr = (**gInstallBtn).contrlRect; InsetRect(&rr, -4, -4); EraseRect(&rr); }
@@ -1355,7 +1481,7 @@ static void DrawContent(void)
     }
     DrawControls(gWin);
     /* Ring whichever button Return will press. Before installing that is
-     * Install — unless the preflight refused, in which case there is no
+     * Install - unless the preflight refused, in which case there is no
      * default action and promising one would be a lie. Afterwards it is
      * Restart, the only door that leads anywhere. */
     if (gInstalled)          FrameDefaultButton(gRestartBtn);
@@ -1394,7 +1520,7 @@ static void DrawWrapped(const char *text, short left, short *y, short right)
         if (line[0] > 0 && StringWidth(test) > right - left) {
             MoveTo(left, *y);
             DrawString(line);
-            *y += 15;
+            *y += (qd.thePort->txSize >= 12) ? 16 : 13;
             n = 0;
             for (k = 0; k < w && n < 254; k++) line[++n] = word[k];
             line[0] = (unsigned char) n;
@@ -1406,21 +1532,23 @@ static void DrawWrapped(const char *text, short left, short *y, short right)
     if (line[0]) {
         MoveTo(left, *y);
         DrawString(line);
-        *y += 15;
+        *y += (qd.thePort->txSize >= 12) ? 16 : 13;
     }
 }
 
 static void MakeButtons(void)
 {
     Rect r;
-    short top = gWin->portRect.bottom - 36;
+    short top = gWin->portRect.bottom - 32;
+    short right = gWin->portRect.right - 16;
 
-    SetRect(&r, 16, top, 140, top + 20);
+    /* HIG: the default button at the lower right, the other one to its left.
+     * Install and Restart share the rightmost place - Restart is hidden until
+     * there is something to reboot INTO, and shown by DoPrimaryAction. */
+    SetRect(&r, right - 80, top, right, top + 20);
     gInstallBtn = NewControl(gWin, &r, "\pInstall", true, 0, 0, 1, 0, 0);
-    /* Hidden until there is something to reboot INTO; shown by DoInstall. */
-    SetRect(&r, 268, top, 364, top + 20);
     gRestartBtn = NewControl(gWin, &r, "\pRestart", false, 0, 0, 1, 0, 0);
-    SetRect(&r, 380, top, 444, top + 20);
+    SetRect(&r, right - 80 - 12 - 70, top, right - 80 - 12, top + 20);
     gQuitBtn = NewControl(gWin, &r, "\pQuit", true, 0, 0, 1, 0, 0);
 
     HiliteControl(gInstallBtn, gCanInstall ? 0 : 255);   /* 255 = disabled */
@@ -1451,8 +1579,10 @@ static void DoPrimaryAction(void)
         DoInstall();
         HiliteControl(gInstallBtn, gInstalled ? 255 : 0);
         if (gInstalled) {
+            HideControl(gInstallBtn);
             ShowControl(gRestartBtn);
             HideControl(gQuitBtn);
+            if (gFileMenu) DisableItem(gFileMenu, 1);   /* Quit: as the button */
         }
     } else {
         ShutDwnStart();
@@ -1474,6 +1604,52 @@ static void FrameDefaultButton(ControlHandle c)
     PenSize(1, 1);
 }
 
+/* ---- menus: Apple, File, Edit (the HIG minimum; Edit serves desk accessories) */
+#define mApple 128
+#define mFile  129
+#define mEdit  130
+
+static void MakeMenus(void)
+{
+    gAppleMenu = NewMenu(mApple, "\p\x14");
+    AppendMenu(gAppleMenu, "\pAbout AppleBridge Installer…;(-");
+    AppendResMenu(gAppleMenu, 'DRVR');
+    gFileMenu = NewMenu(mFile, "\pFile");
+    AppendMenu(gFileMenu, "\pQuit/Q");
+    gEditMenu = NewMenu(mEdit, "\pEdit");
+    AppendMenu(gEditMenu, "\p(Undo/Z;(-;(Cut/X;(Copy/C;(Paste/V;(Clear");
+    InsertMenu(gAppleMenu, 0);
+    InsertMenu(gFileMenu, 0);
+    InsertMenu(gEditMenu, 0);
+    DrawMenuBar();
+}
+
+static void DoMenu(long choice)
+{
+    short menu = HiWord(choice), item = LoWord(choice);
+    if (menu == mApple) {
+        if (item == 1) {
+            char vbuf[64];
+            Str255 pv;
+            vbuf[0] = '\0';
+            LogVersion(vbuf);
+            CtoP(vbuf, pv);
+            ParamText("\pAppleBridge Installer", pv, "\p", "\p");
+            Alert(rAboutAlert, (ModalFilterProcPtr) 0);
+        } else {
+            Str255 name;
+            GetMenuItemText(gAppleMenu, item, name);
+            OpenDeskAcc(name);
+        }
+    } else if (menu == mFile) {
+        /* Gated as the Quit button is: once installed, only Restart leads on. */
+        if (item == 1 && !gInstalled) gRunning = false;
+    } else if (menu == mEdit) {
+        (void)SystemEdit((short)(item - 1));
+    }
+    HiliteMenu(0);
+}
+
 static void HandleClick(EventRecord *ev)
 {
     WindowPtr w;
@@ -1482,7 +1658,11 @@ static void HandleClick(EventRecord *ev)
     Point pt;
 
     part = FindWindow(ev->where, &w);
-    if (part == inContent && w == gWin) {
+    if (part == inMenuBar) {
+        DoMenu(MenuSelect(ev->where));
+    } else if (part == inSysWindow) {
+        SystemClick(ev, w);
+    } else if (part == inContent && w == gWin) {
         pt = ev->where;
         GlobalToLocal(&pt);
         if (FindControl(pt, gWin, &ctl)) {
@@ -1526,6 +1706,7 @@ int main(void)
     TEInit();
     InitDialogs(NULL);
     InitCursor();
+    MakeMenus();
 
     gStatus[0] = '\0';
     RunChecks();
@@ -1534,17 +1715,19 @@ int main(void)
      * left nothing behind at all. Rewritten in full after an install. */
     WriteInstallLog();
 
-    SetRect(&bounds, 40, 60, 500, 372);   /* +32: the status is 3 lines now */
+    SetRect(&bounds, 0, 0, kW, kH);
+    OffsetRect(&bounds, 40, 44);
+    if (bounds.bottom > qd.screenBits.bounds.bottom - 4)          /* a small screen */
+        OffsetRect(&bounds, 0, (short)(qd.screenBits.bounds.bottom - 4 - bounds.bottom));
     gWin = NewCWindow(NULL, &bounds, "\pAppleBridge Installer", true,
-                      documentProc, (WindowPtr)-1L, true, 0);
+                      noGrowDocProc, (WindowPtr)-1L, true, 0);
     SetPort(gWin);
     MakeButtons();
 
-    /* Top right, inside the window, clear of the check list. */
+    /* The banner's logo, upper left - the same head as AppleBridgeConfig. */
     GifLoad();
     if (gGifReady) {
-        short right = gWin->portRect.right - 12;
-        SetRect(&gLogoRect, right - gGif.w, 12, right, 12 + gGif.h);
+        SetRect(&gLogoRect, kMargin, 9, (short)(kMargin + gGif.w), (short)(9 + gGif.h));
         gLogoNext = TickCount();
     }
     DrawContent();
@@ -1578,9 +1761,10 @@ int main(void)
                          * installed and is not. The keyboard equivalent exists
                          * exactly when the button does — no hidden escape, and
                          * no key that silently disagrees with the UI. */
-                        if ((k == 'q' || k == 'Q' || k == 'w' || k == 'W') &&
-                            !gInstalled)
+                        if ((k == 'w' || k == 'W') && !gInstalled)
                             gRunning = false;
+                        else
+                            DoMenu(MenuKey(k));
                     } else {
                         /* 13 = Return, 3 = Enter. Numbers rather than character
                          * literals because MPW C maps '\n' to CR and '\r' to

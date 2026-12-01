@@ -52,6 +52,11 @@ typedef struct {
     short   console;      /* CONSOLE= : the Verbose console's text area - 0 classic (white, the
                            * default), 1 dark. The NeXT-style frame is the same for both
                            * (2026-11-22). Re-read live with NET=, so a change shows at once. */
+    short   chrome;       /* CHROME= : the Verbose console's frame - 0 NeXT (the default, 0.8d52),
+                           * 1 system7 (the classic Macintosh look: scroll bars at the right and
+                           * bottom with arrows at both ends, a square thumb, 1-pixel black
+                           * frames). Chosen in AppleBridgeConfig; the daemon only READS it,
+                           * live like CONSOLE= (2026-12-01). */
     char    font[PREFS_NAME_LEN]; /* FONT=<name> <size> : the console log's font, e.g. "Geneva 9".
                                    * Empty => Monaco 9. Re-read live like CONSOLE= (2026-11-22). */
     short   fontSize;     /* the <size> of FONT=; 0 => 9 */

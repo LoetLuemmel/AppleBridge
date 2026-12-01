@@ -11,7 +11,8 @@ library showed "0 items" in System 7.0's Finder (2026-11-22). Each MacBinary get
 date in its header, so the Finder shows neither the build name ("AppleBridge.d51") nor 1 January 1904.
 
 Source folder: $APPLEBRIDGE_KIT_SOURCE (default ~/.applebridge/s7floor/kit) with <leaf>.bin for ABJournalDRVR,
-AppleBridge, AppleBridgeConfig, AppleBridgeInstaller, AppleBridgeWatchdog. Needs hfsutils. Used for v0.8d51-kit1.
+AppleBridge, AppleBridgeConfig, AppleBridgeInstaller, AppleBridgeWatchdog, and optionally "AppleBridge CP" (the control panel,
+which the installer puts into Control Panels). Needs hfsutils. Used for v0.8d51-kit1.
 """
 import calendar, os, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -63,7 +64,10 @@ def rewrap(src, name, dst):
 
 stage = tempfile.mkdtemp()
 items = []
-for leaf in ("ABJournalDRVR", "AppleBridge", "AppleBridgeConfig", "AppleBridgeInstaller", "AppleBridgeWatchdog"):
+for leaf in ("ABJournalDRVR", "AppleBridge", "AppleBridgeConfig", "AppleBridgeInstaller", "AppleBridgeWatchdog",
+             "AppleBridge CP"):
+    if leaf == "AppleBridge CP" and not os.path.exists(os.path.join(KIT, leaf + ".bin")):
+        continue                                    # optional: the control panel (2026-12-01)
     p = os.path.join(stage, leaf + ".bin"); rewrap(os.path.join(KIT, leaf + ".bin"), leaf, p); items.append(p)
 icon = os.path.join(stage, "icon.bin")
 open(icon, "wb").write(kit_icon.icon_file_macbinary())                  # the volume's own icon (kit_icon)

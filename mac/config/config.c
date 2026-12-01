@@ -28,6 +28,11 @@
 #include <Folders.h>
 #include <Aliases.h>
 #include <Resources.h>
+#include <Memory.h>          /* the logo player: NewPtr, BlockMove, HNoPurge */
+#include <Lists.h>           /* the helper-application list (2026-12-01) */
+#include <Devices.h>         /* OpenDeskAcc - the Apple menu */
+#include <ToolUtils.h>
+#include <Scrap.h>           /* ZeroScrap - Edit > Cut/Copy into the system scrap */
 #include <prefs.h>
 #include <mystring.h>
 
@@ -55,7 +60,10 @@ static Boolean IsOwnSuite(OSType creator)
 static Boolean      gRunning = true;
 static WindowPtr    gWin = NULL;
 static AppPrefs     gPrefs;
-static ControlHandle gInstallBtn, gRemoveBtn, gAddBtn, gQuitBtn, gSetIPBtn;
+static ControlHandle gAutoBox, gAddBtn, gRemoveBtn, gSetIPBtn;
+static ListHandle    gList = NULL;      /* the helper applications, one leaf per row */
+static Rect          gListBox;          /* the list's frame, scroll bar included */
+static MenuHandle    gAppleMenu, gFileMenu, gEditMenu;
 /* The host address is the one setting a guest cannot be shipped with: a kit
  * built for publication carries IP= empty on purpose, because an address baked
  * into a public artifact points every downloader at the machine that built it.
@@ -69,7 +77,112 @@ static Str255       gIPMsg = "\p";      /* result of the last Set, shown beside 
 static ControlHandle gOTRadio, gMacTCPRadio, gSerialRadio;  /* networking-service selector */
 static ControlHandle gPortARadio, gPortBRadio;              /* serial port: modem (A) / printer (B) */
 static ControlHandle gBaudRadio[4];                         /* 9600 / 19200 / 38400 / 57600 */
+static ControlHandle gSys7Radio, gNeXTRadio;               /* the daemon console's frame (CHROME=) */
 static const long    kBaudVals[4] = { 9600L, 19200L, 38400L, 57600L };
+
+/* ---- the AppleBridge logo, top right (2026-12-01) ----------------------
+   The installer's animated logo (Claude -> bridge -> Macintosh), the same
+   'GFin'/'clut'/'Gfrm' 200 resources Rez'd from mac/installer/installer_logo.r
+   and the same player, copied verbatim from installer.c (which took it from
+   mac/claudeapp): one artwork for the suite's two windows. It ticks on the
+   panel's own WaitNextEvent loop and never spins - a busy loop would starve
+   the daemon and freeze the bridge. */
+#define kLogoBase 200
+static short   gLogoFrame = 0;
+static long    gLogoNext  = 0;    /* TickCount of the next frame */
+static Rect    gLogoRect;
+
+typedef struct {
+    short count;    /* number of frames            */
+    short w;        /* frame width  (== rowBytes)  */
+    short h;        /* frame height                */
+    short baseID;   /* 'Gfrm' id of frame 0        */
+    short delay;    /* ticks between frames        */
+    short packed;   /* 1 => rows are PackBits'd    */
+} GifInfo;
+
+static GifInfo    gGif;
+static Boolean    gGifReady = false;
+static CTabHandle gClut     = 0L;
+static Ptr        gFrameBuf = 0L;      /* one unpacked frame, w*h bytes */
+static PixMap     gSrcPM;              /* source pixmap over gFrameBuf   */
+static Handle     gFrames[64];         /* the 'Gfrm' resources           */
+
+static void GifLoad(void)
+{
+    Handle info;
+    short  i;
+
+    if (gGifReady) return;
+
+    info = GetResource('GFin', kLogoBase);
+    if (info == 0L) return;
+    BlockMove(*info, &gGif, (long)sizeof(GifInfo));
+    if (gGif.count <= 0 || gGif.count > 64) return;
+
+    gClut = (CTabHandle) GetResource('clut', kLogoBase);
+    if (gClut == 0L) return;
+    HNoPurge((Handle)gClut);
+
+    for (i = 0; i < gGif.count; i++) {
+        gFrames[i] = GetResource('Gfrm', gGif.baseID + i);
+        if (gFrames[i] == 0L) return;
+        HNoPurge(gFrames[i]);
+    }
+
+    gFrameBuf = NewPtr((long)gGif.w * (long)gGif.h);
+    if (gFrameBuf == 0L) return;
+
+    gSrcPM.baseAddr   = gFrameBuf;
+    gSrcPM.rowBytes   = (short)(gGif.w | 0x8000);   /* high bit => PixMap */
+    SetRect(&gSrcPM.bounds, 0, 0, gGif.w, gGif.h);
+    gSrcPM.pmVersion  = 0;
+    gSrcPM.packType   = 0;
+    gSrcPM.packSize   = 0;
+    gSrcPM.hRes       = 0x00480000L;                /* 72 dpi */
+    gSrcPM.vRes       = 0x00480000L;
+    gSrcPM.pixelType  = 0;                          /* chunky */
+    gSrcPM.pixelSize  = 8;
+    gSrcPM.cmpCount   = 1;
+    gSrcPM.cmpSize    = 8;
+    gSrcPM.planeBytes = 0;
+    gSrcPM.pmTable    = gClut;
+    gSrcPM.pmReserved = 0;
+
+    gGifReady = true;
+}
+
+static void GifDrawFrame(WindowPtr w, short idx, Rect *dst)
+{
+    Handle   h;
+    Ptr      src, dp;
+    short    row;
+    RGBColor savedFore, savedBack;
+
+    h = gFrames[idx];
+    if (h == 0L) return;
+
+    HLock(h);
+    src = *h;
+    dp  = gFrameBuf;
+    if (gGif.packed) {
+        for (row = 0; row < gGif.h; row++)
+            UnpackBits(&src, &dp, gGif.w);
+    } else {
+        BlockMove(src, gFrameBuf, (long)gGif.w * (long)gGif.h);
+    }
+    HUnlock(h);
+
+    GetForeColor(&savedFore);
+    GetBackColor(&savedBack);
+    ForeColor(blackColor);
+    BackColor(whiteColor);
+    CopyBits((BitMap *)&gSrcPM,
+             (BitMap *)*(((CGrafPtr)w)->portPixMap),
+             &gSrcPM.bounds, dst, srcCopy, 0L);
+    RGBForeColor(&savedFore);
+    RGBBackColor(&savedBack);
+}
 
 /* ---- small helpers ---------------------------------------------------- */
 
@@ -354,77 +467,231 @@ static void SaveHostIP(void)
         SetIPMsg("\pprefs file not written");
 }
 
+/* ---- the window, laid out by the Human Interface Guidelines (2026-12-01) --
+ *
+ * One window, one column of titled groups, Chicago 12 for everything a person
+ * reads as a control or a label, Geneva 9 only for the small notes. The head is
+ * the suite's banner: the animated logo at the upper left, the program's name
+ * and version beside it, a gray rule below - the installer has the same one, so
+ * the two windows read as one product. No buttons along the bottom: the window
+ * is not a dialog with an outcome, it closes with its close box or File > Quit,
+ * and each action sits beside what it acts on (Set beside the address,
+ * Add.../Remove beside the list). Autostart is a checkbox, because it is a
+ * state, not two commands. */
+#define kW            460
+#define kH            452
+#define kMargin       12
+#define kGeneva       3
+#define rAboutAlert   303
+
+#define kGStatus_T    66
+#define kGHost_T      128
+#define kGNet_T       190
+#define kGLook_T      296
+#define kGHelp_T      336
+
+static Boolean IsColorPort(void)
+{
+    return (((CGrafPtr)gWin)->portVersion & 0xC000) == 0xC000 &&
+           (**((CGrafPtr)gWin)->portPixMap).pixelSize > 1;
+}
+
+/* The suite's version, from this program's own 'vers' 1 (short string). */
+static void VersString(Str255 out)
+{
+    Handle h = Get1Resource('vers', 1);
+    short  i, n;
+    out[0] = 0;
+    if (h == NULL || *h == NULL) return;
+    n = (short)((unsigned char *)*h)[6];
+    for (i = 0; i <= n; i++) out[i] = ((unsigned char *)*h)[6 + i];
+}
+
+/* A System 7 group: a 1-pixel gray frame with its title set into the top line. */
+static void DrawGroup(const Rect *r, ConstStr255Param title)
+{
+    Rect t;
+    short w;
+    if (IsColorPort()) {
+        RGBColor g;
+        g.red = g.green = g.blue = 0x8888;
+        RGBForeColor(&g);
+        FrameRect(r);
+        ForeColor(blackColor);
+    } else {
+        PenPat(&qd.gray);
+        FrameRect(r);
+        PenNormal();
+    }
+    TextFont(0); TextSize(12); TextFace(0);
+    w = StringWidth(title);
+    SetRect(&t, (short)(r->left + 8), (short)(r->top - 8), (short)(r->left + 14 + w), (short)(r->top + 8));
+    EraseRect(&t);
+    MoveTo((short)(r->left + 11), (short)(r->top + 4));
+    DrawString(title);
+}
+
+/* A small status light: green or red on a colour screen, filled or hollow on
+ * a 1-bit one (the SE/30). The same lights the control panel shows. */
+static void DrawLight(short left, short baseline, Boolean good)
+{
+    Rect led;
+    SetRect(&led, left, (short)(baseline - 10), (short)(left + 11), (short)(baseline + 1));
+    if (IsColorPort()) {
+        RGBColor c;
+        if (good) { c.red = 0x2000; c.green = 0xD000; c.blue = 0x2000; }
+        else      { c.red = 0xF000; c.green = 0x3000; c.blue = 0x3000; }
+        RGBForeColor(&c);
+        PaintOval(&led);
+        ForeColor(blackColor);
+    } else {
+        EraseOval(&led);
+        if (good) PaintOval(&led);
+    }
+    FrameOval(&led);
+}
+
+/* The banner: logo, name, version, rule. */
+static void DrawHeader(void)
+{
+    Str255 v;
+    short  x = gGifReady ? (short)(gLogoRect.right + 12) : kMargin;
+    TextFont(0); TextSize(12); TextFace(0);
+    MoveTo(x, 26);
+    DrawString("\pAppleBridge Config");
+    TextFont(kGeneva); TextSize(9);
+    MoveTo(x, 42);
+    VersString(v);
+    if (v[0]) { DrawString("\pVersion "); DrawString(v); DrawString("\p — "); }
+    DrawString("\psettings for the AppleBridge daemon");
+    if (IsColorPort()) {
+        RGBColor g;
+        g.red = g.green = g.blue = 0x8888;
+        RGBForeColor(&g);
+    } else {
+        PenPat(&qd.gray);
+    }
+    MoveTo(kMargin, 56);
+    LineTo((short)(kW - kMargin - 1), 56);
+    ForeColor(blackColor);
+    PenNormal();
+}
+
+/* Small explanatory text, Geneva 9 - the size Apple uses for notes. */
+static void Note(short x, short baseline, ConstStr255Param s)
+{
+    TextFont(kGeneva); TextSize(9); TextFace(0);
+    MoveTo(x, baseline);
+    DrawString(s);
+    TextFont(0); TextSize(12);
+}
+
+/* Fill the list from gPrefs: one row per helper, its file name only. */
+static void FillHelperList(void)
+{
+    short i;
+    Cell  c;
+    if (gList == NULL) return;
+    LSetDrawingMode(false, gList);
+    LDelRow(0, 0, gList);                        /* 0 rows = all */
+    if (gPrefs.appCount > 0) LAddRow(gPrefs.appCount, 0, gList);
+    for (i = 0; i < gPrefs.appCount; i++) {
+        const char *path = gPrefs.apps[i], *leaf = path;
+        short k;
+        for (k = 0; path[k]; k++) if (path[k] == ':') leaf = path + k + 1;
+        c.h = 0; c.v = i;
+        LSetCell((Ptr)leaf, (short)mystrlen(leaf), c, gList);
+    }
+    LSetDrawingMode(true, gList);
+}
+
+static Boolean HelperSelected(short *row)
+{
+    Cell c;
+    c.h = 0; c.v = 0;
+    if (gList == NULL || !LGetSelect(true, &c, gList)) return false;
+    *row = c.v;
+    return true;
+}
+
+static void SyncButtons(void)
+{
+    short row;
+    if (gRemoveBtn) HiliteControl(gRemoveBtn, HelperSelected(&row) ? 0 : 255);
+    if (gAutoBox) SetControlValue(gAutoBox, AutostartInstalled() ? 1 : 0);
+}
+
+/* Drop the selected helper's APP= line and save. */
+static void RemoveHelperApp(void)
+{
+    short row, k;
+    if (!HelperSelected(&row) || row >= gPrefs.appCount) return;
+    for (k = row; k < gPrefs.appCount - 1; k++)
+        mystrcpy(gPrefs.apps[k], gPrefs.apps[k + 1]);
+    gPrefs.appCount--;
+    SavePrefs(&gPrefs);
+    LoadPrefs(&gPrefs);
+    FillHelperList();
+}
+
 static void DrawContent(void)
 {
-    Rect r;
-    short i, y;
+    Rect   r;
+    Boolean running = DaemonRunning();
 
     SetPort(gWin);
     r = gWin->portRect;
-    r.bottom -= 44;             /* leave the button strip */
     EraseRect(&r);
+    DrawHeader();
 
-    /* Apple's own pairing: Chicago 12 plain for the heading (it is bold by
-     * design - bold Chicago smears), Geneva 10 for the labels. Chicago exists
-     * only as a 12-point bitmap, so the old Chicago 10 was scaled and looked
-     * fat (operator, 2026-11-22). */
-    TextFont(0); TextFace(0); TextSize(12);
-    MoveTo(16, 22);
-    DrawString("\pAppleBridge Config");
+    /* Status */
+    SetRect(&r, kMargin, kGStatus_T, kW - kMargin, kGStatus_T + 52);
+    DrawGroup(&r, "\pStatus");
+    DrawLight(24, kGStatus_T + 22, running);
+    TextFont(0); TextSize(12);
+    MoveTo(42, kGStatus_T + 22);
+    DrawString(running ? "\pAppleBridge is running." : "\pAppleBridge is not running.");
 
-    TextFont(3); TextFace(0); TextSize(10);     /* 3 = Geneva */
-    MoveTo(16, 44);
-    if (DaemonRunning())
-        DrawString("\pDaemon: RUNNING");
-    else
-        DrawString("\pDaemon: stopped");
-
-    MoveTo(160, 44);
-    if (AutostartInstalled())
-        DrawString("\pAutostart: installed");
-    else
-        DrawString("\pAutostart: not installed");
-
-    /* The host address, editable. The label says WHOSE address it is, because
-     * that is the confusion this field exists to end — the guest's own address
-     * appears three lines away from it in every set-up text. */
-    MoveTo(16, 62);
-    DrawString("\pHost IP:");
+    /* Host */
+    SetRect(&r, kMargin, kGHost_T, kW - kMargin, kGHost_T + 52);
+    DrawGroup(&r, "\pHost");
+    TextFont(0); TextSize(12);
+    MoveTo(24, kGHost_T + 24);
+    DrawString("\pHost address:");
     if (gIPField) {
         FrameRect(&gIPBox);
+        TextFont(0); TextSize(12);
         TEUpdate(&(*gIPField)->viewRect, gIPField);
     }
-    if (gIPMsg[0]) {
-        MoveTo(gIPBox.right + 62, 62);
-        DrawString(gIPMsg);
-    }
+    Note(gIPBox.left, kGHost_T + 44, gIPMsg[0] ? gIPMsg
+         : "\pThe address of the Mac running the host server, not this Mac's.");
 
-    /* Networking service selector (the two radio controls sit just below). */
-    MoveTo(16, 84);
-    DrawString("\pNetworking service:");
-    MoveTo(16, 130);
-    DrawString("\pSerial port:");
-    MoveTo(16, 154);
-    DrawString("\pBaud:");
-    MoveTo(16, 176);
-    DrawString("\p(takes effect on the next daemon launch / reboot)");
+    /* Network */
+    SetRect(&r, kMargin, kGNet_T, kW - kMargin, kGNet_T + 96);
+    DrawGroup(&r, "\pNetwork");
+    TextFont(0); TextSize(12);
+    MoveTo(24, kGNet_T + 49);
+    DrawString("\pPort:");
+    MoveTo(24, kGNet_T + 71);
+    DrawString("\pSpeed:");
+    Note(24, kGNet_T + 89, "\pPort and speed take effect the next time AppleBridge starts.");
 
-    MoveTo(16, 200);
-    DrawString("\pHelper apps (chain-launched):");
-    y = 216;
-    for (i = 0; i < gPrefs.appCount; i++) {
-        Str255 p;
-        MoveTo(28, y);
-        CtoP(gPrefs.apps[i], p);
-        DrawString(p);
-        y += 14;
-    }
-    if (gPrefs.appCount == 0) {
-        MoveTo(28, y);
-        DrawString("\p(none - use Add Helper App...)");
-    }
+    /* Console look */
+    SetRect(&r, kMargin, kGLook_T, kW - kMargin, kGLook_T + 32);
+    DrawGroup(&r, "\pConsole Look");
+    Note(250, kGLook_T + 22, "\pChanges the console window at once.");
 
+    /* Helper applications */
+    SetRect(&r, kMargin, kGHelp_T, kW - kMargin, kH - kMargin);
+    DrawGroup(&r, "\pHelper Applications");
+    FrameRect(&gListBox);
+    if (gList) LUpdate(gWin->visRgn, gList);
+    if (gPrefs.appCount == 0) Note(gListBox.left + 4, gListBox.top + 14, "\p(none)");
+    Note(gListBox.left, kH - kMargin - 6, "\pStarted with AppleBridge, ToolServer first.");
+
+    TextFont(0); TextSize(12);
     DrawControls(gWin);
+    if (gGifReady) GifDrawFrame(gWin, gLogoFrame, &gLogoRect);
 }
 
 /* Reflect gPrefs into the transport + serial radios, and dim the serial
@@ -439,36 +706,32 @@ static void SyncTransportRadios(void)
     SetControlValue(gPortBRadio,  gPrefs.serialPortB ? 1 : 0);
     for (i = 0; i < 4; i++)
         SetControlValue(gBaudRadio[i], gPrefs.serialBaud == kBaudVals[i] ? 1 : 0);
+    SetControlValue(gSys7Radio, gPrefs.chrome == 1 ? 1 : 0);
+    SetControlValue(gNeXTRadio, gPrefs.chrome == 1 ? 0 : 1);
     hi = (gPrefs.transport == kTransportSerial) ? 0 : 255;
     HiliteControl(gPortARadio, hi);
     HiliteControl(gPortBRadio, hi);
     for (i = 0; i < 4; i++) HiliteControl(gBaudRadio[i], hi);
 }
 
-static void MakeButtons(void)
+static void MakeControls(void)
 {
     Rect r;
-    short top = gWin->portRect.bottom - 36;
 
-    SetRect(&r, 12, top, 124, top + 20);
-    gInstallBtn = NewControl(gWin, &r, "\pInstall Autostart", true, 0, 0, 1, 0 /*pushButProc*/, 0);
-    SetRect(&r, 132, top, 256, top + 20);
-    gRemoveBtn = NewControl(gWin, &r, "\pRemove Autostart", true, 0, 0, 1, 0 /*pushButProc*/, 0);
-    SetRect(&r, 264, top, 376, top + 20);
-    gAddBtn = NewControl(gWin, &r, "\pAdd Helper App...", true, 0, 0, 1, 0 /*pushButProc*/, 0);
-    SetRect(&r, 384, top, 444, top + 20);
-    gQuitBtn = NewControl(gWin, &r, "\pQuit", true, 0, 0, 1, 0 /*pushButProc*/, 0);
+    /* Status: autostart is a state, so a checkbox (checkBoxProc = 1). */
+    SetRect(&r, 22, kGStatus_T + 30, 340, kGStatus_T + 46);
+    gAutoBox = NewControl(gWin, &r, "\pStart AppleBridge when this Mac starts up",
+                          true, 0, 0, 1, 1 /*checkBoxProc*/, 0);
 
-    /* The host-address field and its Set button. TENew wants the destination
-     * rect (where text is laid out) and the view rect (what is visible); one
-     * line, so they are the same. gIPBox is one pixel outside so the frame does
-     * not eat the first character. */
-    SetRect(&gIPBox, 72, 48, 240, 66);
+    /* Host: the field and its Set button. TENew wants the destination rect and
+     * the view rect; one line, so they are the same. gIPBox is one pixel
+     * outside so the frame does not eat the first character. */
+    SetRect(&gIPBox, 124, kGHost_T + 11, 300, kGHost_T + 29);
     {
         Rect te = gIPBox;
         Str255 p;
-        InsetRect(&te, 3, 3);
-        TextFont(3); TextSize(10);              /* Geneva, as the labels */
+        InsetRect(&te, 3, 2);
+        TextFont(0); TextSize(12);              /* Chicago, as every label here */
         gIPField = TENew(&te, &te);
         CtoP(gPrefs.ip, p);
         if (p[0]) TESetText((Ptr)&p[1], (long)p[0], gIPField);
@@ -480,35 +743,118 @@ static void MakeButtons(void)
         TESetSelect(0L, 32767L, gIPField);
         TEActivate(gIPField);
     }
-    SetRect(&r, 248, 47, 292, 67);
+    SetRect(&r, 310, kGHost_T + 10, 368, kGHost_T + 30);
     gSetIPBtn = NewControl(gWin, &r, "\pSet", true, 0, 0, 1, 0 /*pushButProc*/, 0);
 
-    /* Networking-service radio group (just under the "Networking service:" label).
-     * radioButProc == 2. The pair is mutually exclusive — clicks in HandleClick
-     * set one to 1 and the other to 0 and persist the choice to prefs. */
-    SetRect(&r, 28, 92, 150, 108);
-    gOTRadio = NewControl(gWin, &r, "\pOpen Transport", true, 0, 0, 1, 2 /*radioButProc*/, 0);
-    SetRect(&r, 156, 92, 250, 108);
-    gMacTCPRadio = NewControl(gWin, &r, "\pMacTCP", true, 0, 0, 1, 2 /*radioButProc*/, 0);
-    SetRect(&r, 256, 92, 360, 108);
-    gSerialRadio = NewControl(gWin, &r, "\pSerial", true, 0, 0, 1, 2 /*radioButProc*/, 0);
-
-    /* Serial sub-options (dimmed unless Serial is the active transport). */
-    SetRect(&r, 110, 118, 205, 134);
-    gPortARadio = NewControl(gWin, &r, "\pModem (A)", true, 0, 0, 1, 2 /*radioButProc*/, 0);
-    SetRect(&r, 210, 118, 320, 134);
-    gPortBRadio = NewControl(gWin, &r, "\pPrinter (B)", true, 0, 0, 1, 2 /*radioButProc*/, 0);
+    /* Network (radioButProc == 2). */
+    SetRect(&r, 22, kGNet_T + 14, 150, kGNet_T + 30);
+    gOTRadio = NewControl(gWin, &r, "\pOpen Transport", true, 0, 0, 1, 2, 0);
+    SetRect(&r, 160, kGNet_T + 14, 250, kGNet_T + 30);
+    gMacTCPRadio = NewControl(gWin, &r, "\pMacTCP", true, 0, 0, 1, 2, 0);
+    SetRect(&r, 260, kGNet_T + 14, 340, kGNet_T + 30);
+    gSerialRadio = NewControl(gWin, &r, "\pSerial", true, 0, 0, 1, 2, 0);
+    SetRect(&r, 80, kGNet_T + 36, 180, kGNet_T + 52);
+    gPortARadio = NewControl(gWin, &r, "\pModem (A)", true, 0, 0, 1, 2, 0);
+    SetRect(&r, 190, kGNet_T + 36, 300, kGNet_T + 52);
+    gPortBRadio = NewControl(gWin, &r, "\pPrinter (B)", true, 0, 0, 1, 2, 0);
     {
         static unsigned char *baudLbl[4] = { "\p9600", "\p19200", "\p38400", "\p57600" };
-        short bx[4], i;
-        bx[0] = 60; bx[1] = 146; bx[2] = 242; bx[3] = 338;
+        short i;
         for (i = 0; i < 4; i++) {
-            SetRect(&r, bx[i], 142, bx[i] + 86, 158);
-            gBaudRadio[i] = NewControl(gWin, &r, baudLbl[i], true, 0, 0, 1, 2 /*radioButProc*/, 0);
+            SetRect(&r, (short)(80 + i * 76), kGNet_T + 58, (short)(80 + i * 76 + 72), kGNet_T + 74);
+            gBaudRadio[i] = NewControl(gWin, &r, baudLbl[i], true, 0, 0, 1, 2, 0);
         }
     }
 
+    /* Console look: System 7 or NeXT (the daemon's default). */
+    SetRect(&r, 22, kGLook_T + 10, 112, kGLook_T + 26);
+    gSys7Radio = NewControl(gWin, &r, "\pSystem 7", true, 0, 0, 1, 2, 0);
+    SetRect(&r, 122, kGLook_T + 10, 200, kGLook_T + 26);
+    gNeXTRadio = NewControl(gWin, &r, "\pNeXT", true, 0, 0, 1, 2, 0);
+
+    /* Helper applications: a real list with a scroll bar, Add.../Remove beside it. */
+    SetRect(&gListBox, 24, kGHelp_T + 14, 320, kH - kMargin - 20);
+    {
+        Rect  view = gListBox, data;
+        Point cell;
+        InsetRect(&view, 1, 1);
+        view.right -= 15;                       /* room for the vertical scroll bar */
+        SetRect(&data, 0, 0, 1, 0);
+        cell.h = (short)(view.right - view.left); cell.v = 0;
+        TextFont(0); TextSize(12);              /* rows in Chicago 12, as Standard File's */
+        gList = LNew(&view, &data, cell, 0, gWin, true, false, false, true);
+        TextFont(0); TextSize(12);
+        if (gList) (**gList).selFlags = lOnlyOne;
+        FillHelperList();
+    }
+    SetRect(&r, 332, kGHelp_T + 14, 436, kGHelp_T + 34);
+    gAddBtn = NewControl(gWin, &r, "\pAdd…", true, 0, 0, 1, 0, 0);
+    SetRect(&r, 332, kGHelp_T + 42, 436, kGHelp_T + 62);
+    gRemoveBtn = NewControl(gWin, &r, "\pRemove", true, 0, 0, 1, 0, 0);
+
     SyncTransportRadios();
+    SyncButtons();
+}
+
+/* ---- menus: Apple, File, Edit (the HIG minimum) -------------------------- */
+
+#define mApple 128
+#define mFile  129
+#define mEdit  130
+
+static void MakeMenus(void)
+{
+    gAppleMenu = NewMenu(mApple, "\p\x14");
+    AppendMenu(gAppleMenu, "\pAbout AppleBridge Config…;(-");
+    AppendResMenu(gAppleMenu, 'DRVR');
+    gFileMenu = NewMenu(mFile, "\pFile");
+    AppendMenu(gFileMenu, "\pClose/W;(-;Quit/Q");
+    gEditMenu = NewMenu(mEdit, "\pEdit");
+    AppendMenu(gEditMenu, "\p(Undo/Z;(-;Cut/X;Copy/C;Paste/V;Clear");
+    InsertMenu(gAppleMenu, 0);
+    InsertMenu(gFileMenu, 0);
+    InsertMenu(gEditMenu, 0);
+    DrawMenuBar();
+}
+
+static void DoAbout(void)
+{
+    Str255 v;
+    VersString(v);
+    ParamText("\pAppleBridge Config", v, "\p", "\p");
+    Alert(rAboutAlert, (ModalFilterProcPtr) 0);
+}
+
+static void DoEdit(short item)
+{
+    if (SystemEdit((short)(item - 1))) return;    /* a desk accessory had it */
+    if (gIPField == NULL) return;
+    switch (item) {
+        case 3: TECut(gIPField);   ZeroScrap(); TEToScrap(); break;
+        case 4: TECopy(gIPField);  ZeroScrap(); TEToScrap(); break;
+        case 5: TEFromScrap();     TEPaste(gIPField);        break;
+        case 6: TEDelete(gIPField);                          break;
+    }
+    if (gIPMsg[0]) SetIPMsg("\p");
+    DrawContent();
+}
+
+static void DoMenu(long choice)
+{
+    short menu = HiWord(choice), item = LoWord(choice);
+    if (menu == mApple) {
+        if (item == 1) DoAbout();
+        else {
+            Str255 name;
+            GetMenuItemText(gAppleMenu, item, name);
+            OpenDeskAcc(name);
+        }
+    } else if (menu == mFile) {
+        if (item == 1 || item == 3) gRunning = false;   /* Close: the only window */
+    } else if (menu == mEdit) {
+        DoEdit(item);
+    }
+    HiliteMenu(0);
 }
 
 static void HandleClick(EventRecord *ev)
@@ -519,7 +865,12 @@ static void HandleClick(EventRecord *ev)
     Point pt;
 
     part = FindWindow(ev->where, &w);
-    if (part == inContent && w == gWin) {
+    if (part == inMenuBar) {
+        DoMenu(MenuSelect(ev->where));
+    } else if (part == inSysWindow) {
+        SystemClick(ev, w);
+    } else if (part == inContent && w == gWin) {
+        if (w != FrontWindow()) { SelectWindow(w); return; }
         pt = ev->where;
         GlobalToLocal(&pt);
         /* The field first: it is not a control, so FindControl would miss it
@@ -528,20 +879,32 @@ static void HandleClick(EventRecord *ev)
             TEClick(pt, (ev->modifiers & shiftKey) != 0, gIPField);
             return;
         }
+        if (gList && PtInRect(pt, &gListBox)) {
+            LClick(pt, ev->modifiers, gList);
+            SyncButtons();
+            return;
+        }
         if (FindControl(pt, gWin, &ctl)) {
             if (TrackControl(ctl, pt, NULL)) {
-                if (ctl == gInstallBtn)     { InstallAutostart(); }
+                if (ctl == gAutoBox) {
+                    if (GetControlValue(gAutoBox)) RemoveAutostart();
+                    else                           InstallAutostart();
+                }
                 else if (ctl == gSetIPBtn)  { SaveHostIP(); }
-                else if (ctl == gRemoveBtn) { RemoveAutostart(); }
-                else if (ctl == gAddBtn)    { AddHelperApp(); }
-                else if (ctl == gQuitBtn)   { gRunning = false; }
+                else if (ctl == gAddBtn)    { AddHelperApp(); FillHelperList(); }
+                else if (ctl == gRemoveBtn) { RemoveHelperApp(); }
                 else if (ctl == gOTRadio || ctl == gMacTCPRadio ||
                          ctl == gSerialRadio) {
                     /* Pick a networking service, reflect it in the radios, and
-                     * persist it. The daemon reads NET= at its next launch. */
+                     * persist it. The daemon re-reads NET= and swaps live. */
                     gPrefs.transport = (ctl == gMacTCPRadio) ? kTransportMacTCP
                                      : (ctl == gSerialRadio) ? kTransportSerial
                                      : kTransportOT;
+                    SyncTransportRadios();
+                    SavePrefs(&gPrefs);
+                }
+                else if (ctl == gSys7Radio || ctl == gNeXTRadio) {
+                    gPrefs.chrome = (ctl == gSys7Radio) ? 1 : 0;
                     SyncTransportRadios();
                     SavePrefs(&gPrefs);
                 }
@@ -561,6 +924,7 @@ static void HandleClick(EventRecord *ev)
                         }
                     }
                 }
+                SyncButtons();
                 DrawContent();
             }
         }
@@ -585,6 +949,7 @@ int main(void)
     TEInit();
     InitDialogs(NULL);
     InitCursor();
+    MakeMenus();
 
     PrefsDefaults(&gPrefs);
     LoadPrefs(&gPrefs);
@@ -594,15 +959,34 @@ int main(void)
      * file does not exist yet, so the daemon's own newer value always wins. */
     if (!LoadWinPrefs(&gPrefs)) (void)SaveWinPrefs(&gPrefs);
 
-    SetRect(&bounds, 40, 60, 500, 420);
+    SetRect(&bounds, 0, 0, kW, kH);
+    OffsetRect(&bounds, 40, 44);
+    if (bounds.bottom > qd.screenBits.bounds.bottom - 4)          /* a small screen */
+        OffsetRect(&bounds, 0, (short)(qd.screenBits.bounds.bottom - 4 - bounds.bottom));
     gWin = NewCWindow(NULL, &bounds, "\pAppleBridge Config", true,
-                      documentProc, (WindowPtr)-1L, true, 0);
+                      noGrowDocProc, (WindowPtr)-1L, true, 0);
     SetPort(gWin);
-    MakeButtons();
+
+    /* The banner's logo, upper left (installer_logo.r). */
+    GifLoad();
+    if (gGifReady) {
+        SetRect(&gLogoRect, kMargin, 9, (short)(kMargin + gGif.w), (short)(9 + gGif.h));
+        gLogoNext = TickCount();
+    }
+    MakeControls();
     DrawContent();
 
     while (gRunning) {
-        if (WaitNextEvent(everyEvent, &ev, 30L, NULL)) {
+        if (gGifReady && TickCount() >= gLogoNext) {
+            GrafPtr save;
+            GetPort(&save);
+            SetPort(gWin);
+            GifDrawFrame(gWin, gLogoFrame, &gLogoRect);
+            SetPort(save);
+            gLogoFrame = (short)((gLogoFrame + 1) % gGif.count);
+            gLogoNext  = TickCount() + gGif.delay;
+        }
+        if (WaitNextEvent(everyEvent, &ev, gGifReady ? 2L : 30L, NULL)) {
             switch (ev.what) {
                 case mouseDown:
                     HandleClick(&ev);
@@ -615,8 +999,9 @@ int main(void)
                      * here would read correctly and behave wrongly. */
                     char ch = (char)(ev.message & charCodeMask);
                     if (ev.modifiers & cmdKey) {
-                        if (ch == 'q' || ch == 'Q') gRunning = false;
-                        else if (ch == 's' || ch == 'S') { SaveHostIP(); DrawContent(); }
+                        /* Cmd-S kept: it was this window's save-the-address key. */
+                        if (ch == 's' || ch == 'S') { SaveHostIP(); DrawContent(); }
+                        else DoMenu(MenuKey(ch));
                         break;
                     }
                     /* Return commits the field. A keyboard commit is not a
@@ -632,10 +1017,19 @@ int main(void)
                     }
                     break;
                 }
+                case activateEvt:
+                    if ((WindowPtr)ev.message == gWin) {
+                        Boolean on = (ev.modifiers & activeFlag) != 0;
+                        if (gIPField) { if (on) TEActivate(gIPField); else TEDeactivate(gIPField); }
+                        if (gList) LActivate(on, gList);
+                    }
+                    break;
                 case updateEvt:
-                    BeginUpdate((WindowPtr)ev.message);
-                    DrawContent();
-                    EndUpdate((WindowPtr)ev.message);
+                    if ((WindowPtr)ev.message == gWin) {
+                        BeginUpdate(gWin);
+                        DrawContent();
+                        EndUpdate(gWin);
+                    }
                     break;
             }
         } else if (gIPField) {
@@ -643,6 +1037,7 @@ int main(void)
         }
     }
 
+    if (gList) LDispose(gList);
     if (gIPField) TEDispose(gIPField);
     if (gWin) DisposeWindow(gWin);
     return 0;

@@ -4,36 +4,55 @@ A small foreground control-panel app for the **faceless** AppleBridge daemon
 (creator `'ABrg'`, `onlyBackground` — no window of its own). The daemon is meant
 to run continuously, so this app is where a human configures and supervises it.
 
+![AppleBridgeConfig 0.8d60](../../docs/images/config-panel-0.8d60.png)
+
 ## What it does
 
-- **Status** — shows whether the daemon is running (walks `GetNextProcess` for
-  creator `'ABrg'`) and whether autostart is installed.
-- **Host IP** — an editable field with a **Set** button, writing `IP=` to the
-  shared prefs. This is the one value a kit cannot be shipped with, and the
-  label says *whose* address it is on purpose: it is **the host's**, not the
-  guest's, and the two appear within three lines of each other in every set-up
-  text. A released kit ships the slirp constant `10.0.2.2`, which means
-  whichever host runs the emulator; this field is how you change it when the
-  bridge server lives on a different machine.
-- **Install Autostart** / **Remove Autostart** — drops (or deletes) an alias to the daemon in
-  the System Folder's **Startup Items**, so the daemon launches at boot. The
-  daemon in turn chain-launches its helper apps (ToolServer first), so a single
-  Startup Items entry is enough.
-- **Add Helper App…** — a Standard File picker; the chosen app's full HFS path is
-  appended as an `APP=` line in the shared **AppleBridge Prefs** file (in the
-  Preferences folder). The daemon chain-launches these on startup.
-- **Networking service** — three radios (**Open Transport** / **MacTCP** /
-  **Serial**), written as `NET=OT` / `NET=MacTCP` / `NET=Serial` in the prefs.
-  Open Transport is the default; MacTCP is the lighter, pre-OT-capable backend;
-  **Serial** reaches Ethernet-less machines over the modem/printer port.
-- **Serial options** (dimmed unless **Serial** is selected) — a **port** pair
-  (**Modem (A)** / **Printer (B)** → `PORT=A` / `PORT=B`) and a **baud** selector
-  (**9600** / **19200** / **38400** / **57600** → `BAUD=`). 9600 is the default,
-  safe first-contact rate; bump higher once the link is proven. **The host must
-  be set to the same baud** (`APPLEBRIDGE_BAUD=`) — there is no autobaud.
-  The change **takes effect on the daemon's next launch** (reboot or relaunch) —
-  `NET=` hot-swaps live, but `PORT=`/`BAUD=` are read at startup.
-- **Quit** — quits the config app.
+The window follows the System 7 Human Interface Guidelines (0.8d60): a banner with the
+suite's animated logo, then titled groups, Chicago 12 for labels and controls, Geneva 9
+for notes, and no button row — each action sits beside what it acts on, and the window
+closes with its close box or **File ▸ Quit**.
+
+- **Status** — a light and a sentence: whether the daemon is running (walks
+  `GetNextProcess` for creator `'ABrg'`). Below it the checkbox **Start AppleBridge when
+  this Mac starts up** drops (or deletes) an alias to the *watchdog* in the System
+  Folder's **Startup Items**, so the daemon launches at boot. The daemon in turn
+  chain-launches its helper apps (ToolServer first), so a single Startup Items entry is
+  enough.
+- **Host** — the **Host address** field with a **Set** button (Return and ⌘S do the
+  same), writing `IP=` to the shared prefs. This is the one value a kit cannot be
+  shipped with, and the label says *whose* address it is on purpose: it is **the
+  host's**, not the guest's, and the two appear within three lines of each other in
+  every set-up text. A released kit ships the slirp constant `10.0.2.2`, which means
+  whichever host runs the emulator; this field is how you change it when the bridge
+  server lives on a different machine. The note below the field shows what Set did.
+- **Network** — three radios (**Open Transport** / **MacTCP** / **Serial**), written as
+  `NET=OT` / `NET=MacTCP` / `NET=Serial`. Open Transport is the default; MacTCP is the
+  lighter, pre-OT-capable backend; **Serial** reaches Ethernet-less machines over the
+  modem/printer port. `NET=` hot-swaps in the running daemon.
+- **Port / Speed** (dimmed unless **Serial** is selected) —
+  **Modem (A)** / **Printer (B)** → `PORT=A` / `PORT=B`, and **9600** / **19200** / **38400** / **57600** →
+  `BAUD=`. 9600 is the default, safe first-contact rate. **The host must be set to the
+  same baud** (`APPLEBRIDGE_BAUD=`) — there is no autobaud. These two are read at
+  startup, so they take effect on the daemon's next launch.
+- **Console Look** — two radios (**System 7** / **NeXT**), written as
+  `CHROME=system7` (or no line: NeXT is the default). They pick the frame of the
+  daemon's Verbose console: **NeXT** is the beveled gray look of 0.8d52 (scroller on the
+  left, both arrows together at the bottom); **System 7** is the classic Macintosh one —
+  scroll bars at the right and bottom with an arrow at each end, a square thumb on the
+  50 % gray track, 1-pixel black frames (0.8d60). It is independent of
+  `CONSOLE=classic|dark`, which colours only the text area, and it **takes effect within
+  seconds**: the running daemon re-reads the prefs and redraws its window. The daemon
+  only reads `CHROME=`; this panel and AppleBridge CP write it.
+- **Helper Applications** — a list (one row per `APP=` line, its file name) with
+  **Add…** and **Remove** beside it. Add… explains what it wants, then opens Standard
+  File and refuses AppleBridge's own programs and anything that is not an application;
+  Remove deletes the selected line.
+- **Menus** — **Apple ▸ About AppleBridge Config…** (version and copyright), **File ▸
+  Close / Quit**, and **Edit** (Cut, Copy, Paste, Clear) for the address field and for
+  desk accessories.
+
+![The Verbose console in the System 7 look](../../docs/images/daemon-verbose-0.8d60-system7.png)
 
 Keys the daemon itself writes into the same file (no field in the config app):
 `WIN=` (the Verbose window's position), `CONSOLE=classic|dark` (the half-moon button
@@ -48,7 +67,7 @@ designed to be stopped and restarted from the UI.
 
 ## How autostart works
 
-"Install Autostart" creates a real Finder alias file named **AppleBridge Watchdog**
+Ticking **Start AppleBridge when this Mac starts up** creates a real Finder alias file named **AppleBridge Watchdog**
 in `System Folder:Startup Items:` pointing at the *watchdog* binary (see
 `../watchdog/`). The watchdog — not the daemon — is the boot entry, because it owns
 the daemon's lifecycle:
@@ -69,7 +88,7 @@ the daemon chain-launches its helpers (ToolServer) from the prefs.
 
 ### Manual placement (fallback)
 
-If you'd rather not use the button, make the alias by hand: select
+If you'd rather not use the checkbox, make the alias by hand: select
 `:bin:AppleBridgeWatchdog` in the Finder, **File ▸ Make Alias**, then drag the alias
 into `System Folder:Startup Items:`. Same result.
 
@@ -82,6 +101,9 @@ after the daemon's `:obj:prefs.c.o` and `:obj:mystring.c.o` have been built:
 Directory MeinMac:MPW:AppleBridge:
 Execute :config:BuildConfig.emu      # SC + Link + Rez + SetFile -c 'ABcf'
 ```
+
+The build Rez's `installer_logo.r` (from `../installer/`) onto the panel too, for the logo;
+it has to sit in the project folder beside `config_res.r`, as it does for the installer.
 
 Produces `:bin:AppleBridgeConfig` (type `APPL`, creator `'ABcf'`). No Open
 Transport — it talks to the daemon only through the prefs file and the Startup
