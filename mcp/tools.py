@@ -256,7 +256,10 @@ NOTE: this captures the LOCAL Basilisk II window's guest — if the bridge is
 currently serving a different machine (SheepShaver, the 2013 host, the SE/30),
 the fb path and the bridge path show DIFFERENT screens. `region` is
 [x, y, width, height] in guest pixels, cropped at decode (the dump is local,
-so a crop only shrinks the reply, not the cost).""",
+so a crop only shrinks the reply, not the cost).
+
+`save_path` writes the picture to a host file as well — for documentation and
+lessons, where the shot is an artefact, not something to look at once.""",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -272,6 +275,19 @@ so a crop only shrinks the reply, not the cost).""",
                     "description": "Fall back to mac_screenshot (bridge) when the "
                                    "fb path is unavailable (default true). Set "
                                    "false to fail fast in a timing-sensitive loop."
+                },
+                "save_path": {
+                    "type": "string",
+                    "description": "Also write the PNG to this absolute HOST path "
+                                   "(folders are created). The reply then carries "
+                                   "`saved` and leaves the image out unless "
+                                   "`return_image` is true — a run of documentation "
+                                   "shots should not pass every picture through the "
+                                   "conversation."
+                },
+                "return_image": {
+                    "type": "boolean",
+                    "description": "With save_path: also return the image (default false)."
                 }
             },
             "required": []
@@ -676,6 +692,57 @@ window captures whatever covers it.""",
                 }
             },
             "required": []
+        }
+    },
+    {
+        "name": "mac_host_type",
+        "description": """Type on the host's REAL keyboard into the guest — where mac_type does not arrive.
+
+mac_type/mac_key post synthetic keystrokes into the guest's event queue, and some
+applications never see them: in the THINK Project Manager's Standard File dialog
+ten typed characters came back "Typed" and the name field stayed EMPTY
+(2026-12-01). This presses the host's own keys (cliclick) with the emulator in
+front, so the guest gets real key-down events — the same path a person takes.
+
+`text` (printable ASCII, up to 256 characters) is typed first, then `key` is
+pressed (return, enter, tab, space, delete, forwarddelete, left, right, up, down,
+home, end, pageup, pagedown). `modifiers` are held around both — that is how a
+Mac makes characters beyond ASCII: π is text "p" with modifiers ["option"].
+Non-ASCII text is refused rather than typed wrong. Esc is never pressed: it is
+the operator's stop key — use mac_key escape.
+
+The guest receives PHYSICAL keys: its own keyboard layout decides the character,
+so verify a typed field with a screenshot, never by this reply. Standard File's
+type-to-select works this way too (text "Sym", key "enter" opens the folder).
+LOCAL emulator, or a remote guest with an ssh row in guests.conf.""",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Printable ASCII typed first (max 256)"},
+                "key": {"type": "string", "description": "Then press this key: return, enter, tab, space, delete, forwarddelete, left, right, up, down, home, end, pageup, pagedown"},
+                "modifiers": {"type": "array", "items": {"type": "string"},
+                              "description": "Held around text and key: cmd, shift, option/alt, control/ctrl"},
+                "keep_front": {"type": "boolean", "description": "Leave the emulator frontmost afterwards (saves ~0.7 s on the next gesture of a run; the last one should omit it)."}
+            },
+            "required": []
+        }
+    },
+    {
+        "name": "mac_host_move",
+        "description": """Move the guest's REAL mouse pointer to a guest point — without clicking.
+
+For clean screenshots (park the pointer away from the window being captured)
+and for hover states that track the hardware pointer. Guest coordinates, read
+off a screenshot like every other mac_host_* tool; refuses a point outside the
+emulated screen. LOCAL emulator, or a remote guest with an ssh row in guests.conf.""",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "integer", "description": "Guest X"},
+                "y": {"type": "integer", "description": "Guest Y"},
+                "keep_front": {"type": "boolean", "description": "Leave the emulator frontmost afterwards."}
+            },
+            "required": ["x", "y"]
         }
     },
     {
@@ -1569,7 +1636,31 @@ def mac_screenshot(region: Optional[list] = None) -> Dict[str, Any]:
 
 
 def mac_fb_screenshot(region: Optional[list] = None,
-                      fallback: bool = True) -> Dict[str, Any]:
+                      fallback: bool = True,
+                      save_path: Optional[str] = None,
+                      return_image: bool = False) -> Dict[str, Any]:
+    """The capture, optionally kept as a file (see _fb_capture for the capture itself)."""
+    if save_path is not None and not os.path.isabs(str(save_path)):
+        return {"success": False, "error": "save_path must be an absolute host path"}
+    result = _fb_capture(region, fallback)
+    if not save_path or not result.get("success") or not result.get("image"):
+        return result
+    try:
+        os.makedirs(os.path.dirname(save_path) or "/", exist_ok=True)
+        data = base64.b64decode(result["image"])
+        with open(save_path, "wb") as fh:
+            fh.write(data)
+    except OSError as e:
+        result["save_error"] = f"could not write {save_path}: {e}"
+        return result
+    result["saved"] = {"path": save_path, "bytes": len(data)}
+    if not return_image:
+        result.pop("image", None)
+    return result
+
+
+def _fb_capture(region: Optional[list] = None,
+                fallback: bool = True) -> Dict[str, Any]:
     """Capture from the local emulator's framebuffer export; bridge fallback.
 
     The safety property lives in fb_export.check(): the running binary is
@@ -2602,6 +2693,39 @@ def mac_host_screenshot(region: Optional[list] = None) -> Dict[str, Any]:
             "format": "png", "region": list(rect) if rect else None}
 
 
+def mac_host_type(text: Optional[str] = None, key: Optional[str] = None,
+                  modifiers: Optional[list] = None,
+                  keep_front: bool = False) -> Dict[str, Any]:
+    """Type on the host's real keyboard into the guest (local emulator, or ssh).
+
+    For dialogs synthetic keystrokes do not reach (TPM's Standard File, 2026-12-01).
+    The reply says what was sent, not what arrived: check the field by a shot.
+    """
+    hold = ",".join(modifiers) if modifiers else None
+    try:
+        args = guest_input.build_type(text, key, hold)      # refuses before any focus change
+        with guest_input.Session(keep_front=bool(keep_front)) as s:
+            s.cliclick(args)
+        r = {"success": True, "typed": text or "", "key": key or None,
+             "modifiers": modifiers or [], "kept_front": bool(keep_front),
+             "hint": "sent as physical keys; the guest's layout decides the characters - verify by a screenshot"}
+        return r
+    except guest_input.InputError as e:
+        return _host_input_error(e)
+
+
+def mac_host_move(x: int, y: int, keep_front: bool = False) -> Dict[str, Any]:
+    """Park the guest's real pointer at a guest point, without clicking."""
+    try:
+        with guest_input.Session(keep_front=bool(keep_front)) as s:
+            pt = s.point(int(x), int(y))
+            s.cliclick(guest_input.build_move(pt))
+        return {"success": True, "guest": [int(x), int(y)], "host": list(pt),
+                "kept_front": bool(keep_front)}
+    except guest_input.InputError as e:
+        return _host_input_error(e)
+
+
 # Long enough for SC/Link round-trips (host gives these LONG_TIMEOUT=240s daemon-side).
 _BUILD_STEP_TIMEOUT = 250.0
 
@@ -3155,6 +3279,8 @@ TOOL_HANDLERS = {
     "mac_host_click": mac_host_click,
     "mac_host_menu": mac_host_menu,
     "mac_host_screenshot": mac_host_screenshot,
+    "mac_host_type": mac_host_type,
+    "mac_host_move": mac_host_move,
     "bridge_doctor": bridge_doctor_tool,
     "mac_build": mac_build,
     "mac_send_apple_event": mac_send_apple_event,
@@ -3202,18 +3328,21 @@ HOST_LOCAL_TOOLS = {
     "mac_host_click": "use mac_click (synthetic, through the daemon)",
     "mac_host_menu": "use mac_menu / mac_key with a Command shortcut",
     "mac_host_screenshot": "use mac_screenshot",
+    "mac_host_type": "use mac_type / mac_key (synthetic, through the daemon)",
+    "mac_host_move": "there is no remote pointer to move; mac_click positions it for a click",
     "mac_menu_front": "the Route-B trigger clicks this Mac's emulator window",
     "run_applescript": "it would run on this Mac, not on the guest's host",
     "bridge_doctor": "it diagnoses THIS Mac's stack; mac_status reports the remote guest's link",
 }
 
 
-# These four have an SSH road (guest_remote.py, and host/linux_guest's shim on a Linux host): framebuffer export,
+# These six have an SSH road (guest_remote.py, and host/linux_guest's shim on a Linux host): framebuffer export,
 # cliclick and screencapture run on the guest's OWN machine. For a guest whose guests.conf row names an ssh target they
 # go there instead of being refused (2026-11-09) - the bridge-only fallbacks are the slow path that made remote guests
 # look slow: a bridge screenshot is ~140 ms a look and blind while a menu or modal dialog tracks, and a menu without a
 # shortcut or a modal button cannot be reached at all. The other three stay refused: they act on this Mac only.
-REMOTE_CAPABLE = {"mac_fb_screenshot", "mac_host_click", "mac_host_menu", "mac_host_screenshot"}
+REMOTE_CAPABLE = {"mac_fb_screenshot", "mac_host_click", "mac_host_menu", "mac_host_screenshot",
+                  "mac_host_type", "mac_host_move"}
 
 
 @contextlib.contextmanager

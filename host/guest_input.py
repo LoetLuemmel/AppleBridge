@@ -183,6 +183,72 @@ def build_click(host_pt, count=1, hold=None):
     return args + up
 
 
+# Keys the real keyboard can press by name, and cliclick's word for each (`kp:`).
+# Esc is left out on purpose: it is the operator's stop key while a Session runs
+# (EscWatch), and a driver must not press the key that means "a person wants the
+# mouse back". mac_key escape (synthetic) reaches nearly every dialog anyway.
+HOST_KEYS = {
+    "return": "return", "enter": "enter", "tab": "tab", "space": "space",
+    "delete": "delete", "forwarddelete": "fwd-delete",
+    "left": "arrow-left", "right": "arrow-right", "up": "arrow-up", "down": "arrow-down",
+    "home": "home", "end": "end", "pageup": "page-up", "pagedown": "page-down",
+}
+TYPE_DELAY_MS = 60          # between keystrokes; TPM's Standard File took every one at 60 ms (2026-12-01)
+MAX_TYPE_CHARS = 256
+
+
+def build_type(text=None, key=None, hold=None, delay_ms=TYPE_DELAY_MS):
+    """cliclick args that type on the HOST's real keyboard into the guest.
+
+    Exists because synthetic keystrokes (mac_type/mac_key, posted into the guest's
+    event queue) never reached the THINK Project Manager's Standard File dialog -
+    `Typed` came back and the field stayed empty - while the real keyboard worked
+    (2026-12-01, lesson 1). `text` is typed first, then `key` is pressed; `hold`
+    (e.g. "alt") is held around both, which is how characters beyond ASCII are made
+    the Mac way: pi is text "p" held with option.
+
+    The emulator sees PHYSICAL keys: cliclick turns each character into the host
+    layout's key, Basilisk II passes that key on, and the guest's own keyboard
+    layout decides the character. Only printable ASCII is accepted - anything else
+    has no key of its own on the host and would arrive as the wrong letter.
+    """
+    if not text and not key:
+        raise InputError("nothing to type: give text, key, or both")
+    args = ["-w", str(int(delay_ms))]
+    down, up = modifier_args(hold)
+    args += down
+    if text:
+        if len(text) > MAX_TYPE_CHARS:
+            raise InputError(f"at most {MAX_TYPE_CHARS} characters per call, got {len(text)}")
+        bad = sorted({c for c in text if not (32 <= ord(c) < 127)})
+        if bad:
+            raise InputError("only printable ASCII can be typed on the host keyboard; "
+                             f"not {''.join(bad)!r} - type the base key with modifiers "
+                             "instead (e.g. text 'p' + modifiers ['option'] = pi), or use "
+                             "\"key\" for return/tab/arrows")
+        args.append("t:" + text)
+    if key:
+        k = key.strip().lower()
+        if k in ("esc", "escape"):
+            raise InputError("Esc is the operator's stop key and is not pressed by the driver - "
+                             "use mac_key escape (synthetic) instead")
+        if k not in HOST_KEYS:
+            raise InputError(f"unknown key {key!r} (use: {', '.join(sorted(HOST_KEYS))})")
+        args.append("kp:" + HOST_KEYS[k])
+    return args + up
+
+
+def build_move(host_pt):
+    """cliclick args that park the pointer: the move twice in one call.
+
+    2026-11-22 (claudia, macOS 10.15.8, cliclick 5.1): a cliclick call with ONE
+    move is dropped - the host cursor does not move at all (12 of 12 tries); with
+    the move twice in the same call it lands (6 of 6). mbp2013 (11.7.11) moves
+    either way."""
+    x, y = host_pt
+    return ["m:%d,%d" % (x, y), "m:%d,%d" % (x, y)]
+
+
 # A submenu is not drawn until the pointer RESTS on its parent item, so each
 # --via waypoint gets a dwell long enough for MenuSelect to open it (400 ms opened
 # Photoshop 3.0's Filter submenus on 2026-11-30). Capped so a held-open menu stays
@@ -572,11 +638,8 @@ def cmd_geometry(args):
 def cmd_move(args):
     with Session(args.app, not args.no_activate, args.dry_run,
                  keep_front=args.keep_front) as s:
-        # 2026-11-22 (claudia, macOS 10.15.8, cliclick 5.1): a cliclick call with ONE move is dropped - the host
-        # cursor does not move at all (12 of 12 tries); with the move twice in the same call it lands (6 of 6).
-        # mbp2013 (11.7.11) moves either way. The pointer then stayed in the window on claudia (W03 Stoppuhr T4).
-        pt = s.point(args.x, args.y)
-        s.cliclick(["m:%d,%d" % pt, "m:%d,%d" % pt])
+        # see build_move(): one move per call is dropped on claudia (W03 Stoppuhr T4)
+        s.cliclick(build_move(s.point(args.x, args.y)))
     return 0
 
 
@@ -584,6 +647,13 @@ def cmd_click(args):
     with Session(args.app, not args.no_activate, args.dry_run,
                  keep_front=args.keep_front) as s:
         s.cliclick(build_click(s.point(args.x, args.y), args.count, args.hold))
+    return 0
+
+
+def cmd_type(args):
+    with Session(args.app, not args.no_activate, args.dry_run,
+                 keep_front=args.keep_front) as s:
+        s.cliclick(build_type(args.text, args.key, args.hold))
     return 0
 
 
@@ -786,6 +856,12 @@ def main(argv=None):
     c.add_argument("--count", type=int, default=1)
     c.add_argument("--hold", help="modifiers held during the click, e.g. cmd,shift")
     c.set_defaults(func=cmd_click)
+
+    ty = sub.add_parser("type", help="type on the host's REAL keyboard into the guest")
+    ty.add_argument("text", nargs="?", help="printable ASCII, typed first")
+    ty.add_argument("--key", help="then press this key: " + ", ".join(sorted(HOST_KEYS)))
+    ty.add_argument("--hold", help="modifiers held around it, e.g. alt (option-p = pi)")
+    ty.set_defaults(func=cmd_type)
 
     mn = sub.add_parser("menu")
     for name in ("title_x", "title_y", "item_x", "item_y"):

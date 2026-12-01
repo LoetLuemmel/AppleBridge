@@ -668,6 +668,59 @@ def test_esc_stop_can_be_switched_off():
             os.environ["APPLEBRIDGE_ESC_STOP"] = old
 
 
+# --- typing on the real keyboard (2026-12-01, lesson 1) ---------------------
+def test_build_type_types_then_presses_with_a_gap():
+    args = gi.build_type("SplashDemo", "return")
+    assert args[:2] == ["-w", str(gi.TYPE_DELAY_MS)]
+    assert args[2:] == ["t:SplashDemo", "kp:return"]
+
+
+def test_build_type_makes_pi_the_mac_way():
+    assert gi.build_type("p", hold="option")[2:] == ["kd:alt", "t:p", "ku:alt"]
+
+
+def test_build_type_refuses_what_has_no_key_or_means_stop():
+    for kw in ({"text": "\u03c0"}, {"text": "a\tb"}, {"key": "esc"}, {"key": "hyper"},
+               {}, {"text": "x" * (gi.MAX_TYPE_CHARS + 1)}):
+        try:
+            gi.build_type(**kw)
+        except gi.InputError:
+            continue
+        raise AssertionError(f"build_type accepted {kw!r}")
+
+
+def test_build_move_moves_twice_and_never_clicks():
+    assert gi.build_move((7, 8)) == ["m:7,8", "m:7,8"]
+
+
+def test_cmd_type_drives_one_session_with_the_built_args():
+    import argparse
+    sent = []
+
+    class FakeSession:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def cliclick(self, args):
+            sent.append(args)
+
+    real = gi.Session
+    gi.Session = FakeSession
+    try:
+        ns = argparse.Namespace(app=None, no_activate=False, dry_run=False, keep_front=False,
+                                text="Sym", key="enter", hold=None)
+        assert gi.cmd_type(ns) == 0
+    finally:
+        gi.Session = real
+    assert sent == [gi.build_type("Sym", "enter")]
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

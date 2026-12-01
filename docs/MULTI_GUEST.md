@@ -143,7 +143,7 @@ used: after a client disconnected, it killed the display.
   - `project_build.host_cmd_q`'s osascript Cmd-Q quit a launched SimpleText (PROCLIST before/after).
 
 - **The hub's MCP server drives them too (2026-11-09).** With `guest` set to a row that has an ssh target,
-  `mac_fb_screenshot`, `mac_host_click`, `mac_host_menu` and `mac_host_screenshot` run on that guest's own machine
+  `mac_fb_screenshot`, `mac_host_click`, `mac_host_menu`, `mac_host_type`, `mac_host_move` and `mac_host_screenshot` run on that guest's own machine
   through `guest_remote.py` for the duration of the call; the result says `via: ssh user@host`. They were refused
   before, which left remote guests with the bridge screenshot (blind while a menu or modal dialog tracks) and with
   no way to reach a menu item without a shortcut or a modal button. `mac_menu_front`, `run_applescript` and
