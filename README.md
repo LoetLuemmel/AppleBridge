@@ -291,11 +291,11 @@ not ship; the config panel on the guest needs nothing.
 
 ### 3. In the guest: network first, then the installer
 
-![The whole installation on System 7.0 with MacTCP 2.0.6: the AppleBridge Kit disk, the installer's preflight with every check OK, Install, Restart, the watchdog starting the daemon, "AppleBridge is installed and running", live bridge traffic in the console, the AppleBridge About box and About This Macintosh](docs/images/s7-70-install.gif)
+![The whole installation on System 7.0 with MacTCP 2.0.6: the AppleBridge Kit disk, the installer's preflight with every check OK, Install, Restart, the watchdog starting the daemon, "AppleBridge is installed and running", live bridge traffic in the console, the animated AppleBridge About box and About This Macintosh](docs/images/s7-70-install.gif)
 
-*The whole installation of AppleBridge 0.8d61 on **System 7.0**, the oldest System it
-supports: 36 seconds of a real run on the **slirp** setup, recorded from the emulator's
-framebuffer (2026-12-03). The kit is the release disk image, mounted as a second drive.
+*The whole installation of AppleBridge 0.8d63 on **System 7.0**, the oldest System it
+supports: 40 seconds of a real run on the **slirp** setup, recorded from the emulator's
+framebuffer (2026-12-03). The kit is a disk image built like the release kit, mounted as a second drive.
 The alert at the restart, that no driver for the selected AppleTalk connection was found,
 is that setup speaking, not the installer: see* [Which network setup?](#which-network-setup)
 
