@@ -937,6 +937,45 @@ static void HandleClick(EventRecord *ev)
     }
 }
 
+/* The required Apple Events (2026-12-03). The SIZE resource says this app
+ * understands high-level events, so on Shut Down or Restart the Finder sends
+ * it a quit event and waits for the answer. Without a handler the event was
+ * taken off the queue and never answered: the Finder waited, and a guest shut
+ * down from outside (mac_shutdown, mac_reboot) stalled while this window was
+ * open. Quitting needs no question: every change is saved when it is made,
+ * except an address typed and not yet Set - dropped, as the close box drops
+ * it. Only this panel quits; the daemon is not touched. */
+static pascal OSErr HandleOpenApp(const AppleEvent *ae, AppleEvent *reply, long refcon)
+{
+#pragma unused(ae, reply, refcon)
+    return noErr;
+}
+
+static pascal OSErr HandleNoDocs(const AppleEvent *ae, AppleEvent *reply, long refcon)
+{
+#pragma unused(ae, reply, refcon)
+    return errAEEventNotHandled;    /* the panel opens and prints no documents */
+}
+
+static pascal OSErr HandleQuitApp(const AppleEvent *ae, AppleEvent *reply, long refcon)
+{
+#pragma unused(ae, reply, refcon)
+    gRunning = false;
+    return noErr;
+}
+
+static void InstallAEHandlers(void)
+{
+    AEInstallEventHandler(kCoreEventClass, kAEOpenApplication,
+                          NewAEEventHandlerUPP(HandleOpenApp), 0, false);
+    AEInstallEventHandler(kCoreEventClass, kAEOpenDocuments,
+                          NewAEEventHandlerUPP(HandleNoDocs), 0, false);
+    AEInstallEventHandler(kCoreEventClass, kAEPrintDocuments,
+                          NewAEEventHandlerUPP(HandleNoDocs), 0, false);
+    AEInstallEventHandler(kCoreEventClass, kAEQuitApplication,
+                          NewAEEventHandlerUPP(HandleQuitApp), 0, false);
+}
+
 int main(void)
 {
     EventRecord ev;
@@ -949,6 +988,7 @@ int main(void)
     TEInit();
     InitDialogs(NULL);
     InitCursor();
+    InstallAEHandlers();
     MakeMenus();
 
     PrefsDefaults(&gPrefs);
@@ -1023,6 +1063,9 @@ int main(void)
                         if (gIPField) { if (on) TEActivate(gIPField); else TEDeactivate(gIPField); }
                         if (gList) LActivate(on, gList);
                     }
+                    break;
+                case kHighLevelEvent:
+                    AEProcessAppleEvent(&ev);   /* quit at Shut Down, see above */
                     break;
                 case updateEvt:
                     if ((WindowPtr)ev.message == gWin) {
