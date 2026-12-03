@@ -19,7 +19,7 @@ That makes it two things at once:
   already know MPW, THINK C and Inside Macintosh — so software can be written, compiled,
   linked, run and debugged on the Mac in natural language.
 
-![The AppleBridge Verbose console on System 7.6.1, classic: a strip with the activity LED, the current command and a half-moon button, a scroller on the left, a Files listing and a greeting in the log, and a NET OT / RX / TX / ERR / LAST footer](docs/images/daemon-verbose-0.8d52.png) ![The same console in night mode: light text on a dark well, the same strip and footer](docs/images/daemon-verbose-0.8d52-night.png)
+![The AppleBridge Verbose console on System 7.6.1, classic: a strip with the activity LED, the current command and a half-moon button, a scroller on the left, a Files listing and a greeting in the log, and a NET OT / RX / TX / ERR / LAST footer](docs/images/daemon-verbose-0.8d52.png) <img height="384" alt="A compact Macintosh in front of the Golden Gate Bridge, San Francisco behind it; on its screen System 7 with the AppleBridge About box" src="docs/images/applebridge-aufmacher.jpg"> ![The same console in night mode: light text on a dark well, the same strip and footer](docs/images/daemon-verbose-0.8d52-night.png)
 
 *The guest's side of a session, in daemon 0.8d52's console: what arrives over the bridge —
 `LISTDIR`, a ToolServer `Files` listing, `DISKINFO` — and the footer carrying the transport,
