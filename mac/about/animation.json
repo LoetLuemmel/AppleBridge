@@ -1,0 +1,9 @@
+{
+  "frames": 250,
+  "duration_ms": 31260,
+  "vehicles": 8,
+  "trucks": 2,
+  "projection": "q=1/(1+7*z)",
+  "depth_haze": true,
+  "occlusion": true
+}
