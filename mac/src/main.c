@@ -1560,8 +1560,6 @@ static Boolean ScreenIsMono(void)
     return (Boolean)((**pm).pixelSize <= 1);
 }
 
-/* Plain monochrome About box: text + a hand-drawn 1-bit suspension bridge, all
- * basic (1-bit-safe) QuickDraw -- no RGBForeColor, no colour PICT, no animation. */
 /* This build's short version ("0.8d52"), from its OWN 'vers' 1 resource - the
  * About box said "v0.7.0", hard-coded, for months, so it could never answer
  * "is the new build running?" (2026-11-22). Empty if the resource is missing. */
@@ -1591,25 +1589,32 @@ static void AboutTitle(Str255 s)
     s[0] = (unsigned char)i;
 }
 
-static void ShowAboutBoxMono(void)
+/*
+ * The About box is MODELESS (0.8d63). It used to run its own click-to-close
+ * loop, and for as long as it was open nothing read the bridge socket: commands
+ * queued, heartbeats stopped, and mac_screenshot timed out on the very screen it
+ * was asked to show (2026-12-03). Now ShowAboutBox only opens the window and
+ * returns; AboutService(), called from the main event pump like TreeService(),
+ * advances the animation when a frame is due; the update event redraws it; a
+ * click in it or a key while it is front closes it. Three looks, one life cycle:
+ * the GIF animation on a colour screen, the drawn bridge logo when the GIF
+ * resources are missing, and a static box on a 1-bit screen.
+ */
+#define AB_ABOUT_NONE   0
+#define AB_ABOUT_MONO   1
+#define AB_ABOUT_LOGO   2
+#define AB_ABOUT_GIF    3
+
+static WindowPtr gAboutWindow = NULL;
+static short     gAboutKind   = AB_ABOUT_NONE;
+static long      gAboutNext   = 0;      /* TickCount at which the next frame is due */
+static short     gAboutFrame  = 0;      /* GIF: next delta to apply; logo: phase */
+static Rect      gAboutLogo;
+static PaletteHandle gAboutPalette = NULL;
+static Boolean   gAboutFresh  = false;  /* opened, nothing on screen yet: paint it all on the next pass */
+
+static void AboutTextMono(void)
 {
-    DialogPtr dialog;
-    Rect      bounds, logo;
-
-    SetRect(&bounds, 76, 84, 468, 264);            /* wider so the tagline doesn't clip; fits 512x342 */
-    dialog = NewDialog(NULL, &bounds, "\p", true, dBoxProc,
-                       (WindowPtr)-1L, false, 0, NULL);
-    if (dialog == NULL) return;
-
-    SetPort(dialog);
-    SetRect(&logo, 24, 30, 128, 118);
-    FrameRect(&logo);                              /* logo frame */
-    MoveTo(52, 108); LineTo(52, 46);               /* left tower  */
-    MoveTo(100,108); LineTo(100,46);               /* right tower */
-    MoveTo(28, 96);  LineTo(124, 96);              /* deck        */
-    MoveTo(28, 96);  LineTo(52, 46);               /* main cable  */
-    LineTo(100,46);  LineTo(124,96);
-
     MoveTo(148, 46); TextSize(14); TextFace(bold);
     { Str255 ttl; AboutTitle(ttl); DrawString(ttl); }
     MoveTo(148, 70); TextSize(10); TextFace(0);
@@ -1622,61 +1627,34 @@ static void ShowAboutBoxMono(void)
     DrawString("\pMonochrome Edition");
     MoveTo(148, 158); TextFace(0);
     DrawString("\pClick to close...");
-
-    while (!Button()) SystemTask();
-    while (Button()) {}
-    DisposeDialog(dialog);
 }
 
-/*
- * Show About dialog. Case on screen depth: the animated colour bridge on a
- * colour machine, a plain monochrome box on a 1-bit screen (SE/30 & friends).
- */
-static void ShowAboutBoxLegacy(void)
+/* Plain monochrome About box: text + a hand-drawn 1-bit suspension bridge, all
+ * basic (1-bit-safe) QuickDraw -- no RGBForeColor, no colour PICT, no animation. */
+static void DrawMonoBridge(void)
 {
-    DialogPtr dialog;
-    Rect bounds, logo;
-    short phase = 0;
-    long  nextTick = 0;
+    FrameRect(&gAboutLogo);                        /* logo frame */
+    MoveTo(52, 108); LineTo(52, 46);               /* left tower  */
+    MoveTo(100,108); LineTo(100,46);               /* right tower */
+    MoveTo(28, 96);  LineTo(124, 96);              /* deck        */
+    MoveTo(28, 96);  LineTo(52, 46);               /* main cable  */
+    LineTo(100,46);  LineTo(124,96);
+}
 
-    if (ScreenIsMono()) {                          /* the do-case split */
-        ShowAboutBoxMono();
-        return;
-    }
-
-    SetRect(&bounds, 90, 80, 480, 280);
-    dialog = NewDialog(NULL, &bounds, "\p", true, dBoxProc,
-                       (WindowPtr)-1L, false, 0, NULL);
-
-    if (dialog != NULL) {
-        SetPort(dialog);
-        SetRect(&logo, 20, 45, 120, 145);       /* 100x100 logo on the left */
-
-        MoveTo(130, 30); TextSize(14); TextFace(bold);
-        { Str255 ttl; AboutTitle(ttl); DrawString(ttl); }
-        MoveTo(130, 55); TextSize(10); TextFace(0);
-        DrawString("\pBuilt by Pit with Love");
-        MoveTo(130, 75);
-        DrawString("\pfor 68K and Claude");
-        MoveTo(130, 100); TextFace(italic);
-        DrawString("\p\"Connecting classic Mac to the future\"");
-        MoveTo(130, 122); TextFace(bold);
-        DrawString("\pActive + Console Edition");
-        MoveTo(130, 145); TextFace(0);
-        DrawString("\pClick to close...");
-
-        while (!Button()) {
-            if (TickCount() >= nextTick) {
-                DrawABLogo(&logo, phase);
-                phase = (short)((phase + 1) % AB_PHASES);
-                nextTick = TickCount() + AB_STEP_TICKS;
-            }
-            SystemTask();
-        }
-        while (Button()) {}
-
-        DisposeDialog(dialog);
-    }
+static void AboutTextLogo(void)
+{
+    MoveTo(130, 30); TextSize(14); TextFace(bold);
+    { Str255 ttl; AboutTitle(ttl); DrawString(ttl); }
+    MoveTo(130, 55); TextSize(10); TextFace(0);
+    DrawString("\pBuilt by Pit with Love");
+    MoveTo(130, 75);
+    DrawString("\pfor 68K and Claude");
+    MoveTo(130, 100); TextFace(italic);
+    DrawString("\p\"Connecting classic Mac to the future\"");
+    MoveTo(130, 122); TextFace(bold);
+    DrawString("\pActive + Console Edition");
+    MoveTo(130, 145); TextFace(0);
+    DrawString("\pClick to close...");
 }
 
 /* Native playback of GIF-derived background + screen patches, 60 Hz timing. */
@@ -1850,69 +1828,158 @@ static void ABAboutText(void)
     MoveTo(232, 212); DrawString("\pClick to close...");
 }
 
+static ABGif gAboutGif;
+
+/* Everything inside the box, for the first paint and for every update event.
+ * The caller has set the port to gAboutWindow. */
+static void AboutDrawAll(void)
+{
+    switch (gAboutKind) {
+        case AB_ABOUT_MONO:
+            DrawMonoBridge();
+            AboutTextMono();
+            break;
+        case AB_ABOUT_LOGO:
+            AboutTextLogo();
+            DrawABLogo(&gAboutLogo, gAboutFrame);
+            break;
+        case AB_ABOUT_GIF:
+            ABAboutText();
+            /* -2: the current complete frame, the delta history kept */
+            (void)ABGifDraw(&gAboutGif, gAboutWindow, &gAboutLogo, -2);
+            break;
+    }
+}
+
+static void CloseAboutBox(void)
+{
+    if (gAboutWindow == NULL) return;
+    if (gAboutPalette != NULL) { DisposePalette(gAboutPalette); gAboutPalette = NULL; }
+    DisposeWindow(gAboutWindow);
+    gAboutWindow = NULL;
+    if (gAboutKind == AB_ABOUT_GIF) ABGifDispose(&gAboutGif);
+    gAboutKind = AB_ABOUT_NONE;
+}
+
+/* One frame when one is due; nothing otherwise. Called on every pass of the
+ * main event pump, so it must stay cheap and must leave the port as it found it.
+ *
+ * The first pass after opening paints the whole box, from the event pump rather
+ * than from inside the menu command (MenuSelect or the JABOUT journal). In the
+ * first 0.8d63 build - still an item-less dialog, opened from the background -
+ * what ShowAboutBox drew there was gone with no update event to restore it; only
+ * the frames drawn from here were visible (measured 2026-12-03). The old box hid
+ * this because its own loop repainted everything straight after opening. */
+static void AboutService(void)
+{
+    GrafPtr saved;
+    if (gAboutWindow == NULL) return;
+    if (gAboutFresh) {
+        GetPort(&saved);
+        SetPort(gAboutWindow);
+        if (gAboutKind == AB_ABOUT_GIF) {
+            ABAboutText();
+            if (!ABGifDraw(&gAboutGif, gAboutWindow, &gAboutLogo, -1)) {  /* frame 0 in full */
+                SetPort(saved);
+                CloseAboutBox();
+                return;
+            }
+        } else {
+            AboutDrawAll();
+        }
+        ValidRect(&gAboutWindow->portRect);
+        SetPort(saved);
+        gAboutFresh = false;
+        gAboutNext = TickCount();
+        return;
+    }
+    if (gAboutKind == AB_ABOUT_MONO) return;
+    if ((long)(TickCount() - gAboutNext) < 0) return;
+    GetPort(&saved);
+    SetPort(gAboutWindow);
+    if (gAboutKind == AB_ABOUT_LOGO) {
+        DrawABLogo(&gAboutLogo, gAboutFrame);
+        gAboutFrame = (short)((gAboutFrame + 1) % AB_PHASES);
+        gAboutNext = TickCount() + AB_STEP_TICKS;
+    } else if (!ABGifDraw(&gAboutGif, gAboutWindow, &gAboutLogo, gAboutFrame)) {
+        SetPort(saved);
+        CloseAboutBox();                /* a bad frame resource: stop, don't spin */
+        return;
+    } else {
+        gAboutNext = TickCount() + gAboutGif.delay[gAboutFrame];
+        if (++gAboutFrame >= gAboutGif.info.count) gAboutFrame = 0;
+    }
+    SetPort(saved);
+}
+
+/* Open the About box and return at once; a second request brings it front. */
 void ShowAboutBox(void)
 {
-    ABGif gif;
-    DialogPtr dialog;
     GrafPtr saved;
-    PaletteHandle palette;
-    Rect bounds, logo;
-    EventRecord event;
-    long nextTick, now, sleep;
-    short frame, x, y;
-    Boolean done, redraw;
-    if (ScreenIsMono()) { ShowAboutBoxMono(); return; }
-    if (!ABGifLoad(&gif)) { ShowAboutBoxLegacy(); return; }
+    Rect bounds;
+    short x, y;
+    WindowPtr window;
+
+    if (gAboutWindow != NULL) { SelectWindow(gAboutWindow); return; }
+
+    if (ScreenIsMono()) {
+        gAboutKind = AB_ABOUT_MONO;
+        SetRect(&bounds, 76, 84, 468, 264);         /* wider so the tagline doesn't clip; fits 512x342 */
+        SetRect(&gAboutLogo, 24, 30, 128, 118);
+    } else if (ABGifLoad(&gAboutGif)) {
+        gAboutKind = AB_ABOUT_GIF;
+        x = (qd.screenBits.bounds.right - 480) / 2;
+        y = (qd.screenBits.bounds.bottom - 240) / 3;
+        SetRect(&bounds, x, y, x + 480, y + 240);
+        SetRect(&gAboutLogo, 20, 24, 212, 216);
+    } else {
+        gAboutKind = AB_ABOUT_LOGO;
+        SetRect(&bounds, 90, 80, 480, 280);
+        SetRect(&gAboutLogo, 20, 45, 120, 145);    /* 100x100 logo on the left */
+    }
+
+    /* A plain window, not a dialog: the box used to be NewColorDialog with a
+     * NULL item list, which its own modal loop never noticed - but as a modeless
+     * window it got no update event and a click on it fell through to the desktop
+     * (the Finder came front instead; measured 2026-12-03). The console and the
+     * welcome window are NewCWindow and take clicks. NewWindow on a 1-bit Mac,
+     * which may have no Color QuickDraw. */
+    if (gAboutKind == AB_ABOUT_MONO)
+        window = NewWindow(NULL, &bounds, "\p", true, dBoxProc,
+                           (WindowPtr)-1L, false, 0);
+    else
+        window = NewCWindow(NULL, &bounds, "\p", true, dBoxProc,
+                            (WindowPtr)-1L, false, 0);
+    if (window == NULL) {
+        if (gAboutKind == AB_ABOUT_GIF) ABGifDispose(&gAboutGif);
+        gAboutKind = AB_ABOUT_NONE;
+        return;
+    }
+    gAboutWindow = window;
+
     GetPort(&saved);
-    x = (qd.screenBits.bounds.right - 480) / 2;
-    y = (qd.screenBits.bounds.bottom - 240) / 3;
-    SetRect(&bounds, x, y, x + 480, y + 240);
-    dialog = NewColorDialog(NULL, &bounds, "\p", true, dBoxProc,
-                        (WindowPtr)-1L, false, 0, NULL);
-    if (dialog == NULL) { ABGifDispose(&gif); return; }
-    SetPort(dialog);
-    palette = NewPalette(256, gif.clut, pmCourteous, 0);
-    if (palette != NULL) {
-        SetPalette((WindowPtr)dialog, palette, true);
-        ActivatePalette((WindowPtr)dialog);
-    }
-    SetRect(&logo, 20, 24, 212, 216);
-    ABAboutText();
-    ABGifDraw(&gif, (WindowPtr)dialog, &logo, -1);
-    ValidRect(&dialog->portRect);
-    frame = 0;
-    nextTick = TickCount();
-    done = false;
-    redraw = false;
-    while (!done) {
-        now = TickCount();
-        if (redraw) {
-            SetPort(dialog);
-            ABAboutText();
-            ABGifDraw(&gif, (WindowPtr)dialog, &logo, -2);
-            redraw = false;
-        }
-        if ((long)(now - nextTick) >= 0) {
-            SetPort(dialog);
-            if (!ABGifDraw(&gif, (WindowPtr)dialog, &logo, frame)) done = true;
-            nextTick = TickCount() + gif.delay[frame];
-            if (++frame >= gif.info.count) frame = 0;
-        }
-        sleep = nextTick - TickCount();
-        if (sleep < 1) sleep = 1;
-        if (WaitNextEvent(everyEvent, &event, sleep, NULL)) {
-            if (event.what == mouseDown || event.what == keyDown) done = true;
-            if (event.what == updateEvt && (WindowPtr)event.message == (WindowPtr)dialog) {
-                BeginUpdate((WindowPtr)dialog);
-                EndUpdate((WindowPtr)dialog);
-                redraw = true;
-            }
+    SetPort(gAboutWindow);
+    if (gAboutKind == AB_ABOUT_GIF) {
+        gAboutPalette = NewPalette(256, gAboutGif.clut, pmCourteous, 0);
+        if (gAboutPalette != NULL) {
+            SetPalette(gAboutWindow, gAboutPalette, true);
+            ActivatePalette(gAboutWindow);
         }
     }
-    if (palette != NULL) DisposePalette(palette);
-    DisposeDialog(dialog);
-    ABGifDispose(&gif);
     SetPort(saved);
+    gAboutFrame = 0;
+    gAboutFresh = true;                 /* AboutService paints it on its next pass */
+
+    /* Come to the front with it. Picked from the real Apple menu the daemon is
+     * front already; opened by JABOUT/MENU while another application is front,
+     * the box was drawn but lived in a background layer: no update event ever
+     * reached it, and a click on it went to the front application (the Finder)
+     * instead of closing it (measured 2026-12-03). SetFrontProcess is
+     * asynchronous; the switch lands while the event pump yields. */
+    {
+        ProcessSerialNumber self;
+        if (GetCurrentProcess(&self) == noErr) (void)SetFrontProcess(&self);
+    }
 }
 
 /*
@@ -2474,6 +2541,12 @@ static void ServiceWindowEvent(EventRecord *event)
             gInUpdate = false;
         } else if ((WindowPtr)event->message == gWelcomeWindow) {
             DrawWelcome();
+        } else if ((WindowPtr)event->message == gAboutWindow && !gAboutFresh) {
+            GrafPtr saved;
+            GetPort(&saved);
+            SetPort(gAboutWindow);
+            AboutDrawAll();
+            SetPort(saved);
         }
         EndUpdate((WindowPtr)event->message);
     }
@@ -2761,6 +2834,7 @@ Boolean CheckUserAbort(void)
      * reachable. It also delivers our window/menu events like GetNextEvent did. */
     ServiceScrollHold();   /* a held scroller arrow/track keeps scrolling */
     TreeService();         /* a TREE/D past 45 s goes on here, a few ticks a pass */
+    AboutService();        /* the open About box: its next frame, when one is due */
     if (WaitNextEvent(everyEvent, &event, 2L, NULL)) {
         switch (event.what) {
             case kHighLevelEvent:
@@ -2928,6 +3002,8 @@ Boolean CheckUserAbort(void)
                         } else if (window == gWelcomeWindow) {
                             if (window != FrontWindow()) SelectWindow(window);
                             else WelcomeClick(event.where);
+                        } else if (window == gAboutWindow) {
+                            CloseAboutBox();             /* "Click to close..." */
                         } else {
                             SelectWindow(window);
                         }
@@ -2943,6 +3019,8 @@ Boolean CheckUserAbort(void)
                         return true;
                     }
                     HandleMenuCommand(MenuKey(key));
+                } else if (gAboutWindow != NULL && FrontWindow() == gAboutWindow) {
+                    CloseAboutBox();                     /* any key closes it, as before */
                 } else if (WelcomeKey((char)(event.message & charCodeMask))) {
                     /* Return/Enter pressed the welcome window's OK */
                 } else if (gStatusWindow != NULL && FrontWindow() == gStatusWindow) {
@@ -5952,8 +6030,8 @@ Boolean ProcessRequest(ABConn *conn, char *request, long requestLen)
      * Apple menu on the real menu BAR via journaling (MenuSelect, not a popup) to
      * choose "About AppleBridge" (item 1), then open the About box. The current menu
      * list belongs to the calling process, so MenuSelect tracks the daemon's menus.
-     * Reports the selection first, THEN shows the About box (which blocks on its own
-     * click-to-close loop with the journal already disarmed). Freeze-safe (same
+     * Reports the selection first, THEN opens the About box (modeless since 0.8d63;
+     * before, it blocked on its own click-to-close loop with the journal disarmed). Freeze-safe (same
      * daemon-owned block + mouseUp feed + in-driver safety as JMENU). */
     if (strncmp(request, "JABOUT", 6) == 0 &&
         (request[6] == '\0' || request[6] == '\r' || request[6] == '\n' || request[6] == ':')) {
@@ -5989,7 +6067,7 @@ Boolean ProcessRequest(ABConn *conn, char *request, long requestLen)
         startPt.v = 10; startPt.h = 12;        /* Apple menu title in the menu bar */
         *(volatile short *)0x08DEL = -1;       /* arm playback */
         res = MenuSelect(startPt);
-        *(volatile short *)0x08DEL = 0;        /* disarm before the About box's Button() loop */
+        *(volatile short *)0x08DEL = 0;        /* disarm before the About box opens */
         b = StatStr(b, "jabout openErr="); b = StatDec(b, (long)oe);
         b = StatStr(b, " ref=");     b = StatDec(b, (long)ref);
         b = StatStr(b, " menuID=");  b = StatDec(b, (long)((res >> 16) & 0xFFFF));
@@ -6003,7 +6081,7 @@ Boolean ProcessRequest(ABConn *conn, char *request, long requestLen)
         ABSend(conn, frame, (long)(f - frame));   /* report the selection immediately */
         gLastTX = TickCount();
         gTXCount++;
-        HandleMenuCommand(res);        /* item 1 -> ShowAboutBox (click-to-close) */
+        HandleMenuCommand(res);        /* item 1 -> ShowAboutBox (modeless since 0.8d63: returns at once) */
         return true;
     }
 
