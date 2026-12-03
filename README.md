@@ -614,7 +614,7 @@ and real hardware — a Macintosh SE/30 over RS-422 and a PowerBook Duo 230 (Sys
 ## Credits
 
 **Built by:** Pit with love for 68K and Claude
-**AI Assistant:** Claude Sonnet 4.5 (Anthropic)
+**AI Assistant:** Claude Sonnet 4.5 later Opus 5.5 (Anthropic)
 **Technologies:** Open Transport / MacTCP / serial, MCP, Apple Events, MPW, System 7
 **Platform:** Basilisk II or SheepShaver on macOS — and real 68k hardware
 
