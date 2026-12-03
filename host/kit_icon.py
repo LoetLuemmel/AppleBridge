@@ -79,15 +79,18 @@ def root_custom_icon(image, volume):
     """
     name = volume.encode("mac_roman")
     keylen = 1 + 4 + 1 + len(name)
-    key = bytes([keylen, 0]) + struct.pack(">I", 1) + bytes([len(name)]) + name
-    rec_off = keylen + 1 + ((keylen + 1) & 1)          # key length byte + key, padded to even
     img = bytearray(image)
-    at = img.find(key)
-    while at >= 0:
-        r = at + rec_off
-        if img[r] == 1 and struct.unpack_from(">I", img, r + 6)[0] == 2:
-            flags = struct.unpack_from(">H", img, r + 30)[0] | HAS_CUSTOM_ICON
-            struct.pack_into(">H", img, r + 30, flags)
-            return bytes(img)
-        at = img.find(key, at + 1)
+    # hfsutils counts the pad byte in the key length when the name length is even (0x19, not 0x18, for an
+    # 18-character name - "AppleBridge 0.8d63", 2026-12-03), so both forms are accepted.
+    for kl in (keylen, keylen + 1):
+        key = bytes([kl, 0]) + struct.pack(">I", 1) + bytes([len(name)]) + name
+        rec_off = kl + 1 + ((kl + 1) & 1)              # key length byte + key, padded to even
+        at = img.find(key)
+        while at >= 0:
+            r = at + rec_off
+            if img[r] == 1 and struct.unpack_from(">I", img, r + 6)[0] == 2:
+                flags = struct.unpack_from(">H", img, r + 30)[0] | HAS_CUSTOM_ICON
+                struct.pack_into(">H", img, r + 30, flags)
+                return bytes(img)
+            at = img.find(key, at + 1)
     return None
