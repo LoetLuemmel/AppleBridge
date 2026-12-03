@@ -11,10 +11,11 @@ their ROMs lack, and nothing here could test a black-and-white path.
 
 ![AppleBridge installed on System 7.0: kit, installer preflight, restart, the bridge running](../../../docs/images/s7-70-install.gif)
 
-*The installation of 0.8d61 on System 7.0 (Basilisk II on the C2, MacTCP 2.0.6), recorded with `record.py` on
-2026-12-03 and paced to 36 s: the release kit image as a second drive → installer preflight, every check OK on
+*The installation of 0.8d63 on System 7.0 (Basilisk II on the C2, MacTCP 2.0.6), recorded with `record.py` on
+2026-12-03 and paced to 40 s: a kit image from `build_release_kit.py` as a second drive → installer preflight, every check OK on
 7.0.0 → Install → Restart → the watchdog starts the daemon → "installed and running" → bridge traffic from
-`battery.py` (10/10) → the AppleBridge About box → About This Macintosh. The first clip (2026-11-22) showed 0.8d50.*
+`battery.py` (10/10) → the animated AppleBridge About box, with the counters still rising behind it → About This
+Macintosh. Earlier takes showed 0.8d50 (2026-11-22) and 0.8d61 (2026-12-03, before the animated About).*
 
 ## Pieces
 
