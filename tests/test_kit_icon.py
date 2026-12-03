@@ -33,11 +33,12 @@ def test_the_icon_file_is_invisible_and_named_icon_return():
     assert macbinary.decode(mb)["rsrc"] == kit_icon.resource_fork(kit_icon.icon_family())
 
 
-def _catalog_with_root(volume, dir_id=2, rtype=1):
+def _catalog_with_root(volume, dir_id=2, rtype=1, pad_counted=False):
     name = volume.encode("mac_roman")
     keylen = 6 + len(name)
-    key = bytes([keylen, 0]) + struct.pack(">I", 1) + bytes([len(name)]) + name
-    key += b"\0" * ((keylen + 1) & 1)
+    pad = (keylen + 1) & 1
+    key = bytes([keylen + (pad if pad_counted else 0), 0]) + struct.pack(">I", 1) + bytes([len(name)]) + name
+    key += b"\0" * pad
     rec = bytes([rtype, 0]) + struct.pack(">HHI", 0, 3, dir_id) + b"\0" * 12 + b"\0" * 8 + b"\x00\x00" + b"\0" * 46
     return b"\xAA" * 512 + key + rec + b"\xAA" * 512, 512 + len(key) + 30
 
@@ -53,6 +54,13 @@ def test_an_even_length_name_is_padded_like_hfs_pads_it():
     img, at = _catalog_with_root("AppleBridge 0.8d59")
     out = kit_icon.root_custom_icon(img, "AppleBridge 0.8d59")
     assert struct.unpack_from(">H", out, at)[0] == 0x0400
+
+
+def test_an_even_length_name_whose_pad_byte_is_counted_in_the_key_length():
+    # hfsutils writes key length 0x19 for an 18-character name: the pad byte counted (AppleBridge 0.8d63, 2026-12-03).
+    img, at = _catalog_with_root("AppleBridge 0.8d63", pad_counted=True)
+    out = kit_icon.root_custom_icon(img, "AppleBridge 0.8d63")
+    assert out is not None and struct.unpack_from(">H", out, at)[0] == 0x0400
 
 
 def test_a_record_that_is_not_the_root_folder_is_left_alone():
