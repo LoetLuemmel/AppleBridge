@@ -588,7 +588,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d62 ("an animated About box") — the version the
+**Current daemon:** 0.8d63 ("the About box no longer stops the bridge") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect
