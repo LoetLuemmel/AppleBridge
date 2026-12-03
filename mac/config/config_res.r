@@ -1,8 +1,8 @@
 /*
  * AppleBridgeConfig resources.
  * A normal FOREGROUND app (not onlyBackground) — it has a window + the Standard
- * File picker. isHighLevelEventAware so it can send the quit Apple Event to the
- * daemon and be a good Apple Event citizen.
+ * File picker. isHighLevelEventAware: it answers the required Apple Events,
+ * among them the quit event the Finder sends at Shut Down (config.c, 2026-12-03).
  */
 
 #include "Types.r"
