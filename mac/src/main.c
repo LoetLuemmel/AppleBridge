@@ -6,6 +6,7 @@
 #include <applebridge.h>
 #include <mystring.h>
 #include <Quickdraw.h>
+#include <Palettes.h>
 #include <Fonts.h>
 #include <Windows.h>
 #include <Controls.h>
@@ -1631,7 +1632,7 @@ static void ShowAboutBoxMono(void)
  * Show About dialog. Case on screen depth: the animated colour bridge on a
  * colour machine, a plain monochrome box on a 1-bit screen (SE/30 & friends).
  */
-void ShowAboutBox(void)
+static void ShowAboutBoxLegacy(void)
 {
     DialogPtr dialog;
     Rect bounds, logo;
@@ -1676,6 +1677,242 @@ void ShowAboutBox(void)
 
         DisposeDialog(dialog);
     }
+}
+
+/* Native playback of GIF-derived background + screen patches, 60 Hz timing. */
+#define AB_GIF_ID 2010
+#define AB_GIF_MAX 250
+
+typedef struct {
+    short count, w, h, left, top, right, bottom, format;
+} ABGifInfo;
+
+typedef struct {
+    ABGifInfo info;
+    CTabHandle clut;
+    Ptr pixels;
+    PixMap pm;
+    short delay[AB_GIF_MAX];
+} ABGif;
+
+static Boolean ABReadPacked(ResType type, short id, Ptr pixels, short w, short h)
+{
+    Handle data;
+    Ptr src, dst;
+    short row;
+    data = GetResource(type, id);
+    if (data == NULL) return false;
+    HLock(data);
+    src = *data;
+    dst = pixels;
+    for (row = 0; row < h; row++) UnpackBits(&src, &dst, w);
+    HUnlock(data);
+    ReleaseResource(data);
+    return true;
+}
+
+static void ABGifDispose(ABGif *gif)
+{
+    if (gif->pixels != NULL) DisposePtr(gif->pixels);
+    if (gif->clut != NULL) ReleaseResource((Handle)gif->clut);
+    gif->pixels = NULL;
+    gif->clut = NULL;
+}
+
+static Boolean ABGifLoad(ABGif *gif)
+{
+    Handle data;
+    short n;
+    gif->pixels = NULL;
+    gif->clut = NULL;
+    data = GetResource('ABin', AB_GIF_ID);
+    if (data == NULL) return false;
+    if (GetHandleSize(data) < sizeof(ABGifInfo)) {
+        ReleaseResource(data);
+        return false;
+    }
+    BlockMove(*data, &gif->info, sizeof(ABGifInfo));
+    ReleaseResource(data);
+    n = gif->info.count;
+    if (n < 1 || n > AB_GIF_MAX || gif->info.format != 2 || gif->info.w != 192 || gif->info.h != 192 ||
+        gif->info.left < 0 || gif->info.top < 0 ||
+        gif->info.right > 192 || gif->info.bottom > 192 ||
+        gif->info.right <= gif->info.left || gif->info.bottom <= gif->info.top ||
+        ((gif->info.right - gif->info.left) & 1)) return false;
+    data = GetResource('ABtm', AB_GIF_ID);
+    if (data == NULL) return false;
+    if (GetHandleSize(data) < (long)n * sizeof(short)) {
+        ReleaseResource(data);
+        return false;
+    }
+    BlockMove(*data, gif->delay, (long)n * sizeof(short));
+    ReleaseResource(data);
+    gif->clut = (CTabHandle)GetResource('clut', AB_GIF_ID);
+    if (gif->clut == NULL) return false;
+    HNoPurge((Handle)gif->clut);
+    gif->pixels = NewPtr((long)192 * 192);
+    if (gif->pixels == NULL) {
+        ABGifDispose(gif);
+        return false;
+    }
+    gif->pm.baseAddr = gif->pixels;
+    gif->pm.rowBytes = (short)(192 | 0x8000);
+    SetRect(&gif->pm.bounds, 0, 0, 192, 192);
+    gif->pm.pmVersion = 0;
+    gif->pm.packType = 0;
+    gif->pm.packSize = 0;
+    gif->pm.hRes = 0x00480000L;
+    gif->pm.vRes = 0x00480000L;
+    gif->pm.pixelType = 0;
+    gif->pm.pixelSize = 8;
+    gif->pm.cmpCount = 1;
+    gif->pm.cmpSize = 8;
+    gif->pm.planeBytes = 0;
+    gif->pm.pmTable = gif->clut;
+    gif->pm.pmReserved = 0;
+    return true;
+}
+
+static Boolean ABGifApplyDelta(ABGif *gif, short frame)
+{
+    Handle data;
+    Ptr src, end, packedEnd, dst;
+    short count, i, row, r[4], pw;
+    long length;
+    Boolean ok = false;
+    data = GetResource('ABfr', AB_GIF_ID + frame);
+    if (data == NULL) return false;
+    HLock(data);
+    src = *data;
+    end = src + GetHandleSize(data);
+    if (end - src < 2) goto finish;
+    BlockMove(src, &count, 2);
+    src += 2;
+    if (count < 0 || count > 576) goto finish;
+    for (i = 0; i < count; i++) {
+        if (end - src < 12) goto finish;
+        BlockMove(src, r, 8);
+        src += 8;
+        BlockMove(src, &length, 4);
+        src += 4;
+        if (length < 0 || end - src < length || r[0] < 0 || r[1] < 0 ||
+            r[2] > 192 || r[3] > 192 || r[2] <= r[0] || r[3] <= r[1]) goto finish;
+        pw = r[2] - r[0];
+        packedEnd = src + length;
+        for (row = r[1]; row < r[3]; row++) {
+            dst = gif->pixels + (long)row * 192 + r[0];
+            UnpackBits(&src, &dst, pw);
+            if (src > packedEnd) goto finish;
+        }
+        if (src != packedEnd) goto finish;
+    }
+    ok = (Boolean)(src == end);
+finish:
+    HUnlock(data);
+    ReleaseResource(data);
+    return ok;
+}
+
+static Boolean ABGifDraw(ABGif *gif, WindowPtr w, Rect *logo, short frame)
+{
+    if (frame == -1) {
+        if (!ABReadPacked('ABbg', AB_GIF_ID, gif->pixels, 192, 192)) return false;
+    } else if (frame >= 0) {
+        if (!ABGifApplyDelta(gif, frame)) return false;
+    }
+    /* -2 redraws the current complete frame without losing delta history. */
+    ForeColor(blackColor);
+    BackColor(whiteColor);
+    CopyBits((BitMap *)&gif->pm, (BitMap *)*(((CGrafPtr)w)->portPixMap),
+             &gif->pm.bounds, logo, ditherCopy, NULL);
+    return true;
+}
+
+static void ABAboutText(void)
+{
+    Str255 title;
+    TextFont(3); /* Geneva */
+    TextSize(14);
+    TextFace(bold);
+    MoveTo(232, 46);
+    AboutTitle(title);
+    DrawString(title);
+    TextSize(10);
+    TextFace(0);
+    MoveTo(232, 76); DrawString("\pBuilt by Pit with Love");
+    MoveTo(232, 94); DrawString("\pfor 68K and Claude");
+    TextFace(italic);
+    MoveTo(232, 128); DrawString("\p\"Connecting classic Mac");
+    MoveTo(232, 144); DrawString("\pto the future\"");
+    TextFace(0);
+    MoveTo(232, 178); DrawString("\pActive + Console Edition");
+    TextSize(9);
+    MoveTo(232, 212); DrawString("\pClick to close...");
+}
+
+void ShowAboutBox(void)
+{
+    ABGif gif;
+    DialogPtr dialog;
+    GrafPtr saved;
+    PaletteHandle palette;
+    Rect bounds, logo;
+    EventRecord event;
+    long nextTick, now, sleep;
+    short frame, x, y;
+    Boolean done, redraw;
+    if (ScreenIsMono()) { ShowAboutBoxMono(); return; }
+    if (!ABGifLoad(&gif)) { ShowAboutBoxLegacy(); return; }
+    GetPort(&saved);
+    x = (qd.screenBits.bounds.right - 480) / 2;
+    y = (qd.screenBits.bounds.bottom - 240) / 3;
+    SetRect(&bounds, x, y, x + 480, y + 240);
+    dialog = NewColorDialog(NULL, &bounds, "\p", true, dBoxProc,
+                        (WindowPtr)-1L, false, 0, NULL);
+    if (dialog == NULL) { ABGifDispose(&gif); return; }
+    SetPort(dialog);
+    palette = NewPalette(256, gif.clut, pmCourteous, 0);
+    if (palette != NULL) {
+        SetPalette((WindowPtr)dialog, palette, true);
+        ActivatePalette((WindowPtr)dialog);
+    }
+    SetRect(&logo, 20, 24, 212, 216);
+    ABAboutText();
+    ABGifDraw(&gif, (WindowPtr)dialog, &logo, -1);
+    ValidRect(&dialog->portRect);
+    frame = 0;
+    nextTick = TickCount();
+    done = false;
+    redraw = false;
+    while (!done) {
+        now = TickCount();
+        if (redraw) {
+            SetPort(dialog);
+            ABAboutText();
+            ABGifDraw(&gif, (WindowPtr)dialog, &logo, -2);
+            redraw = false;
+        }
+        if ((long)(now - nextTick) >= 0) {
+            SetPort(dialog);
+            if (!ABGifDraw(&gif, (WindowPtr)dialog, &logo, frame)) done = true;
+            nextTick = TickCount() + gif.delay[frame];
+            if (++frame >= gif.info.count) frame = 0;
+        }
+        sleep = nextTick - TickCount();
+        if (sleep < 1) sleep = 1;
+        if (WaitNextEvent(everyEvent, &event, sleep, NULL)) {
+            if (event.what == mouseDown || event.what == keyDown) done = true;
+            if (event.what == updateEvt && (WindowPtr)event.message == (WindowPtr)dialog) {
+                BeginUpdate((WindowPtr)dialog);
+                EndUpdate((WindowPtr)dialog);
+                redraw = true;
+            }
+        }
+    }
+    if (palette != NULL) DisposePalette(palette);
+    DisposeDialog(dialog);
+    ABGifDispose(&gif);
+    SetPort(saved);
 }
 
 /*
