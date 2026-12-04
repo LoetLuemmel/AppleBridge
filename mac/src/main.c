@@ -4253,6 +4253,8 @@ static Boolean ScreenshotVerb(ABConn *conn)
 /* SCREENSHOT2:<x>:<y>:<w>:<h>:<flags>:<baseGen> — see CaptureScreenshot2 in
  * screenshot.c. Returns whether the link is still healthy (a partial send of
  * the payload desyncs the wire, like the legacy verb). */
+extern char gShotTooBig[96];   /* screenshot.c: why the last capture was refused */
+
 static Boolean Screenshot2Verb(ABConn *conn, const char *request)
 {
     ScreenshotData screenshot;
@@ -4275,6 +4277,17 @@ static Boolean Screenshot2Verb(ABConn *conn, const char *request)
     if (result == kBridgeNoErr) {
         if (SendScreenshot2(conn, &screenshot) != kBridgeNoErr) ok = false;
         CleanupScreenshot(&screenshot);
+    } else if (gShotTooBig[0]) {
+        /* Too large: say by how much, so the host can advise (0.8d65). The
+         * frame is the kFail shape with the reason as STDERR. */
+        char frame[160], *p = frame;
+        NoteErr("screenshot2");
+        p = StatStr(p, "STATUS:-1\nSTDOUT:0\n\nSTDERR:");
+        p = StatDec(p, (long)strlen(gShotTooBig));
+        p = StatStr(p, "\n");
+        p = StatStr(p, gShotTooBig);
+        p = StatStr(p, "\n\n");
+        if (ABSend(conn, frame, p - frame) != noErr) ok = false;
     } else {
         NoteErr("screenshot2");
         if (ABSend(conn, kFail, strlen(kFail)) != noErr) ok = false;

@@ -190,6 +190,58 @@ def test_screenshot_png_indexed_for_full_frame():
     assert png[:8] == b"\x89PNG\r\n\x1a\n" and png[25] == 3    # colour type 3 = indexed
 
 
+TOOBIG = "TOOBIG w=1920 h=1200 depth=32 rows=1200 bytes=9216000 limit=8388608"
+
+
+def test_a_size_refusal_is_kept_with_its_numbers_and_the_link_stays():
+    """0.8d65: the daemon says by how much; the frame is the kFail shape (LF, empty STDOUT block)"""
+    srv = _server([f"STATUS:-1\nSTDOUT:0\n\nSTDERR:{len(TOOBIG)}\n{TOOBIG}\n\n".encode()])
+    assert srv.request_screenshot() is None
+    assert srv.shot_error == TOOBIG and srv.connected is True and srv.shot_v2 is None
+
+
+def test_the_next_capture_forgets_the_last_refusal():
+    srv = _server([f"STATUS:-1\nSTDOUT:0\n\nSTDERR:{len(TOOBIG)}\n{TOOBIG}\n\n".encode(),
+                   _image2(_frame_rows(0), 1, 1)])
+    srv.request_screenshot()
+    assert srv.request_screenshot() is not None and srv.shot_error is None
+
+
+def test_the_advice_names_the_depths_that_fit_and_the_rows_a_region_may_have():
+    a = host_server.too_large_advice(TOOBIG)
+    assert "1920x1200, millions of colours) is 8.8 MB" in a and "limit is 8.0 MB" in a, a
+    assert "thousands of colours (4.4 MB)" in a and "256 colours (2.2 MB)" in a, a
+    assert "at most 1092 rows tall" in a, a
+
+
+def test_the_advice_leaves_out_a_depth_that_would_still_not_fit():
+    a = host_server.too_large_advice("TOOBIG w=4096 h=3072 depth=32 rows=3072 bytes=50331648 limit=8388608")
+    assert "Monitors" not in a and "at most 512 rows tall" in a, a
+
+
+def test_a_region_refusal_says_it_was_a_region():
+    a = host_server.too_large_advice("TOOBIG w=1920 h=1200 depth=32 rows=1100 bytes=8448000 limit=8388608")
+    assert a.startswith("Screenshot refused: a region 1100 rows tall of the 1920x1200 screen"), a
+
+
+def test_any_other_error_gets_no_advice():
+    for err in (None, "", "Screenshot failed", "TOOBIG w=x", "TOOBIG w=1 h=2"):
+        assert host_server.too_large_advice(err) is None, err
+
+
+def test_the_daemon_sends_the_reason_and_resets_it_per_capture():
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mac", "src")
+    shot = open(os.path.join(root, "screenshot.c")).read()
+    verb = open(os.path.join(root, "main.c")).read()
+    body = shot[shot.index("BridgeResult CaptureScreenshot2"):]
+    assert body.index("gShotTooBig[0] = 0") < body.index("GetMainDevice()"), "reset before any refusal"
+    assert body.count("NoteTooBig(") == 1 and '" limit="' in shot and '"TOOBIG w="' in shot
+    v = verb[verb.index("static Boolean Screenshot2Verb"):]
+    v = v[:v.index("\n}\n")]
+    assert "gShotTooBig[0]" in v and "StatDec(p, (long)strlen(gShotTooBig))" in v
+    assert "#define MAX_SHOT_BYTES (8L * 1024L * 1024L)" in shot and "MAX_DECLARED = 8 * 1024 * 1024" in \
+        open(os.path.join(root, "..", "..", "host", "host_server.py")).read(), "the two limits stay equal"
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

@@ -588,7 +588,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d64 ("screenshots up to 8 MB") — the version the
+**Current daemon:** 0.8d65 ("says why a screenshot was refused") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect

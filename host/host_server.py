@@ -707,6 +707,40 @@ def _region_row_bytes(width_px, depth):
     return (width_px * depth + 7) // 8
 
 
+_DEPTH_NAMES = {32: "millions of colours", 16: "thousands of colours", 8: "256 colours",
+                4: "16 colours", 2: "4 colours", 1: "black and white"}
+
+
+def too_large_advice(err):
+    """The daemon's size refusal (0.8d65: "TOOBIG w=1920 h=1080 depth=32 rows=1080 bytes=8294400
+    limit=8388608") -> one sentence saying what to change, or None for any other error.
+
+    The advice is for whoever reads the tool result: on the guest nobody may be watching, and a modal dialog
+    there would starve the daemon. A forum user dropped his screen to 800x600 because captures failed with
+    nothing but "Screenshot failed" (2026-12-04). Sizes use the full-width row a capture copies, so a
+    shallower depth is estimated as bytes * new/old -- what the Monitors control panel would give."""
+    if not err or not err.startswith("TOOBIG"):
+        return None
+    try:
+        v = dict(tok.split("=", 1) for tok in err.split()[1:])
+        w, h, depth, rows = int(v["w"]), int(v["h"]), int(v["depth"]), int(v["rows"])
+        size, limit = int(v["bytes"]), int(v["limit"])
+    except (KeyError, ValueError):
+        return None
+    mb = lambda n: f"{n / 1048576:.1f} MB"
+    depth_name = _DEPTH_NAMES.get(depth, f"{depth}-bit")
+    what = (f"the screen ({w}x{h}, {depth_name})" if rows >= h
+            else f"a region {rows} rows tall of the {w}x{h} screen ({depth_name})")
+    fits = [f"{_DEPTH_NAMES[d]} ({mb(size * d // depth)})" for d in (16, 8) if d < depth and size * d // depth <= limit]
+    rows_ok = limit // max(size // max(rows, 1), 1)
+    hints = []
+    if fits:
+        hints.append("set the guest's Monitors control panel to " + " or ".join(fits))
+    hints.append(f"capture a region at most {rows_ok} rows tall")
+    return (f"Screenshot refused: {what} is {mb(size)}, the limit is {mb(limit)}. To capture it, "
+            + ", or ".join(hints) + ".")
+
+
 def screenshot_png(shot, region=None):
     """Decode a request_screenshot() dict to PNG bytes (or None).
 
@@ -808,6 +842,7 @@ class AppleBridgeServer:
         # retained frame and gen 0, so a base from the old link is void.
         self.shot_v2 = None
         self.shot_prev = None
+        self.shot_error = None      # the daemon's reason for the last refused capture (0.8d65: TOOBIG ...)
         self.shot_link = None
 
     def _note_command(self, desc):
@@ -1677,6 +1712,7 @@ class AppleBridgeServer:
             self.shot_link = link
             self.shot_v2 = None
             self.shot_prev = None
+        self.shot_error = None
         if self.shot_v2 is not False:
             shot = self._request_screenshot_v2(region, delta)
             if shot is not None or self.shot_v2 is not False:
@@ -1775,6 +1811,7 @@ class AppleBridgeServer:
                     self.shot_v2 = False
                 else:
                     log(f"screenshot v2: daemon error {err!r}")
+                    self.shot_error = err.strip()
                 return None
             if not header.startswith(b"IMAGE2:"):
                 log(f"screenshot v2: unexpected header {header[:48]!r}")
@@ -2483,7 +2520,8 @@ def run_control_server(server):
                             out = f"STATUS:0\rSTDOUT:{len(b64)}\r{b64}\rSTDERR:0\rSHOTINFO:{len(note)}\r{note}\r\r"
                             log(f"screenshot -> {len(png)}B PNG ({len(b64)}B base64) {note}")
                         else:
-                            out = "STATUS:-1\rSTDOUT:0\rSTDERR:17\rScreenshot failed\r\r"
+                            why = too_large_advice(getattr(server, "shot_error", None)) or "Screenshot failed"
+                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(why.encode('utf-8'))}\r{why}\r\r"
                     elif cmd == "MACSTATUS":
                         # Liveness, answered HOST-side so it never hangs when the
                         # daemon is down. Reports the host's connection/heartbeat

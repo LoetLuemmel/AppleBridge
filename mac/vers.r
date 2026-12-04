@@ -6,7 +6,11 @@
  * the classic way to tell builds apart (replacing ad-hoc names like
  * "AppleBridge5"). One 'vers' file stamps the whole suite uniformly.
  *
- * This build: 0.8 development — d64 raises the screenshot cap from 4 MB to 8 MB (the host's MAX_DECLARED)
+ * This build: 0.8 development — d65 says WHY a capture was refused: "TOOBIG w= h= depth= rows= bytes=
+ * limit=" as the SCREENSHOT2 reply's STDERR and in the Verbose console, from which the host advises fewer
+ * colours or a region. Until now the caller got "Screenshot failed" and nothing else; a forum user dropped
+ * his screen to 800x600 to make captures work (2026-12-04).
+ * d64 raises the screenshot cap from 4 MB to 8 MB (the host's MAX_DECLARED)
  * and applies it to what is copied, so a region of a big screen works: a 1920x768 SheepShaver screen at
  * millions of colours (5.9 MB) refused every capture, a region too. The 4 MB was a partition limit that
  * lost its reason when 0.8d50 moved the buffers to temporary memory (2026-12-04).
@@ -186,16 +190,16 @@
 
 resource 'vers' (1) {
     0x00, 0x80,          /* 0.8.0 in BCD: major=0, minor=8, bugfix=0 */
-    development, 0x64,   /* development stage, non-release revision 64 (BCD) */
+    development, 0x65,   /* development stage, non-release revision 65 (BCD) */
     verUS,
-    "0.8d64",            /* short version -> Finder "Version" column + Get Info */
-    "AppleBridge 0.8d64 - screenshots up to 8 MB"  /* long -> Get Info */
+    "0.8d65",            /* short version -> Finder "Version" column + Get Info */
+    "AppleBridge 0.8d65 - says why a screenshot was refused"  /* long -> Get Info */
 };
 
 resource 'vers' (2) {
     0x00, 0x80,
-    development, 0x64,
+    development, 0x65,
     verUS,
-    "0.8d64",
+    "0.8d65",
     "AppleBridge"        /* the shared/suite version line */
 };
