@@ -214,6 +214,22 @@ def test_installed_labels_do_not_match_a_longer_kind_by_prefix():
     assert I.installed_guest_labels(d) == ["de.390er.applebridge-host-a"]
 
 
+def test_a_row_may_end_with_restart_shutdown_and_the_path_keeps_its_spaces():
+    g = G.parse("c2 9030 9031 pit@192.0.2.4 /home/pit/my basilisk (docker: x)   restart=shutdown")[0]
+    assert g.restart == "shutdown" and g.emulator == "/home/pit/my basilisk (docker: x)", (g.restart, g.emulator)
+
+
+def test_restart_defaults_to_reboot_and_a_hardware_row_takes_the_option_too():
+    a, b = G.parse("a 9000 9001 -  /x/BasiliskII.app\nduo 9040 9041 hw restart=shutdown")
+    assert a.restart == "reboot" and a.options == {}
+    assert b.restart == "shutdown" and b.emulator == "" and b.hardware
+
+
+def test_an_unknown_option_or_value_is_refused_naming_the_line():
+    _raises("a 9000 9001 - /x.app color=blue", "unknown option 'color'")
+    _raises("a 9000 9001 - /x.app restart=never", "restart= must be one of reboot, shutdown")
+    _raises("a 9000 9001 - /x.app restart=reboot restart=shutdown", "given twice")
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

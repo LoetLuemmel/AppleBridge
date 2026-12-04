@@ -17,8 +17,12 @@ Rule, judged every INTERVAL seconds on the hub:
   * before every restart the guest's screen is saved on the C2 (~/basilisk/data/fb/before_*.bin, last 20).
   * every restart is CLEAN: SIGTERM makes System 7 ask "shut down?", Return answers it, the guest powers off and
     the container is started again. Only a guest that cannot answer gets the old hard `docker restart`.
+  * PAUSED (a pause file with an expiry, see pause_left) it restarts nothing and forgets how long the daemon was
+    gone: a desktop rebuild or an installer's first boot legitimately keeps the daemon away for minutes, and on
+    2026-12-04 the watch restarted the container in the middle of a rebuild, after which the C2 hung for good.
 Run:  /usr/bin/python3 c2_watch.py          (LaunchAgent de.390er.c2watch)
       /usr/bin/python3 c2_watch.py --once   one probe, printed
+      /usr/bin/python3 c2_watch.py --pause 30m | --resume | --status
 """
 import os, socket, subprocess, sys, time
 
@@ -28,6 +32,50 @@ CONTAINER = os.environ.get("C2W_CONTAINER", "basilisk-odroid-c2")
 INTERVAL, DEAD_S, COOLDOWN_S, MAX_RESTARTS = 30, 150, 900, 3
 LOG = os.environ.get("C2W_LOG", "/tmp/c2_watch.log")
 HW = os.path.expanduser("~/Library/Application Support/AppleBridge/hangwatch")
+PAUSE_FILE = os.environ.get("C2W_PAUSE", os.path.expanduser("~/.applebridge/c2watch.pause"))
+PAUSE_MAX_S = 4 * 3600      # a forgotten pause must not switch the watch off for good
+
+
+def parse_duration(text):
+    """'30m' / '2h' / '90s' / '45' (minutes) -> seconds; ValueError for anything else or outside 1 s..PAUSE_MAX_S"""
+    t = text.strip().lower()
+    unit = {"s": 1, "m": 60, "h": 3600}.get(t[-1:], None)
+    n = float(t[:-1] if unit else t) * (unit or 60)
+    if not 1 <= n <= PAUSE_MAX_S:
+        raise ValueError(f"pause must be between 1 s and {PAUSE_MAX_S // 3600} h, got {text!r}")
+    return int(n)
+
+
+def pause(seconds, path=None, now=None):
+    """Write the pause file: one line, the UNIX time it ends. -> that time."""
+    until = int((now or time.time()) + min(seconds, PAUSE_MAX_S))
+    path = path or PAUSE_FILE
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as fh:
+        fh.write(f"{until}\n")
+    return until
+
+
+def resume(path=None):
+    try: os.unlink(path or PAUSE_FILE); return True
+    except FileNotFoundError: return False
+
+
+def pause_left(path=None, now=None):
+    """-> seconds of pause left, 0 when there is none. An expired or unreadable file is removed (an unreadable one
+    must not pause the watch forever), and no pause lasts longer than PAUSE_MAX_S from now, whatever the file says."""
+    path, now = path or PAUSE_FILE, now or time.time()
+    try:
+        with open(path) as fh:
+            until = float(fh.read().split()[0])
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError, IndexError):
+        resume(path); return 0
+    left = min(until - now, PAUSE_MAX_S)
+    if left <= 0:
+        resume(path); return 0
+    return int(left)
 
 
 def log(msg):
@@ -170,9 +218,23 @@ def restart():
 
 def main():
     if "--once" in sys.argv: print(probe()); return
+    if "--pause" in sys.argv:
+        i = sys.argv.index("--pause")
+        until = pause(parse_duration(sys.argv[i + 1] if i + 1 < len(sys.argv) else "30m"))
+        log(f"paused by hand until {time.strftime('%H:%M:%S', time.localtime(until))}"); return
+    if "--resume" in sys.argv:
+        log("pause lifted by hand" if resume() else "no pause to lift"); return
+    if "--status" in sys.argv:
+        left = pause_left(); print(f"paused, {left // 60} min {left % 60} s left" if left else "watching"); return
     log(f"watching odroid-c2: control port {PORT}, restart after {DEAD_S} s of 'daemon not connected'")
-    dead_since, restarts, last_restart, said_noserver = None, [], 0, False
+    dead_since, restarts, last_restart, said_noserver, was_paused = None, [], 0, False, False
     while True:
+        left = pause_left()
+        if left:
+            if not was_paused: log(f"paused for {left // 60} min - no restarts until it ends ({PAUSE_FILE})")
+            was_paused, dead_since = True, None     # the time away during a pause is no evidence
+            time.sleep(min(INTERVAL, left)); continue
+        if was_paused: log("pause over - watching again"); was_paused = False
         st = probe(); now = time.time()
         if st == "ok":
             if dead_since: log(f"daemon answers again after {int(now - dead_since)} s")

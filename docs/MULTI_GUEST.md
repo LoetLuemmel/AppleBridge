@@ -162,6 +162,11 @@ used: after a client disconnected, it killed the display.
   stop and relaunch an *emulator*, and a real Mac has none to relaunch and no shell to reach. Its instance also
   runs with `APPLEBRIDGE_REMOTE_GUEST=1`, and the MCP server treats it as a guest off the hub. The emulator
   column stays empty (the parser refuses a path there). It does not count as the hub's one emulator.
+- A row may **end with options**, `key=value`, after the emulator path (or after `hw`); unknown keys and values
+  are refused. The one option, `restart=shutdown`, marks a guest that must not be warm-restarted: `mac_reboot`
+  is refused for it (`force: true` overrides) and `mac_update_daemon` names `mac_shutdown` as the step that
+  activates a new daemon. It exists for a guest whose supervisor cold-starts it after a power-off — the
+  odroid-c2 container — and that hangs on a warm restart (2026-12-04). The default is `restart=reboot`.
 - `name` is the guest's identity everywhere: launchd labels (`de.390er.applebridge-host-<name>`,
   `…-hangwatch-<name>`, `…-dialogwatch-<name>`), log files (`/tmp/applebridge_server_<name>.log`), the wish
   runs' guest list, and the identity check below. **Except the row with control port 9001**, which keeps the

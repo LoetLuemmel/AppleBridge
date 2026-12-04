@@ -989,8 +989,14 @@ Sends the Finder restart Apple Event — the programmatic equivalent of
 Special > Restart. Use it to re-activate a freshly built/swapped daemon without a
 manual reboot. The bridge connection drops; the watchdog brings the daemon back
 up on boot. After calling this, poll mpw_execute (e.g. Echo) until it answers
-again before continuing.""",
-        "inputSchema": {"type": "object", "properties": {}, "required": []}
+again before continuing.
+
+A guest whose row in host/guests.conf carries `restart=shutdown` (the odroid-c2
+container: a warm restart hangs it) is REFUSED here — use mac_shutdown, after which
+its supervisor cold-starts it. `force: true` overrides that, for when you know why.""",
+        "inputSchema": {"type": "object", "properties": {
+            "force": {"type": "boolean", "description": "Restart even a guest marked restart=shutdown in host/guests.conf. Default false."}
+        }, "required": []}
     },
     {
         "name": "mac_shutdown",
@@ -1020,7 +1026,9 @@ mac_get_file) as '<install>/AppleBridge new', then send SWAPSELF.
 
 It does NOT reboot. After it returns success, call mac_reboot so the watchdog
 launches the new binary, then verify the daemon's vers. mac_dir defaults to the
-daemon's reported install folder (mac_status home=).
+daemon's reported install folder (mac_status home=). A guest marked
+`restart=shutdown` in host/guests.conf is activated with mac_shutdown instead (its
+supervisor cold-starts it); the result's `next` then says so.
 
 SMALL MACS (32 MB and less, e.g. a PowerBook Duo, an SE/30): the installer sized the
 running daemon (SIZE 0, 1,000 K on 12 MB), and the swap replaces that file. So the tool
@@ -3397,13 +3405,46 @@ def call_tool(name: str, arguments: Dict[str, Any]) -> Any:
         raise ValueError(f"Unknown tool: {name}")
     arguments = dict(arguments or {})
     guest = arguments.pop("guest", None) if name not in NO_GUEST_PARAM else None
-    port, remote, ssh = None, REMOTE_GUEST, guest_remote.TARGET or None
+    port, remote, ssh, row = None, REMOTE_GUEST, guest_remote.TARGET or None, None
     if guest:
         row, err = resolve_guest(guest)
         if err:
             return {"success": False, "error": err}
         # Per call, not per server: the guest named here decides whether this Mac's own screen and mouse are its.
         port, remote, ssh = row.ctrl_port, not row.local, row.ssh
+    refusal = _restart_policy_refusal(name, row, arguments)
+    if refusal:
+        return refusal
+    result = _call_routed(name, arguments, guest, port, remote, ssh)
+    return _restart_policy_next(name, row, result)
+
+
+def _restart_policy_refusal(name, row, arguments):
+    """mac_reboot on a guest marked restart=shutdown -> the refusal; else None. Pops `force` either way, because
+    the handler does not take it (2026-12-04: a warm restart after an update hung the odroid-c2 container)."""
+    if name != "mac_reboot":
+        return None
+    force = bool(arguments.pop("force", False))
+    if row is None or row.restart != "shutdown" or force:
+        return None
+    return {"success": False, "refused": True, "guest": row.name,
+            "error": f"guest {row.name!r} is marked restart=shutdown in host/guests.conf: a warm restart hangs it. "
+                     "Use mac_shutdown - its supervisor cold-starts it - or pass force=true if you know why.",
+            "next": "mac_shutdown, then wait for the daemon to connect again (mac_status)"}
+
+
+def _restart_policy_next(name, row, result):
+    """mac_update_daemon on a guest marked restart=shutdown: its `next` names mac_shutdown, not mac_reboot."""
+    if (name == "mac_update_daemon" and row is not None and row.restart == "shutdown"
+            and isinstance(result, dict) and result.get("success") and "next" in result):
+        result["next"] = result["next"].replace(
+            "call mac_reboot to activate", "call mac_shutdown to activate (this guest is cold-started by its "
+            "supervisor; restart=shutdown in host/guests.conf)").replace("THEN mac_reboot", "THEN mac_shutdown")
+        result["restart"] = "shutdown"
+    return result
+
+
+def _call_routed(name, arguments, guest, port, remote, ssh):
     if remote and name in REMOTE_CAPABLE and ssh:
         with on_guest_machine(ssh):                    # its own machine does it, over SSH
             handler = TOOL_HANDLERS[name]
