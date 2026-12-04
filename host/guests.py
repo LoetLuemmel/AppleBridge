@@ -15,6 +15,14 @@ emulator to stop and relaunch and no shell to reach, so its row installs the hos
 watch (both stop and relaunch an *emulator*; with `ssh = -` they would act on the hub's own Basilisk). Like any guest
 off the hub it refuses the HOST* verbs. Its emulator column stays empty.
 
+A row may END with options, `key=value`, after the emulator path (or after `hw`). One so far (2026-12-04):
+
+    restart=shutdown   this guest must not be warm-restarted: `mac_reboot` is refused for it and `mac_update_daemon`
+                       says to activate with `mac_shutdown` instead. For a guest whose supervisor cold-starts it after
+                       a power-off - the odroid-c2 container (restart policy unless-stopped), where a warm restart
+                       hangs (its STOERUNGEN.md, Stoerung 1 and 7) and did again on 2026-12-04 after an update.
+    restart=reboot     the default.
+
 The row with control port 9001 keeps the labels and log paths of the single-guest setup (`de.390er.applebridge-host`,
 `/tmp/applebridge_server.log`), because start_stack.sh, deploy_host.sh, bridge_doctor and the notes all name those.
 Every other row gets `…-<name>`.
@@ -33,6 +41,8 @@ PRIMARY_CTRL_PORT = 9001
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,31}$")
 KINDS = ("host", "hangwatch", "dialogwatch")
 HARDWARE = "hw"     # the ssh column's value for a real Mac: no emulator, no shell, host server only
+OPTIONS = {"restart": ("reboot", "shutdown")}       # trailing key=value options of a row, and their allowed values
+_OPTION_RE = re.compile(r"\s+([a-z]+)=(\S+)$")
 
 
 class GuestTableError(ValueError):
@@ -40,11 +50,17 @@ class GuestTableError(ValueError):
 
 
 class Guest:
-    def __init__(self, name, daemon_port, ctrl_port, ssh, emulator, line):
+    def __init__(self, name, daemon_port, ctrl_port, ssh, emulator, line, options=None):
         self.name, self.daemon_port, self.ctrl_port = name, daemon_port, ctrl_port
         self.hardware = ssh == HARDWARE
         self.ssh = None if ssh in ("-", HARDWARE) else ssh
         self.emulator, self.line = emulator, line
+        self.options = dict(options or {})
+
+    @property
+    def restart(self):
+        """'reboot' (default) or 'shutdown': how a new daemon is activated on this guest."""
+        return self.options.get("restart", "reboot")
 
     @property
     def local(self):
@@ -108,7 +124,21 @@ def parse(text):
         if len(parts) < 4:
             raise GuestTableError(f"line {n}: need name, daemon port, control port, ssh (and an emulator path): {raw!r}")
         name, dport, cport, ssh = parts[:4]
-        emulator = parts[4].strip() if len(parts) > 4 else ""
+        rest, options = (" " + parts[4].strip()) if len(parts) > 4 else "", {}
+        while True:                                     # options sit at the END; the path before them may have spaces
+            m = _OPTION_RE.search(rest)
+            if not m:
+                break
+            key, value = m.groups()
+            if key not in OPTIONS:
+                raise GuestTableError(f"line {n}: unknown option {key!r} (known: {', '.join(sorted(OPTIONS))})")
+            if value not in OPTIONS[key]:
+                raise GuestTableError(f"line {n}: {key}= must be one of {', '.join(OPTIONS[key])}, got {value!r}")
+            if key in options:
+                raise GuestTableError(f"line {n}: option {key!r} given twice")
+            options[key] = value
+            rest = rest[:m.start()]
+        emulator = rest.strip()
         if not NAME_RE.match(name):
             raise GuestTableError(f"line {n}: name {name!r} must be 1-31 of A-Z a-z 0-9 _ - (it becomes NAME= and a label)")
         try:
@@ -133,7 +163,7 @@ def parse(text):
                                   f"got {emulator!r}")
         names[name] = n
         ports[d] = ports[c] = n
-        guests.append(Guest(name, d, c, ssh, emulator, n))
+        guests.append(Guest(name, d, c, ssh, emulator, n, options))
     local = [g for g in guests if g.local]
     if len(local) > 1:
         raise GuestTableError("more than one row with ssh '-': one emulator per machine, and the hub is one machine "

@@ -13,7 +13,8 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
 from mcp import mac_connection as C, tools as T  # noqa: E402
 
-TABLE = T.guest_table.parse("dev 9000 9001 -\nfar 9010 9011 u@192.0.2.1 /x")
+TABLE = T.guest_table.parse("dev 9000 9001 -\nfar 9010 9011 u@192.0.2.1 /x\n"
+                            "c2 9030 9031 u@192.0.2.4 /c2 (docker)  restart=shutdown")
 
 
 class FakeConn:
@@ -68,7 +69,7 @@ def test_the_result_says_which_guest_answered(conn):
 @with_stubs
 def test_an_unknown_guest_is_an_error_naming_the_table_and_runs_nothing(conn):
     r = T.call_tool("mpw_execute", {"command": "Echo a", "guest": "nobody"})
-    assert not r["success"] and "dev, far" in r["error"], r
+    assert not r["success"] and "dev, far, c2" in r["error"], r
     assert conn.ports == []
 
 
@@ -117,6 +118,41 @@ def test_the_pass_at_k_loop_compiles_on_the_named_guest():
     body = src[src.index("def mac_generate_compilable"):src.index("TOOL_HANDLERS = {")]
     assert "APPLEBRIDGE_CTRL_PORT=str(current_port())" in body and "env=env" in body
 
+
+@with_stubs
+def test_mac_reboot_is_refused_for_a_guest_marked_restart_shutdown_and_sends_nothing(conn):
+    """2026-12-04: a warm restart after an update hung the odroid-c2 container; it must be powered off instead"""
+    r = T.call_tool("mac_reboot", {"guest": "c2"})
+    assert not r["success"] and r.get("refused") and "mac_shutdown" in r["error"], r
+    assert conn.ports == [], conn.ports
+
+
+@with_stubs
+def test_force_reboots_a_restart_shutdown_guest_and_is_not_passed_to_the_handler(conn):
+    r = T.call_tool("mac_reboot", {"guest": "c2", "force": True})
+    assert r["success"] and conn.ports == [9031], (r, conn.ports)
+    r = T.call_tool("mac_reboot", {"guest": "far", "force": False})      # an ordinary guest: force is harmless
+    assert r["success"] and conn.ports == [9031, 9011], (r, conn.ports)
+
+
+@with_stubs
+def test_an_ordinary_guest_reboots_as_before(conn):
+    assert T.call_tool("mac_reboot", {"guest": "far"})["success"] and conn.ports == [9011]
+
+
+@with_stubs
+def test_mac_update_daemon_names_mac_shutdown_as_the_next_step_for_a_restart_shutdown_guest(conn):
+    T.TOOL_HANDLERS["mac_update_daemon"] = lambda **kw: {
+        "success": True, "next": "call mac_reboot to activate, then verify the daemon's vers"}
+    r = T.call_tool("mac_update_daemon", {"guest": "c2", "host_path": "/x"})
+    assert "mac_shutdown" in r["next"] and "mac_reboot" not in r["next"] and r["restart"] == "shutdown", r
+    r = T.call_tool("mac_update_daemon", {"guest": "far", "host_path": "/x"})
+    assert r["next"].startswith("call mac_reboot") and "restart" not in r, r
+
+
+def test_mac_reboot_declares_force():
+    schema = next(t for t in T.TOOLS if t["name"] == "mac_reboot")["inputSchema"]
+    assert schema["properties"]["force"]["type"] == "boolean" and "force" not in schema.get("required", [])
 
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

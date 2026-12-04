@@ -22,3 +22,21 @@ What it does, and why each rule exists, is in the module docstring. In short (20
   `~/basilisk/data/fb/before_<stamp>_restart.bin` (last 20; `host/fb_export.py` reads them).
 
 Log: `/tmp/c2_watch.log`. One probe by hand: `/usr/bin/python3 c2_watch.py --once`.
+
+## Pause it for anything slow (2026-12-04)
+
+A desktop rebuild, an installer's first boot or any long cold start keeps the daemon away for minutes — which the
+watch cannot tell from a dead daemon. On 2026-12-04 it restarted the container in the middle of a desktop rebuild,
+and the next boot hung for good (100 % CPU, ignored SIGTERM, needed a hard `docker restart`). Pause it first:
+
+    /usr/bin/python3 c2_watch.py --pause 30m     # 90s / 30m / 2h / 45 (= minutes); at most 4 h
+    /usr/bin/python3 c2_watch.py --status
+    /usr/bin/python3 c2_watch.py --resume
+
+The pause is a file, `~/.applebridge/c2watch.pause`, holding the time it ends; the running agent reads it every
+cycle, so nothing needs restarting. It always ends by itself (a forgotten pause would switch the guard off), and
+the time the daemon was away during a pause does not count once it ends.
+
+The guest table marks this guest `restart=shutdown` (`host/guests.conf.example`): `mac_reboot` is refused for it and
+`mac_update_daemon` says to activate with `mac_shutdown` — its restart policy cold-starts it, and a warm restart
+hangs it (STOERUNGEN.md on the C2, Stoerung 1 and 7; again on 2026-12-04).
