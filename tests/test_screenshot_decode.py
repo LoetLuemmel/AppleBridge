@@ -42,6 +42,18 @@ def _png_rows(png, w, h):
 
 # --- structure -------------------------------------------------------------
 
+def test_pad_rows_widens_each_row_and_leaves_equal_widths_alone():
+    data = b"ab" b"cd" b"ef"
+    assert sd.pad_rows(data, 3, 2, 4) == b"ab\0\0" b"cd\0\0" b"ef\0\0"
+    assert sd.pad_rows(data, 3, 2, 2) is data
+    try:
+        sd.pad_rows(data, 3, 2, 1)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a row wider than rowBytes must be refused")
+
+
 def test_signature_and_ihdr_truecolor():
     png = sd.raw_to_png(2, 1, 8, 2, b"\xff\x00\x00\x00\x00\x00", b"\x00\x01")
     w, h, bit_depth, color = _png_ihdr(png)
