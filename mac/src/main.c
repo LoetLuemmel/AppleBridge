@@ -229,6 +229,30 @@ static Boolean gLastWasReal = false;  /* was the last request a real command (no
                                        * so ~0-tick heartbeats don't clobber gLastLat. */
 static char gLastErr[48] = "";        /* short tag of the most recent error (for id) */
 static long gLastErrTick = 0;          /* TickCount of it: the footer shows it for 10 min only */
+static long gRxBytes = 0;              /* request bytes received (ProcessRequest) */
+extern long gABTxBytes;                /* reply bytes sent (transport.c, ABSend) */
+
+/* 0.8d66: the traffic counters, published for other apps (the Bridge Status
+ * dashboard) through Gestalt 'ABst'. The block and the 20-byte selector function
+ * in front of it live in the SYSTEM heap, so a reader never follows a pointer
+ * into a dead daemon's partition: after a quit the block stays, frozen, and its
+ * heartbeat stops moving -- that is how a reader tells "stopped". A relaunch
+ * finds the selector already registered and reuses the block. Version 1 layout;
+ * fields are only ever appended, `size` says how many are there. */
+typedef struct ABStatsBlock {
+    long  magic;          /* 'ABst' */
+    short version;        /* 1 */
+    short size;           /* sizeof(ABStatsBlock) */
+    long  heartbeat;      /* TickCount() of the last publish (main loop, ~8x/s) */
+    long  startTick;      /* the daemon's launch tick */
+    long  rx;             /* commands received (heartbeats included) */
+    long  tx;             /* replies sent */
+    long  err;            /* error replies */
+    long  bytesIn;        /* request bytes */
+    long  bytesOut;       /* reply bytes */
+    long  lastLatTicks;   /* last real command's RX->TX, ticks */
+} ABStatsBlock;
+static ABStatsBlock *gStats = NULL;
 
 /* Route B: the installed global _MenuSelect patch block (system heap, layout in
  * mac/journal/mspatch.a). 0 = not installed. The RESIDENT daemon installs it so
@@ -1345,6 +1369,61 @@ static void ShowDiskInfoRequest(const char *request)
 /* Periodic monitor-window refresh (kept the name for its call sites): flashes
  * the LEDs and syncs the log TE. The old "Alive: <uptime>" footer was removed —
  * the live log and mac_status already convey liveness. */
+/* Register Gestalt 'ABst' -> &block (see ABStatsBlock). The selector function is
+ * 68K code copied into the system heap in front of the block (a C function in the
+ * daemon's partition would dangle after a quit):
+ *     LEA     block(PC),A0      41FA 0012   (block starts 20 bytes in)
+ *     MOVEA.L 4(SP),A1          226F 0004   response (long *)
+ *     MOVE.L  A0,(A1)           2288
+ *     MOVEA.L (SP)+,A0          205F        return address
+ *     ADDQ.L  #8,SP             508F        pop selector + response (Pascal)
+ *     CLR.W   (SP)              4257        result = noErr
+ *     JMP     (A0)              4ED0
+ *     NOP                       4E71        pad to 20 bytes
+ * The same convention as the MenuLED INIT's ABGestaltProc (mac/menuled). BlockMove
+ * flushes the instruction cache. Failure anywhere leaves gStats NULL: no counters
+ * published, nothing else changes. */
+static void InstallStatsGestalt(void)
+{
+    static const unsigned short kStub[10] = {
+        0x41FA, 0x0012, 0x226F, 0x0004, 0x2288,
+        0x205F, 0x508F, 0x4257, 0x4ED0, 0x4E71
+    };
+    long resp;
+    Ptr p;
+
+    if (Gestalt('ABst', &resp) == noErr) {          /* an earlier run registered it */
+        gStats = (ABStatsBlock *) resp;
+        if (gStats->magic != 'ABst' || gStats->version != 1) gStats = NULL;
+        return;
+    }
+    p = NewPtrSysClear(sizeof(kStub) + sizeof(ABStatsBlock));
+    if (p == NULL) return;
+    BlockMove((Ptr) kStub, p, sizeof(kStub));
+    gStats = (ABStatsBlock *) (p + sizeof(kStub));
+    gStats->magic   = 'ABst';
+    gStats->version = 1;
+    gStats->size    = sizeof(ABStatsBlock);
+    if (NewGestalt('ABst', (SelectorFunctionUPP) p) != noErr) {
+        DisposePtr(p);
+        gStats = NULL;
+    }
+}
+
+/* Copy the counters into the published block; called from the main loops. */
+static void PublishStats(void)
+{
+    if (gStats == NULL) return;
+    gStats->startTick    = gStartTick;
+    gStats->rx           = gRXCount;
+    gStats->tx           = gTXCount;
+    gStats->err          = gErrCount;
+    gStats->bytesIn      = gRxBytes;
+    gStats->bytesOut     = gABTxBytes;
+    gStats->lastLatTicks = gLastLat;
+    gStats->heartbeat    = TickCount();
+}
+
 void ShowAlive(void)
 {
     long ticks;
@@ -4524,6 +4603,7 @@ Boolean ProcessRequest(ABConn *conn, char *request, long requestLen)
     /* Mark RX activity */
     gLastRX = TickCount();
     gRXCount++;
+    gRxBytes += requestLen;
     gLastWasReal = (strncmp(request, "PING", 4) != 0 &&
                     strncmp(request, PROTO_STAT, strlen(PROTO_STAT)) != 0);
     if (gMenuLED) *gMenuLED = gLastRX;   /* flash the menu-bar LED (if installed) */
@@ -6976,6 +7056,7 @@ static Boolean WaitForReconnect(void)
 
     while ((elapsed = TickCount() - startTicks) < RECONNECT_DELAY_TICKS) {
         SystemTask();
+        PublishStats();
         ShowAlive();
 
         if (CheckUserAbort()) {
@@ -7224,6 +7305,7 @@ int main(void)
     /* Initialize Mac Toolbox */
     InitApp();
     gStartTick = TickCount();   /* baseline for Alive uptime */
+    InstallStatsGestalt();      /* 0.8d66: publish the counters (Gestalt 'ABst') */
 
     /* Show the Verbose monitor window at launch. It can be closed (its close box)
      * and reopened later from the menu-bar LED ("Mitlesen") pick. */
@@ -7426,6 +7508,7 @@ int main(void)
 
         SystemTask();
         PollMonitorRequest();   /* LED "Mitlesen" pick -> open the monitor window */
+        PublishStats();
         ShowAlive();
 
         if (CheckUserAbort()) {
