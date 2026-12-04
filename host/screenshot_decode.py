@@ -233,6 +233,22 @@ def undo_up(data, rows, row_bytes):
     return bytes(cur)
 
 
+def pad_rows(data, rows, src_rb, dst_rb):
+    """Widen `rows` rows of `src_rb` bytes to `dst_rb` bytes each (zero fill).
+
+    A plain full frame (enc 0/1/3) travels at the image width, but a card may
+    pad each framebuffer row past it (the G4's 1920 px at 8 bpp sit in 2048
+    byte rows), and a delta (enc 2) travels at that padded rowBytes. Widening
+    the frame keeps it a valid base for the delta that follows. The fill never
+    reaches a picture: everything past the image width is outside it."""
+    if src_rb == dst_rb:
+        return data
+    if src_rb > dst_rb:
+        raise ValueError(f"row of {src_rb} bytes does not fit rowBytes {dst_rb}")
+    fill = bytes(dst_rb - src_rb)
+    return b"".join(data[y * src_rb:(y + 1) * src_rb] + fill for y in range(rows))
+
+
 def decode_rows(enc, payload, rows, row_bytes):
     """enc 0 raw / enc 1 PackBits rows / enc 3 Up-predicted PackBits rows
     -> exactly rows*row_bytes bytes."""
