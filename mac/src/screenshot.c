@@ -17,7 +17,48 @@ extern void StatusMessage(const char *msg);
  * the host's MAX_DECLARED (host/host_server.py), the largest payload the host
  * reads. 4 MB until 0.8d64 refused every capture -- a region too -- of a
  * 1920x768 SheepShaver screen at millions of colours (5.9 MB, 2026-12-04). */
+#ifndef MAX_SHOT_BYTES       /* a test build lowers it: SC -d MAX_SHOT_BYTES=2097152L (0.8d65) */
 #define MAX_SHOT_BYTES (8L * 1024L * 1024L)
+#endif
+
+/* Why the last capture was refused, for the SCREENSHOT2 reply (0.8d65). Empty
+ * when it was not a size refusal. Machine-readable on purpose -- the host turns
+ * it into the advice ("fewer colours: thousands = 4.1 MB, or a region"), which
+ * needs the numbers, and nobody reads a dialog on the guest (2026-12-04: a
+ * forum user dropped his screen to 800x600 because captures failed silently). */
+char gShotTooBig[96];
+
+static char *TbDec(char *p, long v)
+{
+    char tmp[12];
+    short n = 0;
+    if (v == 0) { *p++ = '0'; return p; }
+    while (v > 0 && n < 11) { tmp[n++] = (char)('0' + (v % 10)); v /= 10; }
+    while (n > 0) *p++ = tmp[--n];
+    return p;
+}
+
+static char *TbStr(char *p, const char *t)
+{
+    while (*t) *p++ = *t++;
+    return p;
+}
+
+/* "TOOBIG w=1920 h=1080 depth=32 rows=1080 bytes=8294400 limit=8388608", also
+ * to the console. rows = how many screen rows the refused capture spanned. */
+static void NoteTooBig(short w, short h, short depth, short rows, long bytes)
+{
+    char *p = gShotTooBig;
+    p = TbStr(p, "TOOBIG w=");    p = TbDec(p, w);
+    p = TbStr(p, " h=");          p = TbDec(p, h);
+    p = TbStr(p, " depth=");      p = TbDec(p, depth);
+    p = TbStr(p, " rows=");       p = TbDec(p, rows);
+    p = TbStr(p, " bytes=");      p = TbDec(p, bytes);
+    p = TbStr(p, " limit=");      p = TbDec(p, MAX_SHOT_BYTES);
+    *p = 0;
+    StatusMessage("Screen too large to capture - fewer colours (Monitors) or a region");
+    StatusMessage(gShotTooBig);
+}
 
 /* ---- big buffers: temporary memory first (diet, 0.8d50) -----------------
  * Measured on dev2019 (2026-11-21): idle the daemon uses ~120 K of its heap; one
@@ -157,7 +198,9 @@ BridgeResult CaptureScreenshot(ScreenshotData *screenshot)
 
     imageSize = (long)screenshot->height * rowBytes;
     if (imageSize <= 0 || imageSize > MAX_SHOT_BYTES) {
-        StatusMessage("Screen too large to capture");
+        if (imageSize > 0) NoteTooBig(bounds.right - bounds.left, bounds.bottom - bounds.top,
+                                      depth, bounds.bottom - bounds.top, imageSize);
+        else StatusMessage("Screen too large to capture");
         return kBridgeCommandErr;
     }
 
@@ -334,6 +377,7 @@ BridgeResult CaptureScreenshot2(ScreenshotData *s, short rx, short ry,
     s->clutCount = 0;
     s->enc = 0;
     s->gen = gGen;
+    gShotTooBig[0] = 0;
 
     gd = GetMainDevice();
     if (gd == NULL) { StatusMessage("No main GDevice"); return kBridgeCommandErr; }
@@ -373,7 +417,7 @@ BridgeResult CaptureScreenshot2(ScreenshotData *s, short rx, short ry,
     bandSize = (long)rh * rowBytes;
     /* The cap applies to what is copied: a region of a huge screen still works. */
     if ((full ? fullSize : bandSize) > MAX_SHOT_BYTES) {
-        StatusMessage("Screen too large to capture");
+        NoteTooBig(width, height, depth, rh, full ? fullSize : bandSize);
         return kBridgeCommandErr;
     }
     cur = ShotAlloc(full ? fullSize : bandSize);
