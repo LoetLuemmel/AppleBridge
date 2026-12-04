@@ -149,13 +149,19 @@ OSStatus ABRecv(ABConn *c, char *buf, long bufSize, long *got)
 
 extern void LocalSink(const char *data, long size);
 
+long gABTxBytes = 0;    /* reply bytes handed to the network (0.8d66: Gestalt 'ABst') */
+
 OSStatus ABSend(ABConn *c, const char *data, long size)
 {
+    OSStatus err;
+
     /* NULL = a command typed into the console (main.c): the reply stays here */
     if (c == NULL) { LocalSink(data, size); return noErr; }
-    if (c->transport == kTransportMacTCP) return mt_Send(c, data, size);
-    if (c->transport == kTransportSerial) return sr_Send(c, data, size);
-    return ot_Send(c, data, size);
+    if (c->transport == kTransportMacTCP)      err = mt_Send(c, data, size);
+    else if (c->transport == kTransportSerial) err = sr_Send(c, data, size);
+    else                                       err = ot_Send(c, data, size);
+    if (err == noErr) gABTxBytes += size;
+    return err;
 }
 
 void ABClose(ABConn *c)
