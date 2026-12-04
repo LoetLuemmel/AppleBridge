@@ -12,8 +12,12 @@
 /* External status function from main.c */
 extern void StatusMessage(const char *msg);
 
-/* Refuse anything bigger than this (keeps us inside the app partition). */
-#define MAX_SHOT_BYTES (4L * 1024L * 1024L)
+/* Refuse a frame (or band) bigger than this. Not a partition limit any more:
+ * since 0.8d50 the big buffers come from temporary memory (below). It matches
+ * the host's MAX_DECLARED (host/host_server.py), the largest payload the host
+ * reads. 4 MB until 0.8d64 refused every capture -- a region too -- of a
+ * 1920x768 SheepShaver screen at millions of colours (5.9 MB, 2026-12-04). */
+#define MAX_SHOT_BYTES (8L * 1024L * 1024L)
 
 /* ---- big buffers: temporary memory first (diet, 0.8d50) -----------------
  * Measured on dev2019 (2026-11-21): idle the daemon uses ~120 K of its heap; one
@@ -342,10 +346,7 @@ BridgeResult CaptureScreenshot2(ScreenshotData *s, short rx, short ry,
     width    = bounds.right - bounds.left;
     height   = bounds.bottom - bounds.top;
     fullSize = (long)height * rowBytes;
-    if (fullSize <= 0 || fullSize > MAX_SHOT_BYTES) {
-        StatusMessage("Screen too large to capture");
-        return kBridgeCommandErr;
-    }
+    if (fullSize <= 0) { StatusMessage("Empty screen"); return kBridgeCommandErr; }
 
     s->width = width; s->height = height; s->depth = depth; s->rowBytes = rowBytes;
     FillClut(s, pm);
@@ -370,6 +371,11 @@ BridgeResult CaptureScreenshot2(ScreenshotData *s, short rx, short ry,
     /* Copy the band (or the whole screen) out of the framebuffer first, so the
        encoding below reads a still image rather than one the guest is drawing. */
     bandSize = (long)rh * rowBytes;
+    /* The cap applies to what is copied: a region of a huge screen still works. */
+    if ((full ? fullSize : bandSize) > MAX_SHOT_BYTES) {
+        StatusMessage("Screen too large to capture");
+        return kBridgeCommandErr;
+    }
     cur = ShotAlloc(full ? fullSize : bandSize);
     if (cur == NULL) { StatusMessage("FAIL: NewPtr screenshot"); return kBridgeCommandErr; }
     NoteScreenSource(pm);
