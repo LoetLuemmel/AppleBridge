@@ -116,6 +116,13 @@ used: after a client disconnected, it killed the display.
   `/etc/nftables.d/basilisk-tun-filter.nft` and is loaded at boot by `basilisk-tun-filter.service`. The
   drop counters (`nft list table bridge basilisk_tun_filter`) show it working: 651 frames kept away within
   a minute of boot.
+  Two more rules come first in both chains since 2026-11-20: towards `tun*`, drop **802.1Q-tagged frames**
+  and **IPv6**. After the router was hardened the guest also received VLAN-tagged frames (1518 bytes for
+  a full frame) and IPv6, and it stopped draining `tun0` a few frames after boot again.
+  `host/linux_guest/tun_filter_vlan.sh` adds them (backup first, idempotent) and
+  `host/linux_guest/tun_capture.sh` shows what still reaches the guest: the filter's drop counters, the
+  `tun0` counters, and the top MACs and EtherTypes of a short `tcpdump`. Both run from the hub over ssh
+  and need sudo on the C2.
 - **DHCP from the router works** on this backend, and the guest uses it. See the guest address table
   above for why it is not set to a fixed address.
 - **Watchdogs**: `hangwatch` and `dialogwatch` are macOS-only (`cliclick`/`osascript`). Their agents for
