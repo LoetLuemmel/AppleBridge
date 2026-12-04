@@ -1904,8 +1904,14 @@ class AppleBridgeServer:
                 changed = sum(len(d) // rb for _, d in runs)
                 log(f"screenshot v2 {w}x{h} depth={depth} enc=2 gen={gen} rows_changed={changed} wire={wire[0]}B")
             else:
-                sub_rb = rb if is_full else _region_row_bytes(ow, depth)
+                # enc 0/1/3 rows travel at the image width, full frame or not
+                # (screenshot.c emits subRB); only a delta uses rowBytes. A card
+                # that pads its rows (G4 1920x1080x8: rowBytes 2048) made every
+                # full frame fail until 2026-12-04, so widen it back to rb.
+                sub_rb = _region_row_bytes(ow, depth)
                 pixels = screenshot_decode.decode_rows(enc, payload, oh, sub_rb)
+                if is_full:
+                    pixels = screenshot_decode.pad_rows(pixels, oh, sub_rb, rb)
                 log(f"screenshot v2 {w}x{h} depth={depth} region={ox},{oy},{ow},{oh} enc={enc} gen={gen} wire={wire[0]}B")
         except ValueError as e:
             log(f"screenshot v2 decode failed: {e}")
