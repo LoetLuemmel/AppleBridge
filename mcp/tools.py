@@ -551,6 +551,42 @@ Requirements & limits: the `ABMenuInit` boot extension must be installed and the
         }
     },
     {
+        "name": "mac_pointer",
+        "description": """Drive the guest's REAL pointer with the virtual mouse: menus, window drags, scroll arrows, Finder drags.
+
+On real hardware (SE/30, Duo, G4) there is no host mouse, and a synthetic mac_click cannot
+reach anything that tracks the mouse itself (MenuSelect, DragWindow, TrackControl, a Finder
+drag): those loops poll the pointer and the button, not the event queue. mac_pointer plays a
+gesture from a VBL task inside the guest (daemon 0.8d67, PTRPLAY): one step per tick on the real
+pointer, mouseDown/mouseUp on every button change, and it keeps playing while the front app
+tracks. Works on emulators too. Waits until the gesture has finished (wait=false returns at once).
+
+`actions`, in order (screen pixels, origin top-left):
+  {"menu": [title_x, item_y]}         open a menu and choose the item at that height
+                                       (Apple menu, About: [20, 30] on OS 9 / System 7)
+  {"click": [x, y], "count": 2}       click; count 2 = double-click
+  {"drag": [[x1, y1], [x2, y2]]}      window by its title bar, a Finder icon, a scroll thumb
+  {"press": [x, y], "ticks": 60}      press and hold (a scroll arrow), then release
+  {"move": [x, y]}, {"wait": ticks}
+While the button is down the front app usually sits in a tracking loop that holds the whole
+Mac: the bridge answers nothing until the release (the gesture itself plays on, it runs at
+interrupt level). So a held button is capped at 10 s, and `stop` cannot cut a held press short.
+At most 64 steps per gesture (the tool says when to split). Check the result by its effect
+(mac_screenshot, mac_list_files), not by the reply. `stop`: true ends a running gesture and
+releases the button. `steps`: raw [[ticks, x, y, button], ...] for exact control.""",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "actions": {"type": "array", "items": {"type": "object"},
+                            "description": "Gesture actions, e.g. [{\"menu\": [20, 30]}] or [{\"drag\": [[800, 85], [800, 385]]}]"},
+                "steps": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}},
+                          "description": "Raw steps [ticks, x, y, button] instead of actions; the last must release (button 0)"},
+                "wait": {"type": "boolean", "description": "Wait until the gesture has finished (default true)"},
+                "stop": {"type": "boolean", "description": "End a running gesture and release the button"}
+            }
+        }
+    },
+    {
         "name": "mac_click",
         "description": """Click at a point in the FRONT application on the classic Mac.
 
@@ -2350,6 +2386,177 @@ def mac_click(x: int, y: int, count: int = 1, modifiers=None) -> Dict[str, Any]:
     return _inject(verb, {"x": x, "y": y, "count": n, "modifiers": modifiers or []})
 
 
+# ---------------------------------------------------------------------------
+# The virtual mouse (daemon 0.8d67, PTRPLAY/PTRSTAT/PTRSTOP).
+# A gesture is a list of steps (ticks, h, v, button): the daemon's VBL player applies one step per tick to the
+# REAL pointer and holds it `ticks` ticks; a button change posts mouseDown/mouseUp. It keeps playing while the
+# front app tracks the mouse itself (menus, window drags, scroll arrows, Finder drags), which a synthetic CLICK
+# cannot reach on hardware that has no host mouse. Measured with the prototype on the SE/30 and the G4, 2026-12-05.
+
+PTR_MAX_STEPS = 64          # the daemon's block holds 64 steps
+PTR_STRIDE = 24             # pixels per tick while the button is held: tracking loops sample every tick
+PTR_MENU_BAR_V = 10         # inside the menu bar on every screen size
+PTR_MAX_HOLD = 600          # ticks the button may stay down: while it is, the front app's tracking loop holds the
+                            # whole Mac and the daemon answers nothing (G4, 2026-12-05: PTRSTAT came back only
+                            # after the release), so a long hold is a long bridge outage
+
+
+def _ptr_glide(steps, frm, to, button, hold=2):
+    """Append intermediate steps from `frm` to `to` (exclusive of `frm`, inclusive of `to`)."""
+    (h0, v0), (h1, v1) = frm, to
+    n = max(1, int(max(abs(h1 - h0), abs(v1 - v0)) / PTR_STRIDE + 0.999))
+    for k in range(1, n + 1):
+        steps.append((hold, round(h0 + (h1 - h0) * k / n), round(v0 + (v1 - v0) * k / n), button))
+
+
+def _ptr_check_holds(steps):
+    held = 0
+    for t, _h, _v, b in steps:
+        held = held + t + 1 if b else 0
+        if held > PTR_MAX_HOLD:
+            raise ValueError(f"the button stays down {held} ticks; at most {PTR_MAX_HOLD} (10 s): while it is down the "
+                             "front app's tracking loop holds the whole Mac and the bridge answers nothing")
+
+
+def build_gesture(actions) -> list:
+    """Turn readable actions into PTRPLAY steps [(ticks, h, v, button), ...]. Pure; raises ValueError.
+
+    Actions (dicts, applied in order, the pointer carrying over):
+      {"move": [h, v]}                          go there, button up
+      {"click": [h, v], "count": 1|2|3}          click (2 = double-click, within the double-click time)
+      {"drag": [[h1, v1], [h2, v2]]}             press at 1, glide to 2, release (window drag, Finder drag)
+      {"press": [h, v], "ticks": 60}             press at a point and HOLD (scroll arrow, popup) then release
+      {"menu": [title_h, item_v]}                press on a menu title, glide down to the item, release there
+      {"wait": ticks}                            hold still
+    """
+    steps, at = [], None
+    if not isinstance(actions, list) or not actions:
+        raise ValueError("actions must be a non-empty list")
+
+    def pt(a, key):
+        p = a.get(key)
+        if not (isinstance(p, (list, tuple)) and len(p) == 2):
+            raise ValueError(f"{key}: expected [h, v], got {p!r}")
+        return int(p[0]), int(p[1])
+
+    def goto(p, button=0):
+        if at is None:
+            steps.append((6, p[0], p[1], button))     # a short lead-in: the pointer is there before anything
+        elif at != p:
+            _ptr_glide(steps, at, p, button)
+        return p
+
+    for a in actions:
+        if not isinstance(a, dict) or len([k for k in a if k in ("move", "click", "drag", "press", "menu", "wait")]) != 1:
+            raise ValueError(f"each action needs exactly one of move/click/drag/press/menu/wait: {a!r}")
+        if "wait" in a:
+            t = int(a["wait"])
+            if at is None:
+                raise ValueError("wait before the pointer has a position")
+            steps.append((max(0, t), at[0], at[1], 0))
+        elif "move" in a:
+            at = goto(pt(a, "move"))
+            steps.append((2, at[0], at[1], 0))
+        elif "click" in a:
+            p = pt(a, "click"); n = max(1, min(3, int(a.get("count", 1))))
+            at = goto(p)
+            steps.append((3, p[0], p[1], 0))
+            for _ in range(n):
+                steps.append((3, p[0], p[1], 1))
+                steps.append((4, p[0], p[1], 0))
+        elif "press" in a:
+            p = pt(a, "press"); at = goto(p)
+            steps.append((3, p[0], p[1], 0))
+            steps.append((max(1, int(a.get("ticks", 60))), p[0], p[1], 1))
+            steps.append((3, p[0], p[1], 0))
+        elif "drag" in a:
+            d = a["drag"]
+            if not (isinstance(d, (list, tuple)) and len(d) == 2):
+                raise ValueError(f"drag: expected [[h1, v1], [h2, v2]], got {d!r}")
+            p1, p2 = pt({"p": d[0]}, "p"), pt({"p": d[1]}, "p")
+            at = goto(p1)
+            steps.append((3, p1[0], p1[1], 0))
+            steps.append((10, p1[0], p1[1], 1))      # press and let the app enter its tracking loop
+            _ptr_glide(steps, p1, p2, 1, hold=3)
+            steps.append((15, p2[0], p2[1], 1))      # settle: the app sees the last position before the release
+            steps.append((3, p2[0], p2[1], 0))
+            at = p2
+        elif "menu" in a:
+            h, v = pt(a, "menu")
+            title = (h, PTR_MENU_BAR_V)
+            at = goto(title)
+            steps.append((3, h, PTR_MENU_BAR_V, 0))
+            steps.append((15, h, PTR_MENU_BAR_V, 1))     # the menu drops
+            _ptr_glide(steps, title, (h + 10, v), 1, hold=3)
+            steps.append((15, h + 10, v, 1))             # the item highlights
+            steps.append((3, h + 10, v, 0))              # release: MenuSelect returns the item
+            at = (h + 10, v)
+    _ptr_check_holds(steps)
+    if steps[-1][3] != 0:
+        raise ValueError("internal: gesture ends with the button down")
+    if len(steps) > PTR_MAX_STEPS:
+        raise ValueError(f"gesture needs {len(steps)} steps, the daemon holds {PTR_MAX_STEPS}: split it")
+    return steps
+
+
+def gesture_verb(steps) -> str:
+    return "PTRPLAY:" + ";".join(f"{t},{h},{v},{b}" for t, h, v, b in steps)
+
+
+def _ptr_fields(text: str) -> Dict[str, Any]:
+    out = {}
+    for tok in (text or "").split():
+        if "=" in tok:
+            k, v = tok.split("=", 1)
+            out[k] = v
+    return out
+
+
+def mac_pointer(actions=None, steps=None, wait: bool = True, stop: bool = False) -> Dict[str, Any]:
+    """Play a gesture on the guest's REAL pointer with the daemon's virtual mouse (PTRPLAY, 0.8d67)."""
+    if stop:
+        r = _inject("PTRSTOP", {})
+        return {**r, "stopped": True}
+    try:
+        if steps is not None:
+            st = [tuple(int(x) for x in s) for s in steps]
+            if any(len(s) != 4 for s in st) or not st or len(st) > PTR_MAX_STEPS:
+                raise ValueError(f"steps: 1..{PTR_MAX_STEPS} entries of [ticks, h, v, button]")
+            if st[-1][3] != 0:
+                raise ValueError("steps: the last step must release the button (button 0)")
+            _ptr_check_holds(st)
+        else:
+            st = build_gesture(actions)
+    except (ValueError, TypeError) as e:
+        return {"success": False, "error": str(e)}
+    ticks = sum(t + 1 for t, _h, _v, _b in st)
+    r = _inject(gesture_verb(st), {"steps": len(st), "ticks": ticks})
+    msg = r.get("message") or ""
+    if not r.get("success") or not msg.startswith("playing"):
+        if "PTRPLAY" in msg or not msg:
+            r["error"] = r.get("error") or "no PTRPLAY in this daemon (needs 0.8d67)"
+        else:
+            r["error"] = r.get("error") or msg
+        r["success"] = False
+        return r
+    if not wait:
+        return {**r, "state": "playing"}
+    deadline = time.time() + ticks / 60.0 + 5.0
+    time.sleep(min(ticks / 60.0, 30.0))
+    while True:
+        s = _inject("PTRSTAT", {})
+        f = _ptr_fields(s.get("message") or "")
+        if f.get("state") == "idle" or time.time() > deadline:
+            break
+        time.sleep(0.2)
+    done = f.get("state") == "idle"
+    out = {**r, "state": f.get("state"), "finished": done, "pointer": f.get("at"), "progress": f.get("idx")}
+    if not done:
+        out["success"] = False
+        out["error"] = "gesture still playing after its own duration + 5 s (PTRSTOP ends it: stop=true)"
+    return out
+
+
 def _ostype_hex(code: str) -> str:
     """4-char OSType -> 8 hex chars (space-padded, Mac convention)."""
     b = code.encode("mac_roman", errors="replace")[:4].ljust(4, b" ")
@@ -3318,6 +3525,7 @@ TOOL_HANDLERS = {
     "mac_menu": mac_menu,
     "mac_menu_front": mac_menu_front,
     "mac_click": mac_click,
+    "mac_pointer": mac_pointer,
     "mac_status": mac_status,
     "mac_appletalk_browse": mac_appletalk_browse,
     "mac_host_click": mac_host_click,

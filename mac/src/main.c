@@ -31,6 +31,7 @@
 #include <Shutdown.h>
 #include <OSUtils.h>
 #include <Timer.h>
+#include <Retrace.h>     /* VInstall/VRemove: the virtual mouse (PTRPLAY, 0.8d67) */
 #include <Patches.h>
 #include <Traps.h>
 #include <prefs.h>
@@ -258,6 +259,20 @@ static ABStatsBlock *gStats = NULL;
  * mac/journal/mspatch.a). 0 = not installed. The RESIDENT daemon installs it so
  * it persists (ToolServer reverts trap patches an MPW tool makes on exit). */
 static Ptr gMSPatch = 0L;
+
+/* The virtual mouse (0.8d67): ptrtask.a's gesture player, copied once into ONE system-heap block that every
+ * PTRPLAY reuses -- task record, script, code. System heap, because a VBL task whose code lies in an application
+ * partition stops running while that application is switched out, and the daemon is a background app. */
+extern Ptr  PtrTaskAddr(void);      /* ptrtask.a: the code's real address (in C, &PtrTask is the jump-table entry) */
+extern long PtrTaskSize(void);
+#define kPtrN       14
+#define kPtrIdx     16
+#define kPtrWait    18
+#define kPtrBtn     20
+#define kPtrSteps   22
+#define kPtrMax     64
+#define PTRW(off)   (*(short *)(gPtrBlk + (off)))
+static Ptr gPtrBlk = 0L;
 
 /* Current activity shown on the top bar next to the green "Active" LED
  * (the command/verb being processed). */
@@ -4584,6 +4599,97 @@ static void StatVerb(ABConn *conn)
     gTXCount++;
 }
 
+/* PTRPLAY:t,h,v,b;t,h,v,b;...  -- play a pointer gesture on the REAL pointer: one step per tick, move to (h,v),
+ * set the button (b 0 up, 1 down), hold t ticks. A button change posts mouseDown/mouseUp. The player runs at
+ * interrupt level, so it keeps going while the front app sits in MenuSelect, DragWindow, TrackControl or a
+ * modal dialog -- what a synthetic CLICK cannot reach on a real Mac (no host mouse). Refused while a gesture
+ * is still playing (PTRSTOP ends it). PTRSTAT reports progress; the host polls it until done. */
+static void PtrVerb(ABConn *conn, const char *request)
+{
+    char body[220], frame[300];
+    char *b = body, *f = frame;
+    long codeLen = PtrTaskSize();
+    short busy = 0;
+    short verb = (request[3] == 'P') ? 'P' : (request[5] == 'A') ? 'S' : 'X';   /* PTRPLAY / PTRSTAT / PTRSTOP */
+    SetActivity(verb == 'P' ? "PTRPLAY" : verb == 'S' ? "PTRSTAT" : "PTRSTOP");
+    if (gPtrBlk == 0L && codeLen > 0 && codeLen <= 400) {
+        gPtrBlk = NewPtrSysClear(kPtrSteps + kPtrMax * 8 + codeLen);
+        if (gPtrBlk != 0L) {
+            BlockMove(PtrTaskAddr(), gPtrBlk + kPtrSteps + kPtrMax * 8, codeLen);
+            FlushInstructionCache();
+        }
+    }
+    if (gPtrBlk == 0L) { b = StatStr(b, "ERR no system-heap block (code "); b = StatDec(b, codeLen); b = StatStr(b, ")"); goto ptr_reply; }
+    /* The Vertical Retrace Manager counts vblCount down to 0 before each call and the player sets it back to 1
+     * while it has steps left; seen from here (never inside the interrupt) it is 1 while playing, 0 when done. */
+    busy = ((VBLTask *)gPtrBlk)->vblCount != 0;
+    if (verb == 'X') {                                        /* PTRSTOP */
+        VRemove((QElemPtr)gPtrBlk);
+        ((VBLTask *)gPtrBlk)->vblCount = 0;
+        if (PTRW(kPtrBtn)) {                                  /* never leave the button held */
+            *(unsigned char *)0x0172 = 0x80;
+            PostEvent(mouseUp, 0);
+            PTRW(kPtrBtn) = 0;
+            b = StatStr(b, "stopped, button released");
+        } else b = StatStr(b, "stopped");
+    } else if (verb == 'P') {                                 /* PTRPLAY */
+        short n = 0, k, val[4], i = 8;
+        if (busy) { b = StatStr(b, "ERR busy idx="); b = StatDec(b, PTRW(kPtrIdx)); b = StatStr(b, "/"); b = StatDec(b, PTRW(kPtrN)); goto ptr_reply; }
+        while (request[i] && n < kPtrMax) {
+            for (k = 0; k < 4; k++) {
+                short neg = 0, any = 0;
+                val[k] = 0;
+                if (request[i] == '-') { neg = 1; i++; }
+                while (request[i] >= '0' && request[i] <= '9') { val[k] = val[k] * 10 + (request[i++] - '0'); any = 1; }
+                if (!any || (k < 3 && request[i] != ',')) { b = StatStr(b, "ERR bad step "); b = StatDec(b, n + 1); goto ptr_reply; }
+                if (neg) val[k] = -val[k];
+                if (k < 3) i++;
+            }
+            if (request[i] == ';') i++;
+            else if (request[i] != 0 && request[i] != '\r' && request[i] != '\n') { b = StatStr(b, "ERR bad step "); b = StatDec(b, n + 1); goto ptr_reply; }
+            PTRW(kPtrSteps + n * 8)     = val[0];
+            PTRW(kPtrSteps + n * 8 + 2) = val[1];
+            PTRW(kPtrSteps + n * 8 + 4) = val[2];
+            PTRW(kPtrSteps + n * 8 + 6) = val[3] ? 1 : 0;
+            n++;
+            if (request[i] == '\r' || request[i] == '\n') break;
+        }
+        if (n == 0) { b = StatStr(b, "ERR no steps (PTRPLAY:t,h,v,b;...)"); goto ptr_reply; }
+        if (request[i] && request[i] != '\r' && request[i] != '\n') { b = StatStr(b, "ERR more than 64 steps"); goto ptr_reply; }
+        VRemove((QElemPtr)gPtrBlk);                           /* qErr if it already left the queue: harmless */
+        {   /* the code lies after the LARGEST script (kPtrMax steps), so a new script never overwrites it */
+            VBLTask *t = (VBLTask *)gPtrBlk;
+            long total = 0;
+            OSErr e;
+            for (k = 0; k < n; k++) total += PTRW(kPtrSteps + k * 8) + 1;
+            PTRW(kPtrN) = n; PTRW(kPtrIdx) = 0; PTRW(kPtrWait) = 0;
+            PTRW(kPtrBtn) = (*(unsigned char *)0x0172 == 0) ? 1 : 0;   /* start from the button's real state */
+            t->qType = vType;
+            t->vblAddr = (VBLUPP)(gPtrBlk + kPtrSteps + kPtrMax * 8);
+            t->vblCount = 1;
+            t->vblPhase = 0;
+            e = VInstall((QElemPtr)t);
+            b = StatStr(b, e == noErr ? "playing steps=" : "ERR VInstall steps=");
+            b = StatDec(b, n);
+            b = StatStr(b, " ticks="); b = StatDec(b, total);
+            if (e != noErr) { b = StatStr(b, " err="); b = StatDec(b, e); }
+        }
+    }
+    if (verb == 'S')                                          /* PTRSTAT */
+        b = StatStr(b, ((VBLTask *)gPtrBlk)->vblCount != 0 ? "state=playing" : "state=idle");
+    b = StatStr(b, " idx=");  b = StatDec(b, PTRW(kPtrIdx));
+    b = StatStr(b, "/");      b = StatDec(b, PTRW(kPtrN));
+    b = StatStr(b, " btn=");  b = StatDec(b, PTRW(kPtrBtn));
+    b = StatStr(b, " at=");   b = StatDec(b, *(short *)0x082E); b = StatStr(b, ","); b = StatDec(b, *(short *)0x082C);
+    b = StatStr(b, " blk=");  b = StatHex(b, (unsigned long)gPtrBlk);
+ptr_reply:
+    *b = '\0';
+    f = StatStr(f, "STATUS:0\rSTDOUT:"); f = StatDec(f, (long)(b - body)); *f++ = '\r';
+    f = StatStr(f, body); f = StatStr(f, "\rSTDERR:0\r\r");
+    ABSend(conn, frame, (long)(f - frame));
+    gLastTX = TickCount(); gTXCount++;
+}
+
 Boolean ProcessRequest(ABConn *conn, char *request, long requestLen)
 {
     char responseBuffer[RESP_SCRATCH];   /* small: fixed verb/error strings only (was 64 KB on the stack) */
@@ -6434,6 +6540,13 @@ msinstall_reply:
         f = StatStr(f, body); f = StatStr(f, "\rSTDERR:0\r\r");
         ABSend(conn, frame, (long)(f - frame));
         gLastTX = TickCount(); gTXCount++;
+        return true;
+    }
+
+    /* PTRPLAY / PTRSTAT / PTRSTOP: the virtual mouse, in its own function (SC's code generator gave up on
+     * ProcessRequest with the block inline: "Internal error compiling ProcessRequest", 2026-12-05). */
+    if (strncmp(request, "PTRPLAY:", 8) == 0 || strcmp(request, "PTRSTAT") == 0 || strcmp(request, "PTRSTOP") == 0) {
+        PtrVerb(conn, request);
         return true;
     }
 

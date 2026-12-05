@@ -10,8 +10,8 @@ guest"); this check therefore exercises the guest's host-side pointer path as we
 as opened when the screen centre changed after the gesture, and as closed when it is back to the "before" state.
 
 Pointer paths: the hub's own guest and the remote Intel guests use host/guest_input.py (cliclick, locally or over
-ssh); odroid-c2 uses xdotool inside its container. A guest with no pointer path (a hardware row) is reported as
-"absent" and needs the operator. One JSON line per run goes to <outdir>/gui.jsonl, the shot to <outdir>/<g>-about.png.
+ssh); odroid-c2 uses xdotool inside its container; a hardware row (no host pointer) uses the guest's own virtual
+mouse, mac_pointer (a VBL gesture player, daemon 0.8d67+). One JSON line per run goes to <outdir>/gui.jsonl, the shot to <outdir>/<g>-about.png.
 """
 import argparse
 import base64
@@ -42,8 +42,10 @@ def pointer_menu(g, title, item):
                f"mousemove {item[0]} {item[1]} sleep 0.6 mouseup 1")
         r = subprocess.run(["ssh", g.ssh, cmd], capture_output=True, text=True, timeout=60)
         return r.returncode == 0, "xdotool in the container"
-    if g.hardware:
-        return False, "no host pointer (hardware row)"
+    if g.hardware:                                          # no host pointer: the guest's own virtual mouse (0.8d67)
+        from mcp import tools
+        r = tools.mac_pointer(actions=[{"menu": [title[0], item[1]]}])
+        return bool(r.get("success") and r.get("finished")), "virtual mouse (mac_pointer, daemon 0.8d67)"
     env = dict(os.environ, APPLEBRIDGE_CTRL_PORT=str(g.ctrl_port))
     if g.ssh:
         env["APPLEBRIDGE_GUEST_SSH"] = g.ssh
@@ -64,7 +66,9 @@ def pointer(g, verb, x, y):
             xd += " mousedown 1 sleep 0.25 mouseup 1"
         return subprocess.run(["ssh", g.ssh, xd], capture_output=True, timeout=60).returncode == 0
     if g.hardware:
-        return False
+        from mcp import tools
+        r = tools.mac_pointer(actions=[{verb: [x, y]}])
+        return bool(r.get("success") and r.get("finished"))
     env = dict(os.environ, APPLEBRIDGE_CTRL_PORT=str(g.ctrl_port))
     if g.ssh:
         env["APPLEBRIDGE_GUEST_SSH"] = g.ssh
@@ -172,11 +176,11 @@ def run_app(g, tools, d, check):
     check("gui_typing", f"TEXT hi {nonce}" in lg, [l for l in lg.splitlines() if l.startswith("TEXT")][-1:])
     check("gui_menu_key", "MENU 131 1" in lg, "Cmd-M -> Test>Mark")
 
-    has_pointer = not g.hardware
+    has_pointer = True        # every row has one since 0.8d67: the host's, or the guest's virtual mouse (hardware)
     if has_pointer:
-        ok, _ = pointer_menu(g, TEST_TITLE, PING_ITEM)
+        ok, how = pointer_menu(g, TEST_TITLE, PING_ITEM)
         time.sleep(1.5)
-        check("gui_menu_pointer", ok and "PING" in log(), "real pointer: Test > Ping")
+        check("gui_menu_pointer", ok and "PING" in log(), f"real pointer: Test > Ping ({how.split(' (')[0]})")
     tools.mac_click(WIN[0] + 200, WIN[1] + 80)
     time.sleep(1.5)
     check("gui_click_synthetic", near("CLICK", 200, 80) is not None, near("CLICK", 200, 80))
