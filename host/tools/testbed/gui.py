@@ -109,19 +109,25 @@ def app_test(g, tools, home, check, sc_flags="", prebuilt=None):
 def build_app(sh, tools, d, sc_flags, check):
     src = open(os.path.join(HERE, "tbgui.c")).read().replace("\n", "\r")
     tools.mac_write_file(f"{d}tbgui.c", src)
-    link = (f"Link -model far -o \"{d}TBGui\" -t APPL -c 'TBgu' \"{d}tbgui.c.o\" \"{{Libraries}}Interface.o\" "
-            f"\"{{Libraries}}MacRuntime.o\" \"{{CLibraries}}StdCLib.o\" ≥ \"{d}gui_link.err\"")
+    lib, clib = "{Libraries}", "{CLibraries}"
+    if not sh(f'Exists "{lib}Interface.o"').strip():          # wrong {Libraries} (SE/30): the LIBS trick
+        for cand in ("{MPW}Interfaces&Libraries:Libraries:", "{MPW}Libraries:"):
+            if sh(f'Exists "{cand}Libraries:Interface.o"').strip():
+                lib, clib = cand + "Libraries:", cand + "CLibraries:"
+                break
+    link = (f"Link -model far -o \"{d}TBGui\" -t APPL -c 'TBgu' \"{d}tbgui.c.o\" \"{lib}Interface.o\" "
+            f"\"{lib}MacRuntime.o\" \"{clib}StdCLib.o\" ≥ \"{d}gui_link.err\"")
     t0, qd = time.monotonic(), False
     for define in ("", "-d TB_DEFINE_QD "):
         sh(f"Delete -i \"{d}tbgui.c.o\" \"{d}TBGui\" \"{d}TBGui.log\"")
-        sh(f"SC {sc_flags} {define}\"{d}tbgui.c\" -o \"{d}tbgui.c.o\" ≥ \"{d}gui_sc.err\"")
+        sh(f"SC {sc_flags} {define}\"{d}tbgui.c\" -o \"{d}tbgui.c.o\" ≥ \"{d}gui_sc.err\"", 900)   # SE/30: ~2-4 min per SC
         sh(link)
         err = sh(f"Catenate \"{d}gui_link.err\"")
         if '"qd"' not in err:
             break
         qd = True
     built = bool(sh(f"Exists \"{d}TBGui\"").strip()) and "Errors prevented" not in err
-    check("gui_build", built, {"qd_defined": qd, "err": (err if not built else "")[-200:]},
+    check("gui_build", built, {"qd_defined": qd, "libs": lib, "err": (err if not built else "")[-200:]},
           gui_build_s=round(time.monotonic() - t0, 1))
 
 

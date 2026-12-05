@@ -10,4 +10,4 @@
 | Host pointer path | cliclick (hub) | cliclick over ssh | cliclick over ssh | xdotool in container | none | none | none (no keyboard or mouse attached) | none |
 | Watchdogs | hang + dialog | hang + dialog | hang + dialog | hang + dialog + c2watch | none (hw row) | none | none | none |
 | Hub ports | 9000/9001 | 9010/9011 | 9020/9021 | 9030/9031 | 9090/9091 | 9090/9091 | 9040/9041 | 9060/9061 |
-| Daemon (run 1) | 0.8d66 | 0.8d64 | 0.8d53 | 0.8d64 | 0.8d66 | 0.8d66 | 0.8d66 (updated in run 3) | 0.8d53 (2026-11-28) |
+| Daemon (at measurement) | 0.8d66 | 0.8d64 | 0.8d53 | 0.8d64 | 0.8d66 | 0.8d66 | 0.8d66 (updated in run 3) | 0.8d53, updated to 0.8d66 after run 2 |

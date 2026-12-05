@@ -155,7 +155,7 @@ def build_rows(sh, tools, home, arch, check, metrics, nonce, sc_flags=""):
         if out.strip() and "NoDir" not in out:
             lib_dir, workaround = cand + "Libraries:", True
             break
-    clib = "{CLibraries}" if not workaround else lib_dir.replace("Libraries:Libraries:", "Libraries:CLibraries:")
+    clib = "{CLibraries}" if not workaround else "CLibraries:".join(lib_dir.rsplit("Libraries:", 1))   # the LAST one: "Interfaces&Libraries:" also matches
     if sc_flags:                                           # e.g. the SE/30's stale {CIncludes}: -i "<real path>"
         workaround = True
         metrics["sc_flags"] = sc_flags
