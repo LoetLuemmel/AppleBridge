@@ -525,7 +525,7 @@ Give EITHER `key` OR (`title` and `item`).""",
 
 Orchestrates the proven pieces: MSINSTALL (adopt the boot INIT's global patch, found by heap scan) -> MSDRIVE (arm the patch to return the target on the next MenuSelect) -> host cliclick a menu-bar title (so the front app calls MenuSelect; the patch returns the item with NO tracking loop, no journal, no window reorder, so no host crash) -> MSREAD (confirm the interception fired).
 
-Requirements & limits: the `ABMenuInit` boot extension must be installed and the guest rebooted (a trap patch is global ONLY when installed at startup; an app-installed one is process-local). `menu_id`/`item` are NUMERIC -- the target app's real menu id + 1-based item; resolving a foreign app's menu BY NAME needs reading its menu list and is not wired here. The host trigger uses `cliclick` + `osascript` with BasiliskII visible locally -- LOCAL Basilisk only.""",
+Requirements & limits: the `ABMenuInit` boot extension must be installed and the guest rebooted (a trap patch is global ONLY when installed at startup; an app-installed one is process-local). `menu_id`/`item` are NUMERIC -- the target app's real menu id + 1-based item; resolving a foreign app's menu BY NAME needs reading its menu list and is not wired here. The host trigger uses `cliclick` + `osascript` with BasiliskII visible locally; on real hardware (a `hw` row) the trigger is the daemon's synthetic menu-bar click instead.""",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -540,6 +540,11 @@ Requirements & limits: the `ABMenuInit` boot extension must be installed and the
                 "menu_x": {
                     "type": "integer",
                     "description": "Guest x of a menu-bar title to click as the trigger (default 45; any title works -- the armed patch returns the target regardless of where clicked)."
+                },
+                "trigger": {
+                    "type": "string",
+                    "enum": ["host", "synthetic"],
+                    "description": "How MenuSelect is provoked: host = cliclick on this Mac's emulator window (local Basilisk); synthetic = the daemon's CLICK in the menu bar (real hardware: no host pointer, and the armed patch needs none). A guest marked hw in guests.conf gets synthetic automatically."
                 }
             },
             "required": ["menu_id", "item"]
@@ -2227,7 +2232,7 @@ def mac_menu(key: str = None, modifiers=None, title: str = None,
                    {"menu_key": key, "modifiers": names or ["command"]})
 
 
-def mac_menu_front(menu_id: int, item: int, menu_x: int = 45) -> Dict[str, Any]:
+def mac_menu_front(menu_id: int, item: int, menu_x: int = 45, trigger: str = "host") -> Dict[str, Any]:
     """Drive the FRONT app's menu via the Route B global MenuSelect trap patch.
 
     This is the one path that reaches a *foreign* front application's shortcut-less
@@ -2267,34 +2272,46 @@ def mac_menu_front(menu_id: int, item: int, menu_x: int = 45) -> Dict[str, Any]:
                 "menu_id": mid, "item": it, "arm": arm.get("message")}
 
     trigger_error = None
-    try:
-        subprocess.run(["osascript", "-e",
-                        'tell application "BasiliskII" to activate'],
-                       capture_output=True, text=True, timeout=10)
-        time.sleep(0.6)
-        geo = subprocess.run(
-            ["osascript", "-e",
-             'tell application "System Events" to tell process "BasiliskII" '
-             'to get {position, size} of window 1'],
-            capture_output=True, text=True, timeout=10)
-        nums = [int(n.strip()) for n in geo.stdout.split(",")]
-        wx, wy = nums[0], nums[1]
-        hx, hy = wx + int(menu_x), wy + 28 + 9   # 28px title bar + menu-bar row
-        # press-HOLD a menu title (a quick click is missed); the armed patch
-        # short-circuits tracking so no starvation. Retry once if it misses.
+    if trigger == "synthetic":
+        # Real hardware (2026-12-05): no host pointer exists, but none is needed -- the armed patch returns the
+        # target WITHOUT the tracking loop, so the front app only has to CALL MenuSelect, and a mouse-down in the
+        # menu bar from the event queue makes it do that. On Basilisk this click was lost because the emulator
+        # rewrites the mouse position from the host pointer at once (2026-07-05); a real machine has no such writer.
         for _ in range(2):
-            subprocess.run(["cliclick", f"m:{hx},{hy}", "w:150",
-                            f"dd:{hx},{hy}", "w:130", f"du:{hx},{hy}"],
-                           capture_output=True, text=True, timeout=10)
-            time.sleep(0.4)
+            _inject(f"CLICK:{int(menu_x)}:10", {"x": int(menu_x), "y": 10})
+            time.sleep(1.0)
             mid_read = _parse_msread((_inject("MSREAD", {}).get("message")) or "")
             if mid_read.get("hits", 0) > before.get("hits", 0):
                 break
-    except FileNotFoundError:
-        trigger_error = ("cliclick/osascript not found on host -- Route B trigger "
-                         "is local-Basilisk only")
-    except Exception as e:  # geometry parse / subprocess failure
-        trigger_error = str(e)
+    else:
+        try:
+            subprocess.run(["osascript", "-e",
+                            'tell application "BasiliskII" to activate'],
+                           capture_output=True, text=True, timeout=10)
+            time.sleep(0.6)
+            geo = subprocess.run(
+                ["osascript", "-e",
+                 'tell application "System Events" to tell process "BasiliskII" '
+                 'to get {position, size} of window 1'],
+                capture_output=True, text=True, timeout=10)
+            nums = [int(n.strip()) for n in geo.stdout.split(",")]
+            wx, wy = nums[0], nums[1]
+            hx, hy = wx + int(menu_x), wy + 28 + 9   # 28px title bar + menu-bar row
+            # press-HOLD a menu title (a quick click is missed); the armed patch
+            # short-circuits tracking so no starvation. Retry once if it misses.
+            for _ in range(2):
+                subprocess.run(["cliclick", f"m:{hx},{hy}", "w:150",
+                                f"dd:{hx},{hy}", "w:130", f"du:{hx},{hy}"],
+                               capture_output=True, text=True, timeout=10)
+                time.sleep(0.4)
+                mid_read = _parse_msread((_inject("MSREAD", {}).get("message")) or "")
+                if mid_read.get("hits", 0) > before.get("hits", 0):
+                    break
+        except FileNotFoundError:
+            trigger_error = ("cliclick/osascript not found on host -- Route B trigger "
+                             "is local-Basilisk only")
+        except Exception as e:  # geometry parse / subprocess failure
+            trigger_error = str(e)
 
     after = _parse_msread((_inject("MSREAD", {}).get("message")) or "")
     fired = after.get("hits", 0) > before.get("hits", 0)
@@ -2307,6 +2324,7 @@ def mac_menu_front(menu_id: int, item: int, menu_x: int = 45) -> Dict[str, Any]:
         "hits": after.get("hits"),
         "last_result_hex": "%08X" % (after.get("lastRes") or 0),
         "adopted": adopt.get("message"),
+        "trigger": trigger,
         "trigger_error": trigger_error,
         "note": ("Route B front-app menu drive via the boot-INIT MenuSelect patch. "
                  "If fired is false: confirm the ABMenuInit extension is installed "
@@ -3412,6 +3430,9 @@ def call_tool(name: str, arguments: Dict[str, Any]) -> Any:
             return {"success": False, "error": err}
         # Per call, not per server: the guest named here decides whether this Mac's own screen and mouse are its.
         port, remote, ssh = row.ctrl_port, not row.local, row.ssh
+    if name == "mac_menu_front" and row is not None and row.hardware:
+        arguments["trigger"] = "synthetic"        # no emulator window to click; the daemon's click suffices
+        remote = False                            # nothing runs on a host: it is daemon verbs only
     refusal = _restart_policy_refusal(name, row, arguments)
     if refusal:
         return refusal

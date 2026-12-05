@@ -117,6 +117,12 @@ One crash occurred: a **System bomb, ID 3 (illegal instruction)**, at about 10:0
 
 ![PowerBook Duo 230 in its dock, through the bridge (run 3): the daemon's Verbose console shows the MacTCP connection to the hub and the battery's own commands.](/images/testbed-2026-12-duo.jpg)
 
+### 5.5 Menus without a pointer on real hardware (follow-up, 10:40–10:50)
+
+The 6A for *menus by pointer* on the three real machines reads as a hardware limit. It is not. A pull-down menu runs a tracking loop that polls the mouse hardware, so a click posted to the event queue opens nothing; on the emulators the hub moves the emulated mouse instead, and real machines have no such pointer. But the bridge already contains a way round the tracking loop: *Route B*, a boot extension (`ABMenuInit`, 134 bytes) that patches `MenuSelect` system-wide. Armed by the daemon, the patch returns a chosen menu and item at once, without tracking, so the application only has to *call* `MenuSelect`. Until now the call was provoked by a host-pointer click on the emulator's window. On a real Mac, a mouse-down in the menu bar from the event queue is enough, and nothing rewrites the mouse position afterwards as the emulator does.
+
+Measured on the SE/30 with the extension installed: the daemon's synthetic click in the menu bar triggered the patch every time, and `TBGui` executed the injected **Test → Ping** (its log: `MENU 131 2`, `PING`). Menus of an ordinary application are therefore reachable on real hardware without any pointer. The **Finder** is the exception: it received its Apple menu's **About** (menu 1251, item 1, read from its `fmnu` resources) and **Edit → Show Clipboard** (1253, 9) correctly three times and executed neither. The July proof of Route B on the Finder had counted calls, not executed commands. Why the Finder ignores the result is open (defect 11); the grade stays at 6A until the About box opens this way.
+
 ## 6. Defects and open questions
 
 1. **68K `Link` of an MPW tool takes 32–42 s on every Basilisk II guest** while `SC` takes 2–11 s; on the G4 the same link takes 0.46 s. Re-measured on `dev2019` with and without stderr redirection (36.1 s / 35.5 s, status 0). The GUI application links in 5.8 s on the same guest against `Interface.o`, `MacRuntime.o` and `StdCLib.o`; the tool link differs by `IntEnv.o`, which is therefore the first suspect.
@@ -129,9 +135,11 @@ One crash occurred: a **System bomb, ID 3 (illegal instruction)**, at about 10:0
 8. **No host pointer on the G4** (natively or under Classic), so menus, Standard File dialogs and modal dialogs there are reachable only by keyboard equivalents or the operator. A pointer path for real hardware (an ADB/USB input device driven by the host, or the journaling driver extended to foreign processes) is an open design question.
 9. **The Duo's full-frame capture is intermittent** (two of three runs), while region capture is reliable. Whether this is the 32-bit framebuffer address on the Duo Dock or memory pressure in the 1,000 K partition is open.
 10. **SE/30: System bomb (ID 3) when the Apple menu was used during an `SC` compile** (daemon 0.8d53). Not reproduced. Memory is an unlikely cause: the daemon runs at its built-in 12 MB (this daemon was never sized down by the installer, and on a 32 MB machine it need not be), and 9.8 MB were still free. The daemon's interplay with the menu tracking loop under load remains the open question; the test is worth repeating on 0.8d66.
+11. **The Finder does not act on a menu result injected by Route B**, while an ordinary application does (section 5.5). Its in-bar menu IDs, read from the live menu list, are the first thing to check. Each trigger also produced two `MenuSelect` calls, which is not explained.
 
 ## 7. Changelog
 
 - **2026-12-05, run 1:** `dev2019`, `mbp2013`, `claudia`, `odroid-c2`, `g4`, `g4-classic` measured and graded, including the interactive tier (About This Computer by real-pointer menu, the TBGui application built and driven on each guest). `se30` and `duo` pending at the time.
 - **2026-12-05, run 3:** `duo` (PowerBook Duo 230 in its dock) measured and graded; its daemon updated to 0.8d66 over the bridge first. The build rows are absent on this machine (a command-tier ToolServer), so the GUI rows used a `TBGui` built on `dev2019`. The harness now quotes every guest path (a volume name with spaces, `Duo 120 MB`, broke the first attempt).
 - **2026-12-05, run 2:** `se30` measured and graded with daemon 0.8d53 (16/16, the build with path workarounds, the GUI tier built on the machine), then updated to 0.8d66. A System bomb during an `SC` compile, triggered by a menu choice at the machine, is recorded as defect 10. All eight columns are now measured.
+- **2026-12-05, follow-up:** Route B on the SE/30 without a host pointer (section 5.5): an application's menu reached, the Finder's not yet.

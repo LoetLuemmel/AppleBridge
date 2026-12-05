@@ -60,7 +60,9 @@ RULES = {
               "this one has no compiler; 6A: no compiler and not installed; 6D: any fails; - not run",
     "keyboard": "1: typed text arrives in TextEdit and Cmd-M fires its menu item; 6D: either fails",
     "menus": "real pointer press-drag-release: Finder Apple menu -> About, and TBGui Test -> Ping: 1: both; "
-             "3: one; 6A: no host pointer path (menus, Standard File and modal dialogs unreachable); 6D: fails",
+             "3: one; 6A: no host pointer path (menus, Standard File and modal dialogs unreachable this way; on a real "
+             "Mac a gap in the bridge, not the machine: Route B chose a TBGui menu on the SE/30 without any pointer, "
+             "2026-12-05, but the Finder does not act on it yet); 6D: fails",
     "mouse": "1: synthetic click, real click and real move all land within 3 px; 3: synthetic click only "
              "(no host pointer path); 6D: a click misses",
     "clipboard": "1: set + get round trip; 6D: fails",
@@ -166,7 +168,7 @@ def grade(guest, run, life, gui=None):
     else:
         g["keyboard"] = (1 if ok(app, "gui_typing", "gui_menu_key") and ok(r, "key") else "6D", "typing + Cmd-M")
     if not pointer:
-        g["menus"] = ("6A", "no host pointer path")
+        g["menus"] = ("6A", "no host pointer path (Route B: see the rule)")
     elif not app and not about:
         g["menus"] = ("-", "not run")
     else:
