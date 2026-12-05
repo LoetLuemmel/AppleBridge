@@ -365,7 +365,8 @@ ROUTED_VERBS = ("PING", "STATUS-via-mac_status", "DISKINFO", "LISTDIR", "MONITOR
                 "PROCLIST", "SCREENSHOT", "NBPLOOK", "AFPMOUNT", "AFPUNMOUNT",
                 "CLIPGET", "CLIPSET", "LAUNCH:", "QUIT:", "KEY:", "TYPE:",
                 "CLICK:", "REBOOT", "SHUTDOWN", "SWAPSELF", "QUITDAEMON",
-                "DELETE:", "MKDIR:", "TREE:", "TREE/", "NOTIFY:")
+                "DELETE:", "MKDIR:", "TREE:", "TREE/", "NOTIFY:",
+                "PTRPLAY:", "PTRSTAT", "PTRSTOP")
 
 
 def looks_like_verb(cmd):
@@ -2828,6 +2829,8 @@ def run_control_server(server):
                           or cmd.startswith("JSF:") or cmd.startswith("MENU:")
                           or cmd == "MSINSTALL" or cmd == "MSREAD" or cmd == "MSUNINSTALL"
                           or cmd.startswith("MSDRIVE:")
+                          # 0.8d67: the virtual mouse (gesture player on the REAL pointer)
+                          or cmd.startswith("PTRPLAY:") or cmd == "PTRSTAT" or cmd == "PTRSTOP"
                           or cmd == "CPINSTALL" or cmd == "CPARM" or cmd == "CPDISARM"
                           or cmd == "CPREAD" or cmd == "CPUNINSTALL"
                           or cmd == "CPJINSTALL" or cmd == "CPJUNINSTALL"

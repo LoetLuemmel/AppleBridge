@@ -1,4 +1,5 @@
-;  ptrtask.a - the gesture player of the virtual mouse for real Macs (prototype, 2026-12-05)
+;  ptrtask.a - the gesture player of the virtual mouse for real Macs (2026-12-05). Linked into the daemon
+;  (PTRPLAY/PTRSTAT/PTRSTOP, 0.8d67) and into the ptrplay MPW tool (mac/journal/ptrplay.c).
 ;
 ;  A VBL task that plays a script of pointer steps, one step per tick, by writing what the mouse driver writes:
 ;  MTemp/RawMouse + CrsrNew=CrsrCouple for the position, MBState for the button, and a PostEvent(mouseDown /

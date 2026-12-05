@@ -2901,3 +2901,20 @@ into ResEdit 2.1.1 on dev2019 — found that only half of it worked:
   still open.
 * `home`/`end` in a classic TextEdit field insert a control character (a box), not a
   caret move — the Standard File name field showed `AX□b` after `end`.
+
+## 2026-12-05 — the virtual mouse (0.8d67): a held button silences the bridge
+
+* **While the virtual mouse holds the button, the daemon answers nothing.** A press on the
+  desktop puts the Finder into its selection loop, which polls `StillDown` and never calls
+  `WaitNextEvent`; on a cooperative system that holds every other process, the daemon
+  included. Measured on the G4: a 3-second hold timed exactly right (the player runs at
+  interrupt level), but the `PTRSTAT` sent during it came back only after the release, and a
+  "finished early" reading was that late answer. Consequences: `PTRSTOP` cannot cut a held
+  press short, and `mac_pointer` refuses holds over 10 s. If a status reply looks like the
+  gesture ended too soon, check how long the reply took.
+* **On Basilisk II the gesture runs on emulated ticks**, which outrun the wall clock when the
+  guest is idle (a 120-tick hold ended in 0.25 s on dev2019). The application sees the same
+  clock, so the gesture is right *for it*; time holds on real hardware.
+* **Check which application is in front before a Cmd-W.** In the G4 repetition run one round
+  found Bridge Status in front (the operator had clicked it), and the Cmd-W meant for the About
+  window closed Bridge Status instead.
