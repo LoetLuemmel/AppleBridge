@@ -121,6 +121,25 @@ class GuiRows(unittest.TestCase):
         self.assertEqual(g["mouse"][0], 3)
         self.assertEqual(g["guiapp"][0], 1)
 
+    def test_virtual_mouse_reaches_the_finder_menu_on_real_hardware(self):
+        """SE/30, Duo, G4, 2026-12-05: no host pointer, but mac_pointer (0.8d67) opened and closed About."""
+        gui = self.gui("gui_menu_pointer", "gui_click_pointer", "gui_mouse_move")
+        gui["about"]["pointer"] = "virtual mouse (mac_pointer, daemon 0.8d67)"
+        g = grade.grade("se30", run("se30"), life(), gui)
+        self.assertEqual(g["menus"][0], 3)
+        self.assertIn("virtual mouse", g["menus"][1])
+        self.assertEqual(g["mouse"][0], 3)                       # the app's pointer checks were not run that way
+        gui["about"]["pointer"] = "the operator"                 # anything else is still no pointer path
+        self.assertEqual(grade.grade("se30", run("se30"), life(), gui)["menus"][0], "6A")
+
+    def test_virtual_mouse_full_app_pass_is_1(self):
+        """Duo, 2026-12-05: TBGui Test > Ping, a real click and a move all by mac_pointer, plus About."""
+        gui = self.gui()
+        gui["app"]["gui_menu_pointer"]["evidence"] = "real pointer: Test > Ping (virtual mouse)"
+        gui["about"]["pointer"] = "virtual mouse (mac_pointer, daemon 0.8d67)"
+        g = grade.grade("duo", run("duo"), life(), gui)
+        self.assertEqual((g["menus"][0], g["mouse"][0]), (1, 1))
+
     def test_include_path_workaround_is_3(self):
         """The SE/30's ToolServer answers a {CIncludes} that does not exist; a build that needs -i is a workaround."""
         gui = self.gui()
