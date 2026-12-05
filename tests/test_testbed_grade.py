@@ -127,6 +127,22 @@ class GuiRows(unittest.TestCase):
         gui["sc_flags"] = '-i "Hard Disk 2048:MPW:Interfaces&Libraries:Interfaces:CIncludes:"'
         self.assertEqual(grade.grade("se30", run("se30"), life(), gui)["guiapp"][0], 3)
 
+    def test_no_compiler_is_absent_and_a_prebuilt_app_is_3(self):
+        """PowerBook Duo, 2026-12-05: its ToolServer has no SC. The build rows are absent, not defective; TBGui built
+        on dev2019 and installed still measures the GUI rows, graded as a workaround."""
+        r = run("duo", build68k_absent=True)
+        r["results"]["build68k"] = {"ok": False, "evidence": "no SC"}
+        g = grade.grade("duo", r, life())
+        self.assertEqual(g["build68k"][0], "6A")
+        self.assertEqual(g["guiapp"][0], "-")
+        gui = self.gui("gui_menu_pointer", "gui_click_pointer", "gui_mouse_move")
+        gui["gui_prebuilt"] = True
+        g = grade.grade("duo", r, life(), gui)
+        self.assertEqual(g["guiapp"][0], 3)
+        self.assertEqual(g["keyboard"][0], 1)
+        gui = {"app": {"gui_build": {"ok": False, "evidence": ""}}, "about": None, "gui_absent": True}
+        self.assertEqual(grade.grade("duo", r, life(), gui)["guiapp"][0], "6A")
+
     def test_a_missed_real_click_is_a_defect(self):
         g = grade.grade("claudia", run("claudia"), life(), self.gui("gui_click_pointer"))
         self.assertEqual(g["mouse"][0], "6D")

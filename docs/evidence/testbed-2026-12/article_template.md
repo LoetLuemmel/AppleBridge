@@ -2,7 +2,7 @@ AppleBridge is exercised on a deliberately heterogeneous test bed: three Intel M
 
 ## 1. Scope and method
 
-**Configurations.** Run 1 (2026-12-05, 08:39–09:12 CET) covered six configurations reachable through the hub: `dev2019`, `mbp2013`, `claudia`, `odroid-c2`, the G4 booted natively into Mac OS 9.2.2 (`g4`), and the same G4 running Mac OS 9.2.2 as the Classic environment of Mac OS X 10.4 (`g4-classic`). The SE/30 and the PowerBook Duo 230 cannot be measured in the same run: both are physical machines whose power, display and input depend on an operator at the desk, the Duo has no keyboard or mouse attached, and both speak MacTCP rather than Open Transport. They receive individual sessions (run 2: SE/30, run 3: Duo). Their columns are marked *pending*; what is known about them is stated in section 5 as *documented, not re-measured*.
+**Configurations.** Run 3 (09:39–09:50) added the PowerBook Duo 230; the SE/30 follows in run 2. Run 1 (2026-12-05, 08:39–09:12 CET) covered six configurations reachable through the hub: `dev2019`, `mbp2013`, `claudia`, `odroid-c2`, the G4 booted natively into Mac OS 9.2.2 (`g4`), and the same G4 running Mac OS 9.2.2 as the Classic environment of Mac OS X 10.4 (`g4-classic`). The SE/30 and the PowerBook Duo 230 cannot be measured in the same run: both are physical machines whose power, display and input depend on an operator at the desk, the Duo has no keyboard or mouse attached, and both speak MacTCP rather than Open Transport. They receive individual sessions (run 2: SE/30, run 3: Duo). Their columns are marked *pending*; what is known about them is stated in section 5 as *documented, not re-measured*.
 
 **Battery.** `host/tools/testbed/battery.py` runs, per guest and through the bridge only:
 
@@ -78,6 +78,8 @@ AppleBridge is exercised on a deliberately heterogeneous test bed: three Intel M
 
 ![The same G4 under Classic after a Classic restart: the bridge is connected (Verbose console), while a Mac OS X keychain dialog asks to unlock PitKeychain for the AppleShare server ApfelNetz.](/images/testbed-2026-12-g4-classic-keychain-after-restart.jpg)
 
+**duo** (PowerBook Duo 230 in its Duo Dock, System 7.1, MacTCP; run 3). Everything the daemon does by itself works: status, listings, fork-aware transfer, clipboard, keyboard input and synthetic clicks, and a restart that comes back unaided in 121 s. Its gaps are the machine's: a command-tier ToolServer with no compiler (the build rows are absent), MacTCP throughput about a tenth of the emulators', no AppleTalk answering, no host pointer, and a full-frame capture that fails intermittently while regions are reliable. It is the configuration for testing what runs on real 68030 hardware, not for building it.
+
 ## 5. Structural differences
 
 ### 5.1 odroid-c2: a different host network stack
@@ -100,14 +102,16 @@ The G4 is a hardware row of the guest table: the hub runs its host server, but t
 
 The three Intel guests are functionally interchangeable; what separates them is their environment. `etherhelper` with MACNAT forces fixed guest addresses, and each host must be reachable over ssh for the boot shepherd, the hang watchdog and framebuffer capture. The two failures on these machines in run 1 were both of that kind: an operator's mouse moving during `mbp2013`'s unattended AppleShare login (the password was typed, the focus was elsewhere), and `claudia`'s host changing address.
 
-### 5.4 SE/30 and PowerBook Duo 230: MacTCP and no peripherals (documented, not re-measured)
+### 5.4 PowerBook Duo 230 (run 3) and SE/30 (pending): MacTCP, no host observation
 
-Both are real 68030 machines on MacTCP rather than Open Transport, both run a German System 7, and neither offers a host-side observation path; everything goes through the daemon.
+Both are real 68030 machines on MacTCP rather than Open Transport, both run a German System 7, and neither offers a host-side observation path; everything goes through the daemon. They share one keyboard, mouse and monitor with the G4, which is why each needs its own session.
 
-- **SE/30** (`se30`, ports 9060/9061): 16 MHz 68030, 32 MB, System 7.5.0 German, MacTCP 2.0.4 over an Asanté PDS Ethernet card, and an RS-422 serial transport as an alternative. Its 512×342 1-bit display makes screenshots small. It carries a full MPW/ToolServer build tree, but ToolServer's `{CIncludes}` points at a non-existent folder, so headers must be given explicitly. Daemon 0.8d53 as of 2026-11-28.
-- **PowerBook Duo 230** (`duo`, ports 9040/9041): German System 7 (7.1 according to the 2026-12-01 notes, 7.5 according to `COMPATIBILITY.md`; run 3 will settle it), MacTCP, no keyboard or mouse attached. A full-frame screenshot fails; two half-height regions work. Synthetic clicks reached a modal alert's button, contrary to the general rule. AppleTalk moved from LocalTalk to EtherTalk on 2026-12-01.
+- **PowerBook Duo 230** (`duo`, ports 9040/9041), measured 2026-12-05 09:39–09:50 in its Duo Dock, driving an external 1152×870 colour monitor. System 7.1 German, MacTCP. It arrived with an older daemon and was brought to 0.8d66 by the bridge's own self-update (`SWAPSELF`), which carried the installer's 1,000 K memory setting over; the restart that activated it came back in 121 s without help (the link only dropped after 79 s, which is how long a PowerBook takes to shut down). Its ToolServer is a **command tier only**: no `SC`, no `Link`. The build rows are therefore *absent* (6A), not defective, and the GUI rows were measured with the same `TBGui` built on `dev2019` and installed through the bridge (graded 3, a workaround). Typing, the Cmd-key menu, the synthetic click and Quit all passed. Throughput over MacTCP is 73 KB/s up and 54 KB/s down, about a tenth of the Open Transport guests. The full-frame screenshot (≈ 290 KB on the wire, 4.9 s) succeeded in two runs and failed in the third, which the daemon itself records as `lasterr=screenshot2`; region capture works throughout. No NBP entities answered, so AppleTalk is graded absent in this configuration.
+- **SE/30** (`se30`, ports 9060/9061), *documented, not yet re-measured*: 16 MHz 68030, 32 MB, System 7.5.0 German, MacTCP 2.0.4 over an Asanté PDS Ethernet card, and an RS-422 serial transport as an alternative. Its 512×342 1-bit display makes screenshots small. It carries a full MPW/ToolServer build tree, but ToolServer's `{CIncludes}` points at a non-existent folder, so headers must be given explicitly (the battery's `--sc-flags`, graded as a workaround). Daemon 0.8d53 as of 2026-11-28.
 
-What run 2 and 3 will add: the same battery (with the build rows where ToolServer is present), the MacTCP throughput figures against the Open Transport ones above, and the restart behaviour without any host-side watchdog.
+What run 2 will add: the same battery for the SE/30 with its build rows, and its restart behaviour without any host-side watchdog.
+
+![PowerBook Duo 230 in its dock, through the bridge (run 3): the daemon's Verbose console shows the MacTCP connection to the hub and the battery's own commands.](/images/testbed-2026-12-duo.jpg)
 
 ## 6. Defects and open questions
 
@@ -116,11 +120,13 @@ What run 2 and 3 will add: the same battery (with the build rows where ToolServe
 3. **C2 cold boot after `SHUTDOWN` hung twice in succession**, and the watchdog's container restart did not cure it (section 5.1).
 4. **A guest host that changes address is not detected.** The bridge stays green because the guest dials out; only the host-side tools fail, silently. `bridge_doctor` or `install_guests.py` should check ssh reachability of every non-hardware row.
 5. **Classic:** AppleTalk inactive; a Mac OS X keychain modal after a Classic restart; full-frame capture 6.7× slower than native.
-6. **Daemon version skew** across the test bed (0.8d53, 0.8d64, 0.8d66).
+6. **Daemon version skew** across the test bed (0.8d53, 0.8d64, 0.8d66). The Duo was brought to 0.8d66 over the bridge in run 3; the others are still to follow.
 7. **The hub's Thunderbolt Ethernet adapter failed during the run** (08:55). It is the NIC that `etherhelper` drives for `dev2019` (`en8`); the guest's link dropped until the operator restored the adapter, after which the guest restarted and the shepherd brought it up. After run 1 the operator took `dev2019` down to protect the port; whether the adapter or the emulator's raw-packet path is at fault is open.
 8. **No host pointer on the G4** (natively or under Classic), so menus, Standard File dialogs and modal dialogs there are reachable only by keyboard equivalents or the operator. A pointer path for real hardware (an ADB/USB input device driven by the host, or the journaling driver extended to foreign processes) is an open design question.
+9. **The Duo's full-frame capture is intermittent** (two of three runs), while region capture is reliable. Whether this is the 32-bit framebuffer address on the Duo Dock or memory pressure in the 1,000 K partition is open.
 
 ## 7. Changelog
 
-- **2026-12-05, run 1:** `dev2019`, `mbp2013`, `claudia`, `odroid-c2`, `g4`, `g4-classic` measured and graded, including the interactive tier (About This Computer by real-pointer menu, the TBGui application built and driven on each guest). `se30` and `duo` pending.
-- Run 2 (SE/30) and run 3 (Duo) will replace their columns and be listed here.
+- **2026-12-05, run 1:** `dev2019`, `mbp2013`, `claudia`, `odroid-c2`, `g4`, `g4-classic` measured and graded, including the interactive tier (About This Computer by real-pointer menu, the TBGui application built and driven on each guest). `se30` and `duo` pending at the time.
+- **2026-12-05, run 3:** `duo` (PowerBook Duo 230 in its dock) measured and graded; its daemon updated to 0.8d66 over the bridge first. The build rows are absent on this machine (a command-tier ToolServer), so the GUI rows used a `TBGui` built on `dev2019`. The harness now quotes every guest path (a volume name with spaces, `Duo 120 MB`, broke the first attempt).
+- Run 2 (SE/30) will replace its column and be listed here.

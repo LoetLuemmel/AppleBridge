@@ -133,10 +133,15 @@ def run(guest, volume, home, arch, outdir, skip_build=False, label=None, sc_flag
 
 def build_rows(sh, tools, home, arch, check, metrics, nonce, sc_flags=""):
     d = f"{home}testbed:"
-    sh(f"NewFolder {d}")
+    sh(f"NewFolder \"{d}\"")
     w = tools.mac_write_file(f"{d}tb.c", TOOL_SRC.replace("\n", "\r"))
     if not w.get("success"):
         check("build68k", False, {"stage": "write", "err": w.get("error")})
+        return
+
+    # A command-tier-only ToolServer (the Duo, 2026-12-05) has no compiler at all: that is an absence, not a defect.
+    if not sh("Which SC")[0].strip():
+        check("build68k", False, {"absent": "no SC on this ToolServer (command tier only)"}, build68k_absent=True)
         return
 
     # 68K: SC + Link of an MPW tool. {Libraries} first; the LIBS fallback counts as a workaround.
@@ -154,48 +159,48 @@ def build_rows(sh, tools, home, arch, check, metrics, nonce, sc_flags=""):
     if sc_flags:                                           # e.g. the SE/30's stale {CIncludes}: -i "<real path>"
         workaround = True
         metrics["sc_flags"] = sc_flags
-    sh(f"Delete -i {d}tb.c.o {d}tbtool")
-    (_, _), t_sc = timed(sh, f"SC {sc_flags} {d}tb.c -o {d}tb.c.o ≥ {d}sc.err", 300)
-    ok_o = (sh(f"Exists {d}tb.c.o")[0].strip() != "")
-    link = (f"Link -o {d}tbtool -t MPST -c 'MPS ' {d}tb.c.o \"{clib}StdCLib.o\" \"{lib_dir}IntEnv.o\" "
-            f"\"{lib_dir}Interface.o\" \"{lib_dir}MacRuntime.o\" ≥ {d}link.err") if lib_dir else None
+    sh(f"Delete -i \"{d}tb.c.o\" \"{d}tbtool\"")
+    (_, _), t_sc = timed(sh, f"SC {sc_flags} \"{d}tb.c\" -o \"{d}tb.c.o\" ≥ \"{d}sc.err\"", 300)
+    ok_o = (sh(f"Exists \"{d}tb.c.o\"")[0].strip() != "")
+    link = (f"Link -o \"{d}tbtool\" -t MPST -c 'MPS ' \"{d}tb.c.o\" \"{clib}StdCLib.o\" \"{lib_dir}IntEnv.o\" "
+            f"\"{lib_dir}Interface.o\" \"{lib_dir}MacRuntime.o\" ≥ \"{d}link.err\"") if lib_dir else None
     t_link, ran = None, ""
     if ok_o and link:
         (_, _), t_link = timed(sh, link, 300)
-        if sh(f"Exists {d}tbtool")[0].strip():
-            ran = sh(f"{d}tbtool {nonce}", 60)[0]
-    err = "" if ok_o else sh(f"Catenate {d}sc.err")[0][-300:]
+        if sh(f"Exists \"{d}tbtool\"")[0].strip():
+            ran = sh(f"\"{d}tbtool\" {nonce}", 60)[0]
+    err = "" if ok_o else sh(f"Catenate \"{d}sc.err\"")[0][-300:]
     if ok_o and not ran:
-        err = sh(f"Catenate {d}link.err")[0][-300:]
+        err = sh(f"Catenate \"{d}link.err\"")[0][-300:]
     ok68 = f"TBPROBE {nonce} 500500" in ran
     check("build68k", ok68, {"libs": lib_dir, "workaround": workaround, "obj": ok_o, "out": ran.strip()[:80],
                              "err": err}, sc_s=t_sc, link68k_s=t_link, build68k_workaround=workaround)
     if ok_o:                                               # benchmark: the same compile five times
         t0 = time.monotonic()
         for _ in range(5):
-            sh(f"SC {sc_flags} {d}tb.c -o {d}tb.c.o ≥ {d}sc.err", 300)
+            sh(f"SC {sc_flags} \"{d}tb.c\" -o \"{d}tb.c.o\" ≥ \"{d}sc.err\"", 300)
         metrics["sc5_s"] = round(time.monotonic() - t0, 2)
 
     if arch != "ppc":
         return
-    sh(f"Delete -i {d}tb.c.x {d}tbppc")
-    (_, _), t_mrc = timed(sh, f"MrC {d}tb.c -o {d}tb.c.x ≥ {d}mrc.err", 300)
-    ok_x = sh(f"Exists {d}tb.c.x")[0].strip() != ""
-    ppclink = (f"PPCLink -o {d}tbppc -t MPST -c 'MPS ' {d}tb.c.x \"{{SharedLibraries}}InterfaceLib\" "
+    sh(f"Delete -i \"{d}tb.c.x\" \"{d}tbppc\"")
+    (_, _), t_mrc = timed(sh, f"MrC \"{d}tb.c\" -o \"{d}tb.c.x\" ≥ \"{d}mrc.err\"", 300)
+    ok_x = sh(f"Exists \"{d}tb.c.x\"")[0].strip() != ""
+    ppclink = (f"PPCLink -o \"{d}tbppc\" -t MPST -c 'MPS ' \"{d}tb.c.x\" \"{{SharedLibraries}}InterfaceLib\" "
                f"\"{{SharedLibraries}}StdCLib\" \"{{PPCLibraries}}StdCRuntime.o\" \"{{PPCLibraries}}PPCCRuntime.o\" "
-               f"\"{{PPCLibraries}}PPCToolLibs.o\" ≥ {d}ppclink.err")
+               f"\"{{PPCLibraries}}PPCToolLibs.o\" ≥ \"{d}ppclink.err\"")
     t_pl, ran = None, ""
     if ok_x:
         (_, _), t_pl = timed(sh, ppclink, 300)
-        if sh(f"Exists {d}tbppc")[0].strip():
-            ran = sh(f"{d}tbppc {nonce}", 60)[0]
-    err = sh(f"Catenate {d}mrc.err")[0][-300:] if not ok_x else ("" if ran else sh(f"Catenate {d}ppclink.err")[0][-300:])
+        if sh(f"Exists \"{d}tbppc\"")[0].strip():
+            ran = sh(f"\"{d}tbppc\" {nonce}", 60)[0]
+    err = sh(f"Catenate \"{d}mrc.err\"")[0][-300:] if not ok_x else ("" if ran else sh(f"Catenate \"{d}ppclink.err\"")[0][-300:])
     check("buildppc", f"TBPROBE {nonce} 500500" in ran, {"obj": ok_x, "out": ran.strip()[:80], "err": err},
           mrc_s=t_mrc, ppclink_s=t_pl)
     if ok_x:
         t0 = time.monotonic()
         for _ in range(5):
-            sh(f"MrC {d}tb.c -o {d}tb.c.x ≥ {d}mrc.err", 300)
+            sh(f"MrC \"{d}tb.c\" -o \"{d}tb.c.x\" ≥ \"{d}mrc.err\"", 300)
         metrics["mrc5_s"] = round(time.monotonic() - t0, 2)
 
 

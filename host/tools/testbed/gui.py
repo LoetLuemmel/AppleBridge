@@ -79,7 +79,7 @@ PING_ITEM = (150, 44)    # its second item, "Ping"
 WIN = (40, 60)           # TBGui's window content origin, global
 
 
-def app_test(g, tools, home, check, sc_flags=""):
+def app_test(g, tools, home, check, sc_flags="", prebuilt=None):
     """Build TBGui on the guest, launch it, drive it, read its log. Fills check(name, ok, evidence)."""
     d = f"{home}testbed:"
     nonce = os.urandom(3).hex()
@@ -88,24 +88,45 @@ def app_test(g, tools, home, check, sc_flags=""):
         o = tools.mpw_execute(c, timeout=t).get("output") or ""
         return "" if o == "(no output)" else o
 
+    if prebuilt:                                           # a machine without a compiler: install a TBGui built elsewhere
+        sh(f"NewFolder \"{d}\"")
+        sh(f"Delete -i \"{d}TBGui\" \"{d}TBGui.log\"")
+        p = tools.mac_put_file(prebuilt, f"{d}TBGui", type="APPL", creator="TBgu")
+        check("gui_build", p.get("success"), {"prebuilt": os.path.basename(prebuilt), "err": p.get("error")},
+              gui_prebuilt=True)
+        if not p.get("success"):
+            return
+    elif not sh("Which SC").strip():
+        check("gui_build", False, {"absent": "no SC on this ToolServer (command tier only)"}, gui_absent=True)
+        return
+    else:
+        build_app(sh, tools, d, sc_flags, check)
+        if not bool(sh(f"Exists \"{d}TBGui\"").strip()):
+            return
+    run_app(g, tools, d, check)
+
+
+def build_app(sh, tools, d, sc_flags, check):
     src = open(os.path.join(HERE, "tbgui.c")).read().replace("\n", "\r")
     tools.mac_write_file(f"{d}tbgui.c", src)
-    link = (f"Link -model far -o {d}TBGui -t APPL -c 'TBgu' {d}tbgui.c.o \"{{Libraries}}Interface.o\" "
-            f"\"{{Libraries}}MacRuntime.o\" \"{{CLibraries}}StdCLib.o\" ≥ {d}gui_link.err")
+    link = (f"Link -model far -o \"{d}TBGui\" -t APPL -c 'TBgu' \"{d}tbgui.c.o\" \"{{Libraries}}Interface.o\" "
+            f"\"{{Libraries}}MacRuntime.o\" \"{{CLibraries}}StdCLib.o\" ≥ \"{d}gui_link.err\"")
     t0, qd = time.monotonic(), False
     for define in ("", "-d TB_DEFINE_QD "):
-        sh(f"Delete -i {d}tbgui.c.o {d}TBGui {d}TBGui.log")
-        sh(f"SC {sc_flags} {define}{d}tbgui.c -o {d}tbgui.c.o ≥ {d}gui_sc.err")
+        sh(f"Delete -i \"{d}tbgui.c.o\" \"{d}TBGui\" \"{d}TBGui.log\"")
+        sh(f"SC {sc_flags} {define}\"{d}tbgui.c\" -o \"{d}tbgui.c.o\" ≥ \"{d}gui_sc.err\"")
         sh(link)
-        err = sh(f"Catenate {d}gui_link.err")
+        err = sh(f"Catenate \"{d}gui_link.err\"")
         if '"qd"' not in err:
             break
         qd = True
-    built = bool(sh(f"Exists {d}TBGui").strip()) and "Errors prevented" not in err
+    built = bool(sh(f"Exists \"{d}TBGui\"").strip()) and "Errors prevented" not in err
     check("gui_build", built, {"qd_defined": qd, "err": (err if not built else "")[-200:]},
           gui_build_s=round(time.monotonic() - t0, 1))
-    if not built:
-        return
+
+
+def run_app(g, tools, d, check):
+    nonce = os.urandom(3).hex()
     la = tools.launch_app(f"{d}TBGui")
     time.sleep(3)
 
@@ -169,7 +190,7 @@ def app_test(g, tools, home, check, sc_flags=""):
     check("gui_quit", "QUIT" in log() and not running(), log().splitlines()[-2:])
 
 
-def run(guest, outdir, label=None, home=None, about=True, app=True, sc_flags=""):
+def run(guest, outdir, label=None, home=None, about=True, app=True, sc_flags="", prebuilt=None):
     import guests as gt
     g = gt.by_name(gt.load(), guest)
     os.environ["APPLEBRIDGE_CTRL_PORT"] = str(g.ctrl_port)
@@ -191,7 +212,7 @@ def run(guest, outdir, label=None, home=None, about=True, app=True, sc_flags="")
             checks[name] = {"ok": bool(ok), "evidence": str(ev)[:200]}
             res.update(m)
             print(f"{'PASS' if ok else 'FAIL'}  {name:20s} {str(ev)[:120]!r}", flush=True)
-        app_test(g, tools, home, check, sc_flags)
+        app_test(g, tools, home, check, sc_flags, prebuilt)
         if sc_flags:
             res["sc_flags"] = sc_flags
         res["app"] = checks
@@ -235,6 +256,7 @@ if __name__ == "__main__":
     ap.add_argument("--no-about", action="store_true")
     ap.add_argument("--no-app", action="store_true")
     ap.add_argument("--sc-flags", default="", help="extra SC flags (see battery.py)")
+    ap.add_argument("--prebuilt", help="host MacBinary of a TBGui built on another guest, for a machine without SC")
     ap.add_argument("--outdir", default=os.path.join(REPO, "docs", "evidence", "testbed-2026-12"))
     a = ap.parse_args()
-    run(a.guest, a.outdir, a.label, a.home, not a.no_about, not a.no_app, a.sc_flags)
+    run(a.guest, a.outdir, a.label, a.home, not a.no_about, not a.no_app, a.sc_flags, a.prebuilt)

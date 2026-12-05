@@ -50,12 +50,14 @@ RULES = {
                  "need > 10 s; 3 if the restart needed the operator",
     "observe": "1: STAT, DISKINFO, PROCLIST, LOG, MONITOR all pass; each failure costs 2",
     "command": "1: Echo nonce < 0.3 s; 2: slower; 6D: fails",
-    "build68k": "1: builds and runs, Link <= 5 s; 2: Link <= 60 s; 3: needed the library-path workaround; 6D: fails",
+    "build68k": "1: builds and runs, Link <= 5 s; 2: Link <= 60 s; 3: needed a library- or include-path workaround; "
+                "6A: no compiler installed; 6D: fails",
     "buildppc": "1: builds and runs; 6D: fails; n/a on a 68K machine",
     "transfer": "1: all round trips byte-identical and the slower direction >= 300 KB/s; 2: >= 150 KB/s; 3: slower",
     "screen": "1: full frame <= 0.5 s; 2: <= 1.5 s; 3: slower; region capture must pass",
     "guiapp": "TBGui (a window, four menus, a log) compiled and linked ON the guest, launched, quit by Cmd-Q: "
-              "1: all pass; 3: only with extra compiler flags (a wrong {CIncludes}); 6D: any fails; - not run",
+              "1: all pass; 3: only with extra compiler flags (a wrong {CIncludes}), or built on another guest because "
+              "this one has no compiler; 6A: no compiler and not installed; 6D: any fails; - not run",
     "keyboard": "1: typed text arrives in TextEdit and Cmd-M fires its menu item; 6D: either fails",
     "menus": "real pointer press-drag-release: Finder Apple menu -> About, and TBGui Test -> Ping: 1: both; "
              "3: one; 6A: no host pointer path (menus, Standard File and modal dialogs unreachable); 6D: fails",
@@ -87,6 +89,7 @@ def load(dirpath):
         cur = gui.setdefault(d["guest"], {})
         if "app" in d:
             cur["app"], cur["gui_build_s"], cur["sc_flags"] = d["app"], d.get("gui_build_s"), d.get("sc_flags")
+            cur["gui_absent"], cur["gui_prebuilt"] = d.get("gui_absent"), d.get("gui_prebuilt")
         if "opened" in d:
             cur["about"] = d
     return newest(read("results.jsonl"), "guest"), newest(read("lifecycle.jsonl"), "guest"), gui
@@ -117,6 +120,8 @@ def grade(guest, run, life, gui=None):
 
     if "build68k" not in r:
         g["build68k"] = ("6A", "no ToolServer")
+    elif m.get("build68k_absent"):
+        g["build68k"] = ("6A", "no compiler installed (command tier only)")
     elif not ok(r, "build68k"):
         g["build68k"] = ("6D", r["build68k"]["evidence"][:80])
     elif m.get("build68k_workaround"):
@@ -145,7 +150,12 @@ def grade(guest, run, life, gui=None):
 
     gui = gui or {}
     app, about, pointer = gui.get("app") or {}, gui.get("about") or {}, FACTS["real_mouse"].get(guest)
-    if not app:
+    if gui.get("gui_prebuilt") and app:
+        g["guiapp"] = (3 if ok(app, "gui_build", "gui_launch", "gui_quit") else "6D",
+                       "built on another guest and installed: no compiler on this machine")
+    elif gui.get("gui_absent"):
+        g["guiapp"] = ("6A", "no compiler installed: the app cannot be built on this machine")
+    elif not app:
         g["guiapp"] = ("-", "not run")
     else:
         g["guiapp"] = ((3 if gui.get("sc_flags") else 1) if ok(app, "gui_build", "gui_launch", "gui_quit") else "6D",
@@ -195,7 +205,7 @@ def grade(guest, run, life, gui=None):
                       if afp else ("6A", "no NBP, no AppleShare volume"))
 
     s5 = m.get("sc5_s")
-    g["perf"] = ("-", "not run") if s5 is None else (1 if s5 <= 8 else 2 if s5 <= 15 else 3 if s5 <= 30 else 4,
+    g["perf"] = ("n/a", "no compiler") if m.get("build68k_absent") else ("-", "not run") if s5 is None else (1 if s5 <= 8 else 2 if s5 <= 15 else 3 if s5 <= 30 else 4,
                                                       f"5x SC {s5} s" + (f", 5x MrC {m['mrc5_s']} s"
                                                                          if m.get("mrc5_s") else ""))
     return g

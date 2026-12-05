@@ -10,7 +10,7 @@ S = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file
 sys.path.insert(0, "host/tools/testbed")
 import grade
 D = "docs/evidence/testbed-2026-12"
-cols, g = grade.matrix(D, ["dev2019", "mbp2013", "claudia", "odroid-c2", "g4", "g4-classic"])
+cols, g = grade.matrix(D, ["dev2019", "mbp2013", "claudia", "odroid-c2", "g4", "g4-classic", "duo"])
 runs, lives, guis = grade.load(D)
 inv = open(f"{S}/inventory.md").read().strip()
 rules = "\n".join(f"- **{lbl}**: {grade.RULES[k]}" for k, lbl in grade.ROWS)
@@ -28,7 +28,7 @@ t.append("| TBGui checks passed | " + " | ".join(
 t.append("| Restart: back after (s) | " + " | ".join(v(lives.get(c, {}).get("back_s")) for c in cols) + " |")
 t.append("| Restart: operator needed | " + " | ".join(("yes" if lives.get(c, {}).get("operator") else "no") if c in lives else "—" for c in cols) + " |")
 body = open(f"{S}/article_template.md").read()
-body = (body.replace("{{INVENTORY}}", inv).replace("{{MATRIX}}", grade.markdown(cols, g, ["se30", "duo"]))
+body = (body.replace("{{INVENTORY}}", inv).replace("{{MATRIX}}", grade.markdown(cols, g, ["se30"]))
         .replace("{{RULES}}", rules).replace("{{NOTES}}", "\n".join(t))
         .replace("{{VEGA}}", json.dumps(grade.vega(cols, g), indent=1))
         .replace("{{MERMAID}}", open(f"{S}/mermaid.txt").read().strip()))
