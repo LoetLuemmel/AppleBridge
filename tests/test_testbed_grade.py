@@ -121,6 +121,12 @@ class GuiRows(unittest.TestCase):
         self.assertEqual(g["mouse"][0], 3)
         self.assertEqual(g["guiapp"][0], 1)
 
+    def test_include_path_workaround_is_3(self):
+        """The SE/30's ToolServer answers a {CIncludes} that does not exist; a build that needs -i is a workaround."""
+        gui = self.gui()
+        gui["sc_flags"] = '-i "Hard Disk 2048:MPW:Interfaces&Libraries:Interfaces:CIncludes:"'
+        self.assertEqual(grade.grade("se30", run("se30"), life(), gui)["guiapp"][0], 3)
+
     def test_a_missed_real_click_is_a_defect(self):
         g = grade.grade("claudia", run("claudia"), life(), self.gui("gui_click_pointer"))
         self.assertEqual(g["mouse"][0], "6D")

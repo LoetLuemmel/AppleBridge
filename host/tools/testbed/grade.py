@@ -55,7 +55,7 @@ RULES = {
     "transfer": "1: all round trips byte-identical and the slower direction >= 300 KB/s; 2: >= 150 KB/s; 3: slower",
     "screen": "1: full frame <= 0.5 s; 2: <= 1.5 s; 3: slower; region capture must pass",
     "guiapp": "TBGui (a window, four menus, a log) compiled and linked ON the guest, launched, quit by Cmd-Q: "
-              "1: all pass; 6D: any fails; - not run",
+              "1: all pass; 3: only with extra compiler flags (a wrong {CIncludes}); 6D: any fails; - not run",
     "keyboard": "1: typed text arrives in TextEdit and Cmd-M fires its menu item; 6D: either fails",
     "menus": "real pointer press-drag-release: Finder Apple menu -> About, and TBGui Test -> Ping: 1: both; "
              "3: one; 6A: no host pointer path (menus, Standard File and modal dialogs unreachable); 6D: fails",
@@ -86,7 +86,7 @@ def load(dirpath):
     for d in read("gui.jsonl"):                            # an about line and an app line per column, newest wins
         cur = gui.setdefault(d["guest"], {})
         if "app" in d:
-            cur["app"], cur["gui_build_s"] = d["app"], d.get("gui_build_s")
+            cur["app"], cur["gui_build_s"], cur["sc_flags"] = d["app"], d.get("gui_build_s"), d.get("sc_flags")
         if "opened" in d:
             cur["about"] = d
     return newest(read("results.jsonl"), "guest"), newest(read("lifecycle.jsonl"), "guest"), gui
@@ -148,7 +148,7 @@ def grade(guest, run, life, gui=None):
     if not app:
         g["guiapp"] = ("-", "not run")
     else:
-        g["guiapp"] = (1 if ok(app, "gui_build", "gui_launch", "gui_quit") else "6D",
+        g["guiapp"] = ((3 if gui.get("sc_flags") else 1) if ok(app, "gui_build", "gui_launch", "gui_quit") else "6D",
                        f"build {gui.get('gui_build_s')} s" + (", qd defined" if "True" in app.get("gui_build", {})
                                                               .get("evidence", "") else ""))
     if not app:

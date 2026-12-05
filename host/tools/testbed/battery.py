@@ -57,7 +57,7 @@ def timed(fn, *a, **kw):
     return r, round(time.monotonic() - t, 2)
 
 
-def run(guest, volume, home, arch, outdir, skip_build=False, label=None):
+def run(guest, volume, home, arch, outdir, skip_build=False, label=None, sc_flags=""):
     import importlib.util
     import guests as gt
     spec = importlib.util.spec_from_file_location("s7floor_battery", os.path.join(REPO, "host", "tools", "s7floor",
@@ -122,7 +122,7 @@ def run(guest, volume, home, arch, outdir, skip_build=False, label=None):
           put_kbs=kbs(tp), get_kbs=kbs(tg))
 
     if not skip_build and stat.get("toolserver") == "1":
-        build_rows(sh, tools, home, arch, check, metrics, nonce)
+        build_rows(sh, tools, home, arch, check, metrics, nonce, sc_flags)
 
     line = {"guest": label or guest, "port_guest": guest, "arch": arch, "started": started, "results": res, "metrics": metrics}
     with open(os.path.join(outdir, "results.jsonl"), "a") as fh:
@@ -131,7 +131,7 @@ def run(guest, volume, home, arch, outdir, skip_build=False, label=None):
     return line
 
 
-def build_rows(sh, tools, home, arch, check, metrics, nonce):
+def build_rows(sh, tools, home, arch, check, metrics, nonce, sc_flags=""):
     d = f"{home}testbed:"
     sh(f"NewFolder {d}")
     w = tools.mac_write_file(f"{d}tb.c", TOOL_SRC.replace("\n", "\r"))
@@ -151,8 +151,11 @@ def build_rows(sh, tools, home, arch, check, metrics, nonce):
             lib_dir, workaround = cand + "Libraries:", True
             break
     clib = "{CLibraries}" if not workaround else lib_dir.replace("Libraries:Libraries:", "Libraries:CLibraries:")
+    if sc_flags:                                           # e.g. the SE/30's stale {CIncludes}: -i "<real path>"
+        workaround = True
+        metrics["sc_flags"] = sc_flags
     sh(f"Delete -i {d}tb.c.o {d}tbtool")
-    (_, _), t_sc = timed(sh, f"SC {d}tb.c -o {d}tb.c.o ≥ {d}sc.err", 300)
+    (_, _), t_sc = timed(sh, f"SC {sc_flags} {d}tb.c -o {d}tb.c.o ≥ {d}sc.err", 300)
     ok_o = (sh(f"Exists {d}tb.c.o")[0].strip() != "")
     link = (f"Link -o {d}tbtool -t MPST -c 'MPS ' {d}tb.c.o \"{clib}StdCLib.o\" \"{lib_dir}IntEnv.o\" "
             f"\"{lib_dir}Interface.o\" \"{lib_dir}MacRuntime.o\" ≥ {d}link.err") if lib_dir else None
@@ -170,7 +173,7 @@ def build_rows(sh, tools, home, arch, check, metrics, nonce):
     if ok_o:                                               # benchmark: the same compile five times
         t0 = time.monotonic()
         for _ in range(5):
-            sh(f"SC {d}tb.c -o {d}tb.c.o ≥ {d}sc.err", 300)
+            sh(f"SC {sc_flags} {d}tb.c -o {d}tb.c.o ≥ {d}sc.err", 300)
         metrics["sc5_s"] = round(time.monotonic() - t0, 2)
 
     if arch != "ppc":
@@ -204,6 +207,8 @@ if __name__ == "__main__":
     ap.add_argument("--arch", choices=("68k", "ppc"), default="68k")
     ap.add_argument("--outdir", default=os.path.join(REPO, "docs", "evidence", "testbed-2026-12"))
     ap.add_argument("--skip-build", action="store_true")
+    ap.add_argument("--sc-flags", default="", help='extra SC flags, e.g. -i "<CIncludes>" on a guest whose '
+                    '{CIncludes} is wrong; recorded, and graded as a workaround')
     ap.add_argument("--label", help="column name in the matrix (default: the guest), e.g. g4-classic")
     a = ap.parse_args()
-    run(a.guest, a.volume, a.home, a.arch, a.outdir, a.skip_build, a.label)
+    run(a.guest, a.volume, a.home, a.arch, a.outdir, a.skip_build, a.label, a.sc_flags)

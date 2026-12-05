@@ -79,7 +79,7 @@ PING_ITEM = (150, 44)    # its second item, "Ping"
 WIN = (40, 60)           # TBGui's window content origin, global
 
 
-def app_test(g, tools, home, check):
+def app_test(g, tools, home, check, sc_flags=""):
     """Build TBGui on the guest, launch it, drive it, read its log. Fills check(name, ok, evidence)."""
     d = f"{home}testbed:"
     nonce = os.urandom(3).hex()
@@ -95,7 +95,7 @@ def app_test(g, tools, home, check):
     t0, qd = time.monotonic(), False
     for define in ("", "-d TB_DEFINE_QD "):
         sh(f"Delete -i {d}tbgui.c.o {d}TBGui {d}TBGui.log")
-        sh(f"SC {define}{d}tbgui.c -o {d}tbgui.c.o ≥ {d}gui_sc.err")
+        sh(f"SC {sc_flags} {define}{d}tbgui.c -o {d}tbgui.c.o ≥ {d}gui_sc.err")
         sh(link)
         err = sh(f"Catenate {d}gui_link.err")
         if '"qd"' not in err:
@@ -169,7 +169,7 @@ def app_test(g, tools, home, check):
     check("gui_quit", "QUIT" in log() and not running(), log().splitlines()[-2:])
 
 
-def run(guest, outdir, label=None, home=None, about=True, app=True):
+def run(guest, outdir, label=None, home=None, about=True, app=True, sc_flags=""):
     import guests as gt
     g = gt.by_name(gt.load(), guest)
     os.environ["APPLEBRIDGE_CTRL_PORT"] = str(g.ctrl_port)
@@ -191,7 +191,9 @@ def run(guest, outdir, label=None, home=None, about=True, app=True):
             checks[name] = {"ok": bool(ok), "evidence": str(ev)[:200]}
             res.update(m)
             print(f"{'PASS' if ok else 'FAIL'}  {name:20s} {str(ev)[:120]!r}", flush=True)
-        app_test(g, tools, home, check)
+        app_test(g, tools, home, check, sc_flags)
+        if sc_flags:
+            res["sc_flags"] = sc_flags
         res["app"] = checks
     if not about:
         return finish(res, outdir)
@@ -232,6 +234,7 @@ if __name__ == "__main__":
     ap.add_argument("--home", help="the daemon's install folder (default: from STAT)")
     ap.add_argument("--no-about", action="store_true")
     ap.add_argument("--no-app", action="store_true")
+    ap.add_argument("--sc-flags", default="", help="extra SC flags (see battery.py)")
     ap.add_argument("--outdir", default=os.path.join(REPO, "docs", "evidence", "testbed-2026-12"))
     a = ap.parse_args()
-    run(a.guest, a.outdir, a.label, a.home, not a.no_about, not a.no_app)
+    run(a.guest, a.outdir, a.label, a.home, not a.no_about, not a.no_app, a.sc_flags)
