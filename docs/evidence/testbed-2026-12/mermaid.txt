@@ -1,0 +1,26 @@
+flowchart LR
+  HUB["Hub: MacBook Pro 2019<br/>host_server.py per guest<br/>192.168.3.232"]
+  subgraph "Intel hosts, Basilisk II, etherhelper + MACNAT"
+    D19["dev2019<br/>System 7.6.1, OT<br/>guest .244"]
+    M13["mbp2013<br/>MacBook Pro 2013<br/>guest .245"]
+    CLA["claudia<br/>MacBook Pro ~2014<br/>guest .246"]
+  end
+  subgraph "Linux arm64, Docker"
+    C2["odroid-c2<br/>Basilisk II, no JIT<br/>ether tun to br0, DHCP .248"]
+  end
+  subgraph "Real PowerPC"
+    G4N["g4 native<br/>Mac OS 9.2.2, OT .239"]
+    G4C["g4-classic<br/>Classic in 10.4<br/>shares OS X .233"]
+  end
+  subgraph "Real 68030, MacTCP"
+    SE["se30<br/>System 7.5.0 DE"]
+    DUO["duo<br/>PowerBook Duo 230"]
+  end
+  D19 -- ":9000" --> HUB
+  M13 -- ":9010" --> HUB
+  CLA -- ":9020" --> HUB
+  C2 -- ":9030" --> HUB
+  G4N -- ":9090" --> HUB
+  G4C -- ":9090" --> HUB
+  SE -- ":9060" --> HUB
+  DUO -- ":9040" --> HUB
