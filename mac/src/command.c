@@ -201,6 +201,59 @@ static Boolean ReplyTextToTemp(const AppleEvent *reply, Handle *outH, long *outL
 	return true;
 }
 
+/* A LIST reply as text, in AppleScript's own notation: {"Lesson 9", "untitled"}
+ * (0.8d68). Until now a list went only through the typeChar coercion below: the
+ * Apple Event Manager turns a ONE-item list of text into that text, but a list of
+ * two fails with errAECoercionFail (-1700), so the caller got -1700 for a reply
+ * that Script Editor shows without trouble (lesson 9's osax "window list",
+ * 2026-12-06). Each item is coerced to text and quoted; an item that will not
+ * coerce (a nested list, a record) is written as its type, e.g. <<list>>; an item
+ * longer than 255 characters is cut there. A single text reply never gets here:
+ * ReplyTextToTemp has taken it, unchanged. Returns false when the parameter is
+ * not a list, so the caller keeps its old path. */
+static Boolean ReplyListToHandle(const AppleEvent *reply, Handle *outH, long *outLen, Boolean *capped)
+{
+	DescType   type, gotType;
+	AEKeyword  kw;
+	Size       size, got;
+	AEDescList list;
+	long       n, i, len;
+	char       item[256];
+	char       tag[16];
+	Handle     h;
+	OSErr      err;
+
+	err = AESizeOfParam(reply, keyDirectObject, &type, &size);
+	if (err != noErr || type != typeAEList) return false;
+	err = AEGetParamDesc(reply, keyDirectObject, typeAEList, &list);
+	if (err != noErr) return false;
+	if (AECountItems(&list, &n) != noErr) { AEDisposeDesc(&list); return false; }
+	h = NewHandle(0);
+	if (h == NULL) { AEDisposeDesc(&list); return false; }
+	PtrAndHand("{", h, 1);
+	for (i = 1; i <= n && GetHandleSize(h) < MAX_DYNAMIC_RESPONSE - 300; i++) {
+		if (i > 1) PtrAndHand(", ", h, 2);
+		if (AEGetNthPtr(&list, i, typeChar, &kw, &gotType, item, sizeof(item), &got) == noErr) {
+			len = (got > (Size)sizeof(item)) ? (long)sizeof(item) : (long)got;
+			PtrAndHand("\"", h, 1);
+			PtrAndHand(item, h, len);
+			PtrAndHand("\"", h, 1);
+		} else if (AESizeOfNthItem(&list, i, &gotType, &got) == noErr) {
+			tag[0] = '<'; tag[1] = '<';
+			BlockMove(&gotType, tag + 2, 4);
+			tag[6] = '>'; tag[7] = '>';
+			PtrAndHand(tag, h, 8);
+		}
+	}
+	if (i <= n) { PtrAndHand(", ...", h, 5); *capped = true; }
+	PtrAndHand("}", h, 1);
+	AEDisposeDesc(&list);
+	NoteHeap();
+	*outH = h;
+	*outLen = GetHandleSize(h);
+	return true;
+}
+
 /*
  * Send DoScript event to target app (instrumented).
  *
@@ -473,6 +526,10 @@ static OSErr SendGenericAE(ProcessSerialNumber *psn, OSType evtClass, OSType evt
 	}
 
 	if (ReplyTextToTemp(&reply, outH, outLen, capped)) {
+		AEDisposeDesc(&reply);
+		return noErr;
+	}
+	if (ReplyListToHandle(&reply, outH, outLen, capped)) {
 		AEDisposeDesc(&reply);
 		return noErr;
 	}
