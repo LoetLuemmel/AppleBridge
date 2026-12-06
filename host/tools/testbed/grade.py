@@ -60,11 +60,10 @@ RULES = {
               "this one has no compiler; 6A: no compiler and not installed; 6D: any fails; - not run",
     "keyboard": "1: typed text arrives in TextEdit and Cmd-M fires its menu item; 6D: either fails",
     "menus": "real pointer press-drag-release: Finder Apple menu -> About, and TBGui Test -> Ping: 1: both; "
-             "3: one; 6A: no host pointer path (menus, Standard File and modal dialogs unreachable this way; on a real "
-             "Mac a gap in the bridge, not the machine: Route B chose a TBGui menu on the SE/30 without any pointer, "
-             "2026-12-05, but the Finder does not act on it yet); 6D: fails",
-    "mouse": "1: synthetic click, real click and real move all land within 3 px; 3: synthetic click only "
-             "(no host pointer path); 6D: a click misses",
+             "3: one; the pointer is the host's (an emulator) or the guest's own virtual mouse (mac_pointer, a VBL "
+             "gesture player, daemon 0.8d67: real hardware); 6A: neither pointer path; 6D: fails",
+    "mouse": "1: synthetic click, real click and real move all land within 3 px (host pointer or the guest's "
+             "virtual mouse); 3: synthetic click only (no pointer path); 6D: a click misses",
     "clipboard": "1: set + get round trip; 6D: fails",
     "lifecycle": "1: back <= 60 s; 2: <= 180 s or shutdown-only restart; 3: slower; 5: did not come back",
     "unattended": "1: boot shepherd and hang/dialog watch both work; 3: no watchdogs (hw row); "
@@ -167,20 +166,23 @@ def grade(guest, run, life, gui=None):
         g["keyboard"] = ((1 if ok(r, "key") else "6D"), "KEY only (GUI tier not run)")
     else:
         g["keyboard"] = (1 if ok(app, "gui_typing", "gui_menu_key") and ok(r, "key") else "6D", "typing + Cmd-M")
-    if not pointer:
+    app_virtual = "virtual mouse" in str((app.get("gui_menu_pointer") or {}).get("evidence", ""))
+    virtual = app_virtual or str(about.get("pointer") or "").startswith("virtual mouse")   # mac_pointer, 0.8d67+
+    if not pointer and not virtual:
         g["menus"] = ("6A", "no host pointer path (Route B: see the rule)")
     elif not app and not about:
         g["menus"] = ("-", "not run")
     else:
         hits = [bool(about.get("opened") and about.get("closed")), ok(app, "gui_menu_pointer")]
-        g["menus"] = (1 if all(hits) else 3 if any(hits) else "6D", f"About {hits[0]}, Test>Ping {hits[1]}")
+        g["menus"] = (1 if all(hits) else 3 if any(hits) else "6D",
+                      ("virtual mouse: " if virtual else "") + f"About {hits[0]}, Test>Ping {hits[1]}")
     if not app:
         g["mouse"] = ("-", "not run")
-    elif not pointer:
+    elif not pointer and not app_virtual:                 # the app's pointer checks ran by the virtual mouse, or not
         g["mouse"] = (3 if ok(app, "gui_click_synthetic") else "6D", "synthetic click only")
     else:
         g["mouse"] = (1 if ok(app, "gui_click_synthetic", "gui_click_pointer", "gui_mouse_move") else "6D",
-                      f"real pointer: {pointer}")
+                      f"real pointer: {pointer or 'virtual mouse (mac_pointer)'}")
 
     g["clipboard"] = (1 if ok(r, "clipboard") else "6D", "")
 

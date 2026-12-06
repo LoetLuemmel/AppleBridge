@@ -6,7 +6,12 @@
  * the classic way to tell builds apart (replacing ad-hoc names like
  * "AppleBridge5"). One 'vers' file stamps the whole suite uniformly.
  *
- * This build: 0.8 development — d66 publishes the traffic counters for other apps: Gestalt 'ABst'
+ * This build: 0.8 development — d67 gives real Macs a virtual mouse: PTRPLAY:t,h,v,b;... plays a pointer
+ * gesture on the REAL pointer from a VBL task in the system heap (mac/src/ptrtask.a), one step per tick, with
+ * mouseDown/mouseUp on every button change; PTRSTAT reports progress, PTRSTOP ends it and releases the button.
+ * It reaches what a synthetic CLICK cannot on hardware without a host mouse: menus, window drags, scroll arrows,
+ * Finder drags (prototype measured on the SE/30 and the G4, 2026-12-05).
+ * d66 publishes the traffic counters for other apps: Gestalt 'ABst'
  * returns a block in the system heap (commands, replies, errors, bytes in/out, last round trip, a
  * heartbeat), refreshed from the main loop. The Bridge Status dashboard draws its traffic curve from it
  * (2026-12-04).
@@ -194,16 +199,16 @@
 
 resource 'vers' (1) {
     0x00, 0x80,          /* 0.8.0 in BCD: major=0, minor=8, bugfix=0 */
-    development, 0x66,   /* development stage, non-release revision 66 (BCD) */
+    development, 0x67,   /* development stage, non-release revision 66 (BCD) */
     verUS,
-    "0.8d66",            /* short version -> Finder "Version" column + Get Info */
-    "AppleBridge 0.8d66 - publishes its traffic counters"  /* long -> Get Info */
+    "0.8d67",            /* short version -> Finder "Version" column + Get Info */
+    "AppleBridge 0.8d67 - the virtual mouse"  /* long -> Get Info */
 };
 
 resource 'vers' (2) {
     0x00, 0x80,
-    development, 0x66,
+    development, 0x67,
     verUS,
-    "0.8d66",
+    "0.8d67",
     "AppleBridge"        /* the shared/suite version line */
 };
