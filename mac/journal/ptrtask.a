@@ -1,0 +1,85 @@
+;  ptrtask.a - the gesture player of the virtual mouse for real Macs (prototype, 2026-12-05)
+;
+;  A VBL task that plays a script of pointer steps, one step per tick, by writing what the mouse driver writes:
+;  MTemp/RawMouse + CrsrNew=CrsrCouple for the position, MBState for the button, and a PostEvent(mouseDown /
+;  mouseUp) on every button change. It runs at interrupt level, so it keeps playing while the front application
+;  sits in a tracking loop (MenuSelect, ModalDialog, TrackControl) and the daemon gets no time.
+;
+;  Position-independent and A5-free: everything is addressed through A0, which the Vertical Retrace Manager
+;  passes as the VBLTask pointer. ptrplay.c copies this code into the SYSTEM heap right after the task record and
+;  the script (an application-heap VBL task only runs while its application is current):
+;
+;     +0   VBLTask   qLink(4) qType(2) vblAddr(4) vblCount(2) vblPhase(2)
+;     +14  N         word  number of steps
+;     +16  Idx       word  next step
+;     +18  Wait      word  ticks left on the current step
+;     +20  Btn       word  current button state (0 up, 1 down)
+;     +22  Steps     N x { ticks, h, v, button } words
+;     ...  this code
+;
+;  Low memory (Inside Macintosh): MTemp $0828, RawMouse $082C (Point = v,h), CrsrNew $08CE, CrsrCouple $08CF,
+;  MBState $0172 ($00 down, $80 up).
+
+            CASE    ON
+_PostEvent  OPWORD  $A02F
+
+kCount      EQU     10
+kN          EQU     14
+kIdx        EQU     16
+kWait       EQU     18
+kBtn        EQU     20
+kSteps      EQU     22
+
+PtrTask     PROC    EXPORT
+            ENTRY   PtrTaskAddr, PtrTaskSize
+            EXPORT  PtrTaskAddr, PtrTaskSize
+            MOVEM.L D0-D2/A0-A2,-(SP)
+            MOVEA.L A0,A2
+            TST.W   kWait(A2)
+            BEQ.S   @step
+            SUBQ.W  #1,kWait(A2)
+            BRA.S   @again
+@step       MOVE.W  kIdx(A2),D0
+            CMP.W   kN(A2),D0
+            BGE.S   @done
+            ADDQ.W  #1,kIdx(A2)
+            LSL.W   #3,D0
+            LEA     kSteps(A2),A1
+            ADDA.W  D0,A1
+            MOVE.W  (A1)+,kWait(A2)
+            MOVE.W  (A1)+,D1                ; h
+            MOVE.W  (A1)+,D2                ; v
+            MOVE.W  D2,$0828                ; MTemp.v
+            MOVE.W  D1,$082A                ; MTemp.h
+            MOVE.W  D2,$082C                ; RawMouse.v
+            MOVE.W  D1,$082E                ; RawMouse.h
+            MOVE.B  $08CF,$08CE             ; CrsrNew = CrsrCouple
+            MOVE.W  (A1)+,D1                ; button
+            CMP.W   kBtn(A2),D1
+            BEQ.S   @again
+            MOVE.W  D1,kBtn(A2)
+            TST.W   D1
+            BEQ.S   @up
+            MOVE.B  #$00,$0172              ; MBState: down
+            MOVEA.W #1,A0                   ; mouseDown
+            BRA.S   @post
+@up         MOVE.B  #$80,$0172              ; MBState: up
+            MOVEA.W #2,A0                   ; mouseUp
+@post       MOVEQ   #0,D0
+            _PostEvent
+@again      MOVE.W  #1,kCount(A2)           ; run again next tick
+            BRA.S   @out
+@done       CLR.W   kCount(A2)              ; script finished: dormant
+@out        MOVEM.L (SP)+,D0-D2/A0-A2
+            RTS
+PtrTaskEnd
+
+;  For ptrplay.c: in C, &PtrTask is the jump-table entry, not the code (measured: "8 bytes"). These two are not
+;  copied (they lie after PtrTaskEnd) and report the real, PC-relative address and length.
+PtrTaskAddr LEA     PtrTask,A0
+            MOVE.L  A0,D0
+            RTS
+PtrTaskSize MOVE.L  #PtrTaskEnd-PtrTask,D0
+            RTS
+            ENDP
+            END

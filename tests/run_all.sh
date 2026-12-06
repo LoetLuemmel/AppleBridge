@@ -12,7 +12,7 @@ PY="${PYTHON:-/usr/bin/python3}"
 
 files=(test_macbinary.py test_screenshot_decode.py test_screenshot_v2.py test_encoding_convert.py
        test_framing.py test_parse_response.py test_protocol_v02.py test_serial.py
-       test_input_modifiers.py test_self_update.py test_ctrl_auth.py test_ctrl_deadline.py
+       test_input_modifiers.py test_menu_front_hardware.py test_self_update.py test_ctrl_auth.py test_ctrl_deadline.py
        test_bridge_doctor.py test_nbp_lookup.py
        test_ether_backend.py test_guest_input.py test_guest_paths.py test_quit_verb_contract.py test_hostshot_verb.py test_system_shot.py test_aete_parameters.py test_guest_front_guard.py test_menu_title_point.py test_ae_handler_error.py test_tool_schema.py test_loop_guard.py test_read_file_contract.py test_success_from_a_reply.py test_pump_probe.py test_c89_lint.py test_typing_budget.py
        test_host_input_tools.py test_afp_mount.py
@@ -23,7 +23,7 @@ files=(test_macbinary.py test_screenshot_decode.py test_screenshot_v2.py test_en
        test_command_timeout.py test_decider_coverage.py
        test_build_file_list.py test_make_test_guest.py test_write_file.py
        test_build_verification.py test_session_brief.py test_notes.py test_notes_field.py test_dlgpatch_contract.py test_rsrc_extract.py test_kit_icon.py test_ledger_diff.py test_counter_probe_contract.py test_notes_remote.py
-       test_update_check.py test_pict_encode.py test_mpw_diagnostics.py test_lint_arm.py test_bench_score.py test_guests.py test_mcp_guest_param.py test_server_log_scope.py test_mon_session.py test_c2_watch.py)
+       test_update_check.py test_pict_encode.py test_mpw_diagnostics.py test_lint_arm.py test_bench_score.py test_guests.py test_mcp_guest_param.py test_server_log_scope.py test_mon_session.py test_c2_watch.py test_testbed_grade.py)
 
 # test_host_ip_config.py was written with the R1/R2 repair and never added
 # here, so CI ran none of its 23 ratchets — including "no host-address literal
