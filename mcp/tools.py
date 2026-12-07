@@ -34,6 +34,7 @@ import c89_lint  # noqa: E402  (name the C99 habits MPW's 1994 compiler rejects)
 import fb_export  # noqa: E402  (host-side framebuffer capture from a local Basilisk)
 import guest_remote  # noqa: E402  (the same tools on a guest's own machine, over SSH)
 import mon_session  # noqa: E402  (cxmon in a debug Basilisk: break points from the host)
+import dialog_frame  # noqa: E402  (a modal dialog opened by an input: notify, and say so in the reply)
 
 
 def _ostype(value, default="????") -> bytes:
@@ -3698,8 +3699,46 @@ def _call_routed(name, arguments, guest, port, remote, ssh):
     return result
 
 
+# Inputs that can open a modal dialog. After each, one screenshot is read for the dBoxProc frame
+# that every alert and modal dialog has (host/dialog_frame.py); a NEW one raises a notification
+# and a spoken sentence, and the reply carries `dialog`. APPLEBRIDGE_DIALOG_WATCH=0 switches it off.
+DIALOG_WATCH_TOOLS = {"mac_pointer", "mac_key", "mac_type", "mac_click", "mac_menu", "mac_menu_front", "launch_app"}
+_DIALOGS = dialog_frame.Watch()
+
+
+def _dialog_check(name, arguments, result, guest):
+    if (name not in DIALOG_WATCH_TOOLS or os.environ.get("APPLEBRIDGE_DIALOG_WATCH", "1") == "0"
+            or not isinstance(result, dict) or not result.get("success") or arguments.get("wait") is False
+            or arguments.get("stop")):
+        return
+    try:
+        time.sleep(0.3)                                # an alert takes a moment to draw
+        shot = mac_screenshot()
+        if not shot.get("success") or not shot.get("image"):
+            return
+        png = base64.b64decode(shot["image"])
+        seen = dialog_frame.dialogs_with_signature(png)
+        rects = [r for r, _ in seen]
+        new = _DIALOGS.note(guest, seen)
+        if not rects:
+            return
+        info = {"open": True, "rects": rects, "new": new}
+        if new:
+            path = f"/tmp/applebridge_dialog_{guest or 'local'}.png"
+            with open(path, "wb") as fh:
+                fh.write(png)
+            info["screenshot"] = path
+            info["notified"] = dialog_frame.announce(guest, rects[0], path)
+        info["note"] = ("a modal dialog is on the guest's screen: further input goes to it, not to the "
+                        "app behind it - read it (mac_screenshot) and answer it first")
+        result["dialog"] = info
+    except Exception as e:                             # noqa: BLE001 - a watcher never breaks the tool
+        result["dialog_frame_error"] = str(e)
+
+
 def _run_handler(handler, name, arguments, repeat, guest):
     result = handler(**arguments)
+    _dialog_check(name, arguments, result, guest)
     if guest and isinstance(result, dict) and "guest" not in result:
         result["guest"] = guest
 
