@@ -12,14 +12,15 @@ Layout this assumes (measured 2026-12-07, 1024x768, FreeHand 3.0 on native OS 9.
 Learned: Tab deselects (a new pen path must not continue the last one); a pen path is closed by
 clicking its first point again; colour fields take typed percentages, Tab moves between them.
 """
-import json, sys, time
+import json, os, sys, time
 sys.path.insert(0, '/Users/pitforster/Documents/Dev/AppleBridge_Working')
 from mcp import tools
 
 PEN = (56, 141)
 MENU_FARBEN = (387, 123)          # Einstellung > Farben...
 NAME_FIELD = (444, 100)
-ROW_X, FIRST_ROW, ROW_H = 860, 553, 16
+ROW_X, ROW_H = 860, 16
+FIRST_ROW = int(os.environ.get("FH_FIRST_ROW", 553))   # 537 in a fresh document without the test colour T1
 BUDGET = 60                       # steps per gesture (the daemon holds 64)
 LAST = [None]
 
