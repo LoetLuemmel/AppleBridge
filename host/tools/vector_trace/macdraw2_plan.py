@@ -1,7 +1,7 @@
 """Plan a 1-bit pattern picture for MacDraw II 1.0 on the SE/30 (512x342, black and white).
 
 Usage: macdraw2_plan.py SRC OUTDIR [MINAREA] [EPS]  -> OUTDIR/plan.json + preview.png
-Env: BOX="[x0, y0, w, h]", MAXPTS, PATTERNS="[[x, y, brightness], ...]" (SuperPaint on the SE/30:
+Env: BOX="[x0, y0, w, h]", CROP="[x0, y0, x1, y1]" (source pixels), MAXPTS, CLAHE=<clip limit> (local contrast), PATTERNS="[[x, y, brightness], ...]" (SuperPaint on the SE/30:
 trace_superpaint_se30.py names its palette cells).
 The template is reduced to grey levels, each mapped to one fill pattern of MacDraw II's pattern
 bar (measured 2026-12-07: black fraction of the cell -> brightness). Regions become polygons in
@@ -24,9 +24,13 @@ LEV = np.array([p[2] for p in PATTERNS], np.float32)
 
 im = Image.open(SRC).convert("RGB")
 w, h = im.size
-im = im.crop((14, 14, w - 14, h - 14)).resize((W, H), Image.LANCZOS)
+# CROP="[x0, y0, x1, y1]" in source pixels: a box of another aspect than the template (default: a 14 px frame off)
+im = im.crop(tuple(json.loads(os.environ["CROP"])) if os.environ.get("CROP") else (14, 14, w - 14, h - 14)).resize((W, H), Image.LANCZOS)
 rgb = cv2.bilateralFilter(np.array(im), 7, 40, 7).astype(np.float32) / 255
 g = rgb @ np.array([0.15, 0.55, 0.30], np.float32)   # a green filter, as on b/w film: the red tower goes dark
+if os.environ.get("CLAHE"):                         # local contrast: the skyline stands out from the haze
+    g = cv2.createCLAHE(clipLimit=float(os.environ["CLAHE"]), tileGridSize=(4, 4)).apply(
+        (np.clip(g, 0, 1) * 255).astype(np.uint8)).astype(np.float32) / 255
 lo, hi = np.percentile(g, 2), np.percentile(g, 98)
 g = np.clip((g - lo) / (hi - lo), 0, 1)
 lab = np.abs(g[..., None] - LEV[None, None, :]).argmin(axis=2).astype(np.uint8)

@@ -7,8 +7,11 @@ Plan it with the palette below:
 
 Layout (measured 2026-12-07, System 7.5, SuperPaint 3.5 copied from the G4's installed folder):
   Paint layer; Line = None (click the line icon 80,40, then "None" 145,48, then the fill icon 110,40);
-  fill type Pattern (203,42), its popup torn off and dragged right: cells 36 px apart, first
-  cell centre (331,136). Freehand tool at (38,268).
+  v1 used the fill-type popup at (203,42) - that one holds TEXTURES (hatches, bricks, photo grains);
+  v2 the "Patterns" button's popup (270,48), torn off and dragged down: cells 18 px apart, centres
+  x = 166 + 18k, rows at y = 307 (black first) and y = 323 (the ramp, 1/16 to 16/16). Freehand tool at (38,268).
+v3 (wider): View > Floating Palettes > Hide Line & Fill and Hide Frequent Fills, the document window dragged
+up to the menu bar (title bar y 21-39) and grown, the palette lowered: ROW1=318 TITLE="[150, 30]", BOX 380x260.
 One region = one gesture: click its pattern cell, click the document's title bar (after a click in
 the floating palette the document window swallows the next click to activate itself: the first
 test drag drew nothing), then one freehand drag around the outline (corners kept at 5 ticks).
@@ -21,10 +24,12 @@ sys.path.insert(0, '/Users/pitforster/Documents/Dev/AppleBridge_Working/host')
 from mcp import tools
 import dialog_frame
 
-# (x, y, brightness = 1 - black fraction measured in the palette)
-PATTERNS = [[403, 136, 1.00], [403, 172, 0.90], [367, 136, 0.75], [331, 136, 0.27],
-            [439, 208, 0.00]]
-TITLE = (150, 71)
+# (x, y, brightness = 1 - black fraction measured in the palette). v2: SuperPaint's classic PATTERN palette
+# (the "Patterns" button in the tool bar is itself a popup - torn off and dragged down until only its two top
+# rows show at the bottom of the screen): row 2 is a ramp in sixteenths, row 1 starts with solid black.
+ROW1 = int(os.environ.get("ROW1", 307))           # y of the palette's first row (v3: 318, palette lower, window up)
+PATTERNS = [[166, ROW1, 0.00]] + [[184 + 36 * k, ROW1 + 16, round((2 * k + 1) / 16 + 1 / 16, 2)] for k in range(8)]
+TITLE = tuple(json.loads(os.environ["TITLE"])) if os.environ.get("TITLE") else (150, 71)
 FREEHAND = (38, 268)
 TICKS = 5
 MAXSTEPS = 64
@@ -32,7 +37,20 @@ PAUSE = 0.5
 SAY = os.path.expanduser("~/Library/Application Support/AppleBridge/say_locked.sh")
 
 
+MAXSTEP = 60     # v3 base rectangle (380 px edges) drew NOTHING twice: long pointer steps are lost, as in MacDraw
+
+
+def split(pts):
+    """closed outline with no step longer than MAXSTEP (only while the gesture still fits MAXSTEPS)"""
+    out = [pts[0]]
+    for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1]):
+        n = max(1, int(max(abs(bx - ax), abs(by - ay)) / MAXSTEP) + 1)
+        out += [[round(ax + (bx - ax) * i / n), round(ay + (by - ay) * i / n)] for i in range(1, n + 1)]
+    return out if len(out) + 10 <= MAXSTEPS else pts + [pts[0]]
+
+
 def gesture(pts, cell):
+    pts = split(pts)[:-1]
     cx, cy = cell[0], cell[1]
     (x0, y0), (tx, ty) = pts[0], TITLE
     s = [[4, cx, cy, 0], [3, cx, cy, 1], [3, cx, cy, 0], [5, tx, ty, 0], [3, tx, ty, 1], [3, tx, ty, 0],
