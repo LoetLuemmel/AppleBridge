@@ -6814,12 +6814,17 @@ msinstall_reply:
      * minutes this verb used to inherit from 'dosc'. 0 means "do not wait at
      * all" (kAENoReply): the honest choice for an event whose 'aete' declares
      * its reply 'null', and the one that cannot starve the guest. */
-    if (strncmp(request, PROTO_AESEND, strlen(PROTO_AESEND)) == 0) {
+    /* AEDESC (0.8d69) has the same header; its payload is a descriptor tree
+     * (every parameter, object specifiers included) instead of the text of a
+     * direct object, and the reply comes back as a hex-encoded tree. */
+    if (strncmp(request, PROTO_AESEND, strlen(PROTO_AESEND)) == 0
+            || strncmp(request, PROTO_AEDESC, strlen(PROTO_AEDESC)) == 0) {
         OSType tgt, cls, eid;
-        long p = (long)strlen(PROTO_AESEND);
+        Boolean asTree = (request[2] == 'D');   /* AEDESC vs AESEND */
+        long p = (long)strlen(PROTO_AESEND);    /* both prefixes are 7 characters */
         long doLen = 0, headerEnd, total;
         long waitTicks = -1;                    /* -1 = caller stated no bound */
-        SetActivity("AESEND");
+        SetActivity(asTree ? "AEDESC" : "AESEND");
         tgt = ParseHexType(request + p); p += 8;
         if (request[p] == ':') p++;
         cls = ParseHexType(request + p); p += 8;
@@ -6850,9 +6855,15 @@ msinstall_reply:
         }
         if (doLen > requestLen - headerEnd) doLen = requestLen - headerEnd;
         if (doLen < 0) doLen = 0;
-        ExecuteAppleEvent(tgt, cls, eid, request + headerEnd, doLen, waitTicks, &cmdResult);
+        if (asTree)
+            ExecuteDescEvent(tgt, cls, eid, request + headerEnd, doLen, waitTicks, &cmdResult);
+        else
+            ExecuteAppleEvent(tgt, cls, eid, request + headerEnd, doLen, waitTicks, &cmdResult);
         err = SendCommandResult(conn, &cmdResult);
-        if (cmdResult.exitCode != 0) NoteErrCode("AESEND", cmdResult.exitCode);
+        if (cmdResult.exitCode != 0) {
+            if (asTree) NoteErrCode("AEDESC", cmdResult.exitCode);
+            else        NoteErrCode("AESEND", cmdResult.exitCode);
+        }
         gLastTX = TickCount();
         gTXCount++;
         CleanupCommandResult(&cmdResult);

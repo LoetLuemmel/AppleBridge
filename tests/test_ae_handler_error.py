@@ -49,18 +49,48 @@ def code_only(text):
     return re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
 
 
+def body_of(src, signature):
+    """One function, from its signature to its closing brace (brace-matched)."""
+    start = src.index(signature)
+    while src.find(";", start) < src.find("{", start):   # a prototype, not the definition
+        start = src.index(signature, start + 1)
+    i = src.index("{", start)
+    depth = 0
+    for j in range(i, len(src)):
+        if src[j] == "{":
+            depth += 1
+        elif src[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[start:j + 1]
+    raise AssertionError("unbalanced " + signature)
+
+
 def send_generic_ae(text=None):
-    """The body of SendGenericAE, comments stripped."""
+    """The body of SendGenericAE, comments stripped, with the reply-error read
+    inlined where it is called. 0.8d69 moved that read into ReadHandlerError so
+    that AEDESC shares it; inlining keeps every claim below about what the
+    generic sender DOES, in the order it does it."""
     src = code_only(text or source())
-    start = src.index("SendGenericAE(ProcessSerialNumber")
-    end = src.index("ExecuteAppleEvent(", start)
-    return src[start:end]
+    body = body_of(src, "SendGenericAE(ProcessSerialNumber")
+    call = "ReadHandlerError(&reply, handlerErr, handlerMsg);"
+    if call in body:
+        body = body.replace(call, body_of(src, "static void ReadHandlerError("))
+    return body
 
 
 def execute_apple_event(text=None):
+    """The shared body behind ExecuteAppleEvent (and, since 0.8d69, ExecuteDescEvent)."""
     src = code_only(text or source())
-    start = src.index("BridgeResult ExecuteAppleEvent(")
-    return src[start:]
+    sig = "static BridgeResult ExecuteAE(" if "static BridgeResult ExecuteAE(" in src \
+        else "BridgeResult ExecuteAppleEvent("
+    return body_of(src, sig)
+
+
+def test_the_descriptor_sender_reads_the_reply_error_too():
+    """AEDESC (0.8d69) must not reintroduce the defect this file is about."""
+    src = code_only(source())
+    assert "ReadHandlerError(&reply, handlerErr, handlerMsg);" in body_of(src, "static OSErr SendDescAE(")
 
 
 # --- the field is read at all ------------------------------------------------

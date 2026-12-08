@@ -2918,3 +2918,19 @@ into ResEdit 2.1.1 on dev2019 — found that only half of it worked:
 * **Check which application is in front before a Cmd-W.** In the G4 repetition run one round
   found Bridge Status in front (the operator had clicked it), and the Cmd-W meant for the About
   window closed Bridge Status instead.
+
+## 2026-12-08 — descriptor trees (AEDESC, 0.8d69): reaching the object model
+
+* **`mac_send_apple_event` with `parameters=` sends every parameter as a descriptor**
+  (AEBuild-like text, parsed by `host/aedesc.py`, rebuilt in the daemon by `AedDecode`), and
+  decodes the reply's direct parameter the same way. Measured against lesson 11's SplashDemo:
+  `count`, `make` (the reply is the new window's object specifier), `get` of name, text and
+  bounds, `set`, `close`, and `-1728` for a window that does not exist.
+* **`set` and `close` answer with no direct parameter**: `reply` is `null`, `status` 0. That is
+  the event's success, not a lost reply. An old daemon (before 0.8d69) passes the verb to
+  ToolServer instead; `mac_status` `build=` tells the two apart.
+* **A list coerced to a rectangle is AppleScript's order, not QuickDraw's.**
+  `qdrt([110, 90, 210, 490])` arrived as top 90, left 110, bottom 490, right 210 — the
+  Apple Event Manager reads `{left, top, right, bottom}`. A rectangle read back is printed raw,
+  `qdrt(«top left bottom right»)`, and `reply_value` names the fields. To send one exactly,
+  send it raw: `qdrt(«0064005000C801E0»)`.
