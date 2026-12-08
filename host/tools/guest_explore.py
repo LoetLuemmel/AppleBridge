@@ -299,7 +299,9 @@ def cmd_aete(args):
 def verdict(sig):
     """Can this event be built with the tools in this repo? -> one sentence.
 
-    `AESEND` sends a `typeChar` direct object and nothing else. So an event is
+    `AESEND` sends a `typeChar` direct object and nothing else. (`AEDESC`, daemon
+    0.8d69, sends any descriptor - object specifiers included - so the "no" below
+    names the verb that can.) So an event is
     reachable when it needs no direct parameter, or when the one it declares is
     optional — and unreachable when a direct parameter of another type is
     mandatory. Stated as a judgement rather than left to the reader, because the
@@ -318,7 +320,8 @@ def verdict(sig):
     if d["type"] in ("TEXT", "ctxt", "cstr"):
         return f"AESEND-reachable (direct {d['type']} is text)"
     return (f"NOT constructible with AESEND: direct {d['type']} is required "
-            "and AESEND sends only typeChar")
+            "and AESEND sends only typeChar - reachable with AEDESC "
+            "(mac_send_apple_event parameters=..., daemon 0.8d69)")
 
 
 # --- verbs -------------------------------------------------------------------

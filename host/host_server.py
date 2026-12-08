@@ -1270,7 +1270,7 @@ class AppleBridgeServer:
         return text
 
     def send_apple_event(self, target_hex, class_hex, id_hex, do_bytes,
-                         wait_ticks=None):
+                         wait_ticks=None, verb="AESEND"):
         """AESEND: send an arbitrary Apple Event (event class/ID) to the app with
         the given creator signature, with an optional text direct object, and
         return the daemon's STATUS reply (the AE reply text rides STDOUT). The
@@ -1293,17 +1293,19 @@ class AppleBridgeServer:
             self._mark_disconnected("drain detected closed socket")
             return None
         suffix = "" if wait_ticks is None else f":{int(wait_ticks)}"
-        header = (f"AESEND:{target_hex}:{class_hex}:{id_hex}:"
+        # verb AEDESC (0.8d69) has the same frame: its payload is a descriptor
+        # tree (host/aedesc.py) instead of the text of a direct object.
+        header = (f"{verb}:{target_hex}:{class_hex}:{id_hex}:"
                   f"{len(do_bytes)}{suffix}\n").encode("ascii")
         try:
             self.client_socket.sendall(header + do_bytes)
         except OSError as e:
             self._mark_disconnected(f"send failed: {e}")
             return None
-        log(f"AESEND target={target_hex} class={class_hex} id={id_hex} "
+        log(f"{verb} target={target_hex} class={class_hex} id={id_hex} "
             f"do={len(do_bytes)}B wait={'default' if wait_ticks is None else wait_ticks}")
         return self._read_framed_response(self._ae_read_timeout(wait_ticks),
-                                          label="AESEND")
+                                          label=verb)
 
     @staticmethod
     def _ae_read_timeout(wait_ticks):
@@ -2704,8 +2706,9 @@ def run_control_server(server):
                         except Exception as e:
                             msg = str(e)
                             out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r"
-                    elif cmd.startswith("AESEND:"):
+                    elif cmd.startswith("AESEND:") or cmd.startswith("AEDESC:"):
                         # AESEND:<targetHex8>:<classHex8>:<idHex8>:<directObjB64>[:<waitTicks>]
+                        # AEDESC: the same, the base64 field a descriptor tree (0.8d69)
                         # (direct object base64 so it stays colon/newline-safe on
                         # the text control hop; the daemon hop length-frames it.)
                         # waitTicks is optional and caps how long the DAEMON may
@@ -2724,10 +2727,11 @@ def run_control_server(server):
                                                         int(f[5])))
                             resp = server.send_apple_event(target_hex, class_hex,
                                                            id_hex, do_bytes,
-                                                           wait_ticks=wait_ticks)
+                                                           wait_ticks=wait_ticks,
+                                                           verb=f[0])
                             out = resp if resp is not None else "No response"
                         except Exception as e:
-                            log(f"AESEND parse/send error: {e}")
+                            log(f"{cmd[:6]} parse/send error: {e}")
                             msg = str(e)
                             out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r"
                     elif cmd.startswith("WRITEFILE:"):

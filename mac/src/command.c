@@ -423,6 +423,27 @@ BridgeResult ExecuteCommand(const char *command, CommandResult *result)
 	return kBridgeNoErr;
 }
 
+/* Defined further down, after the senders it calls (0.8d69). */
+static BridgeResult ExecuteAE(OSType targetSig, OSType evtClass, OSType evtID,
+							  const char *payload, long len, long waitTicks,
+							  Boolean asTree, CommandResult *result);
+
+BridgeResult ExecuteAppleEvent(OSType targetSig, OSType evtClass, OSType evtID,
+							   const char *directObj, long doLen, long waitTicks,
+							   CommandResult *result)
+{
+	return ExecuteAE(targetSig, evtClass, evtID, directObj, doLen, waitTicks, false, result);
+}
+
+/* AEDESC: the parameters as a descriptor tree, the reply's direct parameter
+ * back as a hex-encoded tree (see SendDescAE). */
+BridgeResult ExecuteDescEvent(OSType targetSig, OSType evtClass, OSType evtID,
+							  const char *tree, long treeLen, long waitTicks,
+							  CommandResult *result)
+{
+	return ExecuteAE(targetSig, evtClass, evtID, tree, treeLen, waitTicks, true, result);
+}
+
 void CleanupCommandResult(CommandResult *result)
 {
 	if (result->outData != NULL) {
@@ -444,6 +465,27 @@ void CleanupCommandResult(CommandResult *result)
  * of the THINK suite). Anything else waits, but only for as long as it said it
  * would — see AE_SEND_DEFAULT_TIMEOUT in applebridge.h for what that cost.
  */
+/* The reply's own error: keyErrorNumber and keyErrorString, as the handler set
+ * them (see the comment at the call in SendGenericAE). Shared with AEDESC. */
+static void ReadHandlerError(const AppleEvent *reply, long *handlerErr, char *handlerMsg)
+{
+	DescType gotType;
+	Size     gotSize;
+	long     code = 0;
+
+	if (AEGetParamPtr(reply, keyErrorNumber, typeLongInteger, &gotType,
+					  (Ptr)&code, sizeof(code), &gotSize) == noErr && code != 0) {
+		*handlerErr = code;
+		gotSize = 0;
+		if (AEGetParamPtr(reply, keyErrorString, typeChar, &gotType,
+						  (Ptr)handlerMsg, (Size)(AE_HANDLER_MSG_MAX - 1),
+						  &gotSize) != noErr)
+			gotSize = 0;
+		if (gotSize < 0) gotSize = 0;
+		handlerMsg[gotSize] = '\0';
+	}
+}
+
 static OSErr SendGenericAE(ProcessSerialNumber *psn, OSType evtClass, OSType evtID,
 						   const char *directObj, long doLen, long waitTicks,
 						   Handle *outH, long *outLen, Boolean *capped,
@@ -454,9 +496,6 @@ static OSErr SendGenericAE(ProcessSerialNumber *psn, OSType evtClass, OSType evt
 	AEAddressDesc target;
 	AEDesc dataDesc;
 	long size;
-	DescType gotType;
-	Size gotSize;
-	long code;
 
 	*outH = NULL;
 	*outLen = 0;
@@ -512,18 +551,7 @@ static OSErr SendGenericAE(ProcessSerialNumber *psn, OSType evtClass, OSType evt
 	 * typeLongInteger and not typeShortInteger: the AEM coerces, and an app that
 	 * returns a short would otherwise be read as errAECoercionFail here — which
 	 * would invent a failure where the target reported none. */
-	code = 0;
-	if (AEGetParamPtr(&reply, keyErrorNumber, typeLongInteger, &gotType,
-					  (Ptr)&code, sizeof(code), &gotSize) == noErr && code != 0) {
-		*handlerErr = code;
-		gotSize = 0;
-		if (AEGetParamPtr(&reply, keyErrorString, typeChar, &gotType,
-						  (Ptr)handlerMsg, (Size)(AE_HANDLER_MSG_MAX - 1),
-						  &gotSize) != noErr)
-			gotSize = 0;
-		if (gotSize < 0) gotSize = 0;
-		handlerMsg[gotSize] = '\0';
-	}
+	ReadHandlerError(&reply, handlerErr, handlerMsg);
 
 	if (ReplyTextToTemp(&reply, outH, outLen, capped)) {
 		AEDisposeDesc(&reply);
@@ -564,13 +592,263 @@ static OSErr SendGenericAE(ProcessSerialNumber *psn, OSType evtClass, OSType evt
 	return noErr;
 }
 
+/* ---- AEDESC (0.8d69): an Apple Event built from a descriptor tree --------
+ *
+ * AESEND carries one TEXT direct parameter, and that is all most events need.
+ * The object model is different: `get text of window 2` sends an OBJECT
+ * SPECIFIER, a nested record ('obj ' {want, form, seld, from}), and `make`
+ * sends a class and a record of properties (lesson 11, 2026-12-08; also
+ * THINK C's KAHL/MAKE, whose direct parameter is a required 'obj ').
+ *
+ * The host writes the parameters in a readable notation (host/aedesc.py, after
+ * Apple's AEBuild) and sends them here as a small binary tree; the daemon only
+ * rebuilds descriptors - no parser in C. One node:
+ *   'D' type[4] len[4] bytes      a descriptor of that type with those bytes
+ *   'L' count[4] node...          a list
+ *   'R' type[4] count[4] (key[4] node)...   a record; type other than 'reco'
+ *                                           is applied by AECoerceDesc
+ *   'C' type[4] node              node coerced to type (AECoerceDesc)
+ * The request is count[4] (key[4] node)...: the event's parameters, '----' the
+ * direct one. The reply's direct parameter comes back in the same notation,
+ * hex-encoded, so the text control hop never sees a raw byte. */
+#define AED_MAX_DEPTH 16
+
+static long AedGet32(const unsigned char *p)
+{
+	return ((long)p[0] << 24) | ((long)p[1] << 16) | ((long)p[2] << 8) | (long)p[3];
+}
+
+static OSErr AedDecode(const unsigned char **pp, const unsigned char *end, AEDesc *out, short depth)
+{
+	const unsigned char *p = *pp;
+	unsigned char tag;
+	DescType type;
+	AEKeyword key;
+	long     n, i;
+	AEDesc   item, rec;
+	OSErr    err = noErr;
+
+	out->descriptorType = typeNull;
+	out->dataHandle = NULL;
+	if (depth > AED_MAX_DEPTH || p >= end) return paramErr;
+	tag = *p++;
+	if (tag == 'D') {
+		if (end - p < 8) return paramErr;
+		type = (DescType)AedGet32(p); n = AedGet32(p + 4); p += 8;
+		if (n < 0 || end - p < n) return paramErr;
+		err = AECreateDesc(type, (Ptr)p, n, out);
+		p += n;
+	} else if (tag == 'L') {
+		if (end - p < 4) return paramErr;
+		n = AedGet32(p); p += 4;
+		err = AECreateList(NULL, 0, false, out);
+		for (i = 0; err == noErr && i < n; i++) {
+			err = AedDecode(&p, end, &item, depth + 1);
+			if (err == noErr) {
+				err = AEPutDesc(out, 0, &item);     /* 0 = append */
+				AEDisposeDesc(&item);
+			}
+		}
+	} else if (tag == 'R') {
+		if (end - p < 8) return paramErr;
+		type = (DescType)AedGet32(p); n = AedGet32(p + 4); p += 8;
+		err = AECreateList(NULL, 0, true, &rec);
+		for (i = 0; err == noErr && i < n; i++) {
+			if (end - p < 4) { err = paramErr; break; }
+			key = (AEKeyword)AedGet32(p); p += 4;
+			err = AedDecode(&p, end, &item, depth + 1);
+			if (err == noErr) {
+				err = AEPutKeyDesc(&rec, key, &item);
+				AEDisposeDesc(&item);
+			}
+		}
+		if (err != noErr)
+			AEDisposeDesc(&rec);
+		else if (type == typeAERecord)
+			*out = rec;
+		else {
+			/* A record coerces to any type by taking that type (IM IAC 4-46):
+			 * this is how 'obj ', 'rang' and the like are made. */
+			err = AECoerceDesc(&rec, type, out);
+			AEDisposeDesc(&rec);
+		}
+	} else if (tag == 'C') {
+		if (end - p < 4) return paramErr;
+		type = (DescType)AedGet32(p); p += 4;
+		err = AedDecode(&p, end, &item, depth + 1);
+		if (err == noErr) {
+			err = AECoerceDesc(&item, type, out);
+			AEDisposeDesc(&item);
+		}
+	} else
+		err = paramErr;
+	if (err != noErr) AEDisposeDesc(out);
+	*pp = p;
+	return err;
+}
+
+static void AedPut32(Handle h, long v)
+{
+	unsigned char b[4];
+	b[0] = (unsigned char)(v >> 24); b[1] = (unsigned char)(v >> 16);
+	b[2] = (unsigned char)(v >> 8);  b[3] = (unsigned char)v;
+	PtrAndHand(b, h, 4);
+}
+
+static Boolean AedIsRecordType(DescType t)
+{
+	/* object specifier, range, comparison, logical, insertion location,
+	 * the 'whose' test - written as codes, AEObjects.h is not included here */
+	return t == typeAERecord || t == 'obj ' || t == 'rang' || t == 'cmpd'
+		|| t == 'logi' || t == 'insl' || t == 'exmn';
+}
+
+static void AedEncode(const AEDesc *d, Handle h, short depth)
+{
+	DescType  t = d->descriptorType;
+	AEKeyword key;
+	AEDesc    item, rec;
+	long      n, i, size;
+	unsigned char tag;
+
+	if (GetHandleSize(h) > MAX_DYNAMIC_RESPONSE / 2 - 64) return;   /* the host sees a short tree */
+	if (depth < AED_MAX_DEPTH && t == typeAEList && AECountItems(d, &n) == noErr) {
+		tag = 'L'; PtrAndHand(&tag, h, 1); AedPut32(h, n);
+		for (i = 1; i <= n; i++)
+			if (AEGetNthDesc(d, i, typeWildCard, &key, &item) == noErr) {
+				AedEncode(&item, h, depth + 1);
+				AEDisposeDesc(&item);
+			} else {
+				tag = 'D'; PtrAndHand(&tag, h, 1); AedPut32(h, typeNull); AedPut32(h, 0);
+			}
+		return;
+	}
+	if (depth < AED_MAX_DEPTH && AedIsRecordType(t)
+			&& AECoerceDesc(d, typeAERecord, &rec) == noErr) {
+		if (AECountItems(&rec, &n) == noErr) {
+			tag = 'R'; PtrAndHand(&tag, h, 1); AedPut32(h, t); AedPut32(h, n);
+			for (i = 1; i <= n; i++)
+				if (AEGetNthDesc(&rec, i, typeWildCard, &key, &item) == noErr) {
+					AedPut32(h, key);
+					AedEncode(&item, h, depth + 1);
+					AEDisposeDesc(&item);
+				} else {
+					AedPut32(h, '????');
+					tag = 'D'; PtrAndHand(&tag, h, 1); AedPut32(h, typeNull); AedPut32(h, 0);
+				}
+			AEDisposeDesc(&rec);
+			return;
+		}
+		AEDisposeDesc(&rec);
+	}
+	size = (d->dataHandle != NULL) ? GetHandleSize(d->dataHandle) : 0;
+	tag = 'D'; PtrAndHand(&tag, h, 1); AedPut32(h, t); AedPut32(h, size);
+	if (size > 0) {
+		HLock(d->dataHandle);
+		PtrAndHand(*d->dataHandle, h, size);
+		HUnlock(d->dataHandle);
+	}
+}
+
+/* Binary -> hex in place (the handle doubles). */
+static Boolean AedToHex(Handle h)
+{
+	static const char hx[] = "0123456789ABCDEF";
+	long n = GetHandleSize(h), i;
+	unsigned char *p;
+
+	SetHandleSize(h, n * 2);
+	if (MemError() != noErr) return false;
+	p = (unsigned char *)*h;
+	for (i = n - 1; i >= 0; i--) {
+		unsigned char b = p[i];
+		p[2 * i + 1] = hx[b & 15];
+		p[2 * i] = hx[b >> 4];
+	}
+	return true;
+}
+
+static OSErr SendDescAE(ProcessSerialNumber *psn, OSType evtClass, OSType evtID,
+						const char *payload, long len, long waitTicks,
+						Handle *outH, long *outLen, Boolean *badTree,
+						long *handlerErr, char *handlerMsg)
+{
+	const unsigned char *p = (const unsigned char *)payload, *end = p + len;
+	AppleEvent event, reply;
+	AEAddressDesc target;
+	AEDesc   param;
+	AEKeyword key;
+	long     n, i;
+	OSErr    err;
+	Handle   h;
+
+	*outH = NULL;
+	*outLen = 0;
+	*badTree = false;
+	*handlerErr = 0;
+	handlerMsg[0] = '\0';
+
+	err = AECreateDesc(typeProcessSerialNumber, psn, sizeof(*psn), &target);
+	if (err != noErr) return err;
+	err = AECreateAppleEvent(evtClass, evtID, &target,
+							 kAutoGenerateReturnID, kAnyTransactionID, &event);
+	AEDisposeDesc(&target);
+	if (err != noErr) return err;
+
+	n = (len >= 4) ? AedGet32(p) : 0;
+	if (len >= 4) p += 4;
+	for (i = 0; err == noErr && i < n; i++) {
+		if (end - p < 4) { err = paramErr; break; }
+		key = (AEKeyword)AedGet32(p); p += 4;
+		err = AedDecode(&p, end, &param, 0);
+		if (err == noErr) {
+			err = AEPutParamDesc(&event, key, &param);
+			AEDisposeDesc(&param);
+		}
+	}
+	if (err != noErr) {
+		*badTree = true;          /* nothing was sent */
+		AEDisposeDesc(&event);
+		return err;
+	}
+
+	if (waitTicks <= 0) {
+		err = AESend(&event, &reply, kAENoReply | kAECanSwitchLayer,
+					 kAENormalPriority, kAEDefaultTimeout, NULL, NULL);
+		AEDisposeDesc(&event);
+		return err;
+	}
+	if (waitTicks > AE_SEND_MAX_TIMEOUT) waitTicks = AE_SEND_MAX_TIMEOUT;
+	err = AESend(&event, &reply, kAEWaitReply | kAECanSwitchLayer,
+				 kAENormalPriority, waitTicks, NULL, NULL);
+	AEDisposeDesc(&event);
+	if (err != noErr) return err;
+
+	ReadHandlerError(&reply, handlerErr, handlerMsg);
+	if (AEGetParamDesc(&reply, keyDirectObject, typeWildCard, &param) == noErr) {
+		h = NewHandle(0);
+		if (h != NULL) {
+			AedEncode(&param, h, 0);
+			NoteHeap();
+			if (AedToHex(h)) {
+				*outH = h;
+				*outLen = GetHandleSize(h);
+			} else
+				DisposeHandle(h);
+		}
+		AEDisposeDesc(&param);
+	}
+	AEDisposeDesc(&reply);
+	return noErr;
+}
+
 /*
  * Send an arbitrary Apple Event to the app with the given creator signature and
  * return its reply text as a CommandResult — reusing the command response path.
  */
-BridgeResult ExecuteAppleEvent(OSType targetSig, OSType evtClass, OSType evtID,
-							   const char *directObj, long doLen, long waitTicks,
-							   CommandResult *result)
+static BridgeResult ExecuteAE(OSType targetSig, OSType evtClass, OSType evtID,
+							  const char *directObj, long doLen, long waitTicks,
+							  Boolean asTree, CommandResult *result)
 {
 	OSErr err;
 	ProcessSerialNumber psn;
@@ -602,8 +880,19 @@ BridgeResult ExecuteAppleEvent(OSType targetSig, OSType evtClass, OSType evtID,
 	 * five minutes 'dosc' needs — the whole point of R16's second verb. */
 	if (waitTicks < 0) waitTicks = AE_SEND_DEFAULT_TIMEOUT;
 
-	err = SendGenericAE(&psn, evtClass, evtID, directObj, doLen, waitTicks,
-						&h, &len, &capped, &handlerErr, handlerMsg);
+	if (asTree) {
+		Boolean badTree;
+		capped = false;
+		err = SendDescAE(&psn, evtClass, evtID, directObj, doLen, waitTicks,
+						 &h, &len, &badTree, &handlerErr, handlerMsg);
+		if (err != noErr && badTree) {
+			strcpy(result->errData, "AEDESC: malformed descriptor tree - nothing was sent");
+			result->exitCode = err;
+			return kBridgeCommandErr;
+		}
+	} else
+		err = SendGenericAE(&psn, evtClass, evtID, directObj, doLen, waitTicks,
+							&h, &len, &capped, &handlerErr, handlerMsg);
 	if (err != noErr) {
 		/* -1712 here is the guard doing its job, not a fault: the target did not
 		 * answer inside the bound. Say which, so the caller can tell a timeout
