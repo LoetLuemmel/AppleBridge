@@ -171,10 +171,31 @@ def test_control_port_clamps_the_caller_supplied_bound():
 
 
 # --- 4. the daemon: no AE_SCRIPT_TIMEOUT on this path -----------------------
+def _body(signature):
+    start = COMMAND_SRC.index(signature)
+    while COMMAND_SRC.find(";", start) < COMMAND_SRC.find("{", start):   # skip a prototype
+        start = COMMAND_SRC.index(signature, start + 1)
+    depth, i = 0, COMMAND_SRC.index("{", start)
+    for j in range(i, len(COMMAND_SRC)):
+        if COMMAND_SRC[j] == "{":
+            depth += 1
+        elif COMMAND_SRC[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return COMMAND_SRC[start:j + 1]
+    raise AssertionError("unbalanced " + signature)
+
+
 def _generic_ae_body():
-    start = COMMAND_SRC.index("static OSErr SendGenericAE")
-    end = COMMAND_SRC.index("BridgeResult ExecuteAppleEvent", start)
-    return COMMAND_SRC[start:end]
+    return _body("static OSErr SendGenericAE")
+
+
+def test_the_descriptor_sender_keeps_both_bounds():
+    """AEDESC (0.8d69) addresses any application too: the same two guards."""
+    body = _body("static OSErr SendDescAE")
+    assert "waitTicks <= 0" in body and "kAENoReply" in body
+    assert "waitTicks > AE_SEND_MAX_TIMEOUT" in body
+    assert "AE_SCRIPT_TIMEOUT" not in body
 
 
 def test_the_arbitrary_event_sender_no_longer_uses_the_toolserver_timeout():
@@ -202,7 +223,7 @@ def test_the_daemon_clamps_the_bound_it_was_given():
 
 
 def test_an_unstated_bound_becomes_the_interactive_default():
-    exec_body = COMMAND_SRC[COMMAND_SRC.index("BridgeResult ExecuteAppleEvent"):]
+    exec_body = _body("static BridgeResult ExecuteAE(")
     assert "waitTicks = AE_SEND_DEFAULT_TIMEOUT" in exec_body
 
 

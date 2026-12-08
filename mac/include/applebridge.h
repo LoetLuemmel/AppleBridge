@@ -68,6 +68,7 @@
 #define PROTO_CLICK "CLICK:"           /* host->daemon: inject a mouse click */
 #define PROTO_STAT "STAT"              /* host->daemon: report liveness counters */
 #define PROTO_AESEND "AESEND:"         /* host->daemon: send an arbitrary Apple Event */
+#define PROTO_AEDESC "AEDESC:"         /* host->daemon: the same, parameters as a descriptor tree (0.8d69) */
 #define PROTO_CLIPGET "CLIPGET"        /* host->daemon: read the guest TEXT scrap */
 #define PROTO_CLIPSET "CLIPSET:"       /* host->daemon: set the guest TEXT scrap */
 #define PROTO_LISTDIR "LISTDIR:"       /* host->daemon: native directory listing (no ToolServer) */
@@ -157,6 +158,12 @@ BridgeResult ExecuteCommand(const char *command, CommandResult *result);
 BridgeResult ExecuteAppleEvent(OSType targetSig, OSType evtClass, OSType evtID,
 							   const char *directObj, long doLen, long waitTicks,
 							   CommandResult *result);
+/* AEDESC (0.8d69): every parameter as a descriptor tree, so object specifiers,
+ * records and lists can be sent; the reply's direct parameter comes back as a
+ * hex-encoded tree. Format: mac/src/command.c, host/aedesc.py. */
+BridgeResult ExecuteDescEvent(OSType targetSig, OSType evtClass, OSType evtID,
+							  const char *tree, long treeLen, long waitTicks,
+							  CommandResult *result);
 void CleanupCommandResult(CommandResult *result);
 
 /* Send a Quit Apple Event to a running app by creator signature (QUIT: verb) */

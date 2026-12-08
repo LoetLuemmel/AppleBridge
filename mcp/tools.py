@@ -30,6 +30,7 @@ import mpw  # noqa: E402  (build-step verification: the artefact is the oracle)
 import loop_guard  # noqa: E402  (repetition made visible for a model-driven loop)
 import guests as guest_table  # noqa: E402  (D-028: host/guests.conf, for the `guest` parameter)
 import pump_probe  # noqa: E402  (is the target reading, before a no-reply send)
+import aedesc  # noqa: E402  (AEDESC: event parameters as descriptor trees, object specifiers)
 import c89_lint  # noqa: E402  (name the C99 habits MPW's 1994 compiler rejects)
 import fb_export  # noqa: E402  (host-side framebuffer capture from a local Basilisk)
 import guest_remote  # noqa: E402  (the same tools on a guest's own machine, over SSH)
@@ -906,7 +907,28 @@ while the daemon waits for a reply, an application that is not yielding holds
 the whole machine, bridge included. Read the target's vocabulary first
 (`host/tools/guest_explore.py aete <path>`) — if the event declares its reply
 'null', as KAHL/RUN and KAHL/MAKE do, pass expect_reply=false and nothing can
-block. Otherwise wait_seconds bounds it (default 30, max 180).""",
+block. Otherwise wait_seconds bounds it (default 30, max 180).
+
+OBJECTS, RECORDS, LISTS (daemon 0.8d69): `parameters` sends EVERY parameter as a
+descriptor, in the notation of Apple's AEBuild — the way to reach the object
+model (get/set/count/make/close on an application's windows, documents ...)
+and any event whose direct parameter is not text (THINK C's KAHL/MAKE wants an
+'obj '). The reply then comes back as a descriptor too: `reply` in the same
+notation, `reply_value` as plain JSON (records as objects, an object specifier
+with "_type": "obj ").
+  get text of window "Notes":   class='core', id='getd', parameters=
+    '----':obj{want:type(prop), form:prop, seld:type(ctxt),
+               from:obj{want:type(cwin), form:name, seld:"Notes", from:null()}}
+  count windows:                class='core', id='cnte', parameters=
+    '----':null(), kocl:type(cwin)
+  make a window:                class='core', id='crel', parameters=
+    kocl:type(cwin), prdt:{pnam:"Notes", ctxt:"Hello"}
+Notation: "text", 12, true, [list], {record}, obj{typed record}, type(cwin) /
+enum(name) / a bare code (= enumerated), null(), long(v) / qdrt([..]) to coerce
+(a list -> rectangle is AppleScript's {left, top, right, bottom}),
+TYPE(«hex») raw bytes; codes shorter than 4 are space-padded, quote odd ones:
+'c@#!'. Forms: name, indx (seld = a number, -1 = last), prop (seld = type(code)).
+Read the target's 'aete' for its classes and property codes first.""",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -914,6 +936,7 @@ block. Otherwise wait_seconds bounds it (default 30, max 180).""",
                 "event_class": {"type": "string", "description": "4-char event class (e.g. misc, aevt, core)"},
                 "event_id": {"type": "string", "description": "4-char event id (e.g. dosc, quit, getd)"},
                 "direct_object": {"type": "string", "description": "Optional text direct object (e.g. a script or property spec)"},
+                "parameters": {"type": "string", "description": "Instead of direct_object: every parameter as AEBuild-like text, e.g. '----':obj{want:type(cwin), form:indx, seld:1, from:null()} (object specifiers, records, lists, typed values; daemon 0.8d69). The reply comes back decoded."},
                 "expect_reply": {"type": "boolean", "description": "False = send kAENoReply and return at once (correct when the aete says reply 'null'; cannot block the guest). Default true."},
                 "wait_seconds": {"type": "number", "description": "How long the DAEMON may block waiting for the reply, 1-180. Default 30 (interactive). Ignored when expect_reply is false."}
             },
@@ -2568,8 +2591,33 @@ AE_WAIT_DEFAULT_SECONDS = 30.0     # interactive; the daemon's own default
 AE_WAIT_MAX_SECONDS = 180.0        # the daemon clamps here too — see applebridge.h
 
 
+def _decode_tree_reply(stdout, stderr, status):
+    """AEDESC's reply: the direct parameter as a hex-encoded tree. A daemon older
+    than 0.8d69 has no AEDESC; the verb then falls through to ToolServer, which
+    answers with something that is not hex, or with nothing at all - say THAT
+    rather than hand back an empty success."""
+    text = (stdout or "").strip()
+    if not text:
+        if status == 0 and not stderr:
+            return {"reply": None, "reply_value": None,
+                    "note": "the event was handled and returned no direct parameter (set, "
+                            "close and the like do not); a daemon older than 0.8d69 would "
+                            "also answer empty - mac_status build= says which"}
+        return {}
+    try:
+        node = aedesc.decode(bytes.fromhex(text))
+    except ValueError as e:
+        return {"success": False,
+                "error": (stderr + "; " if stderr else "") +
+                         f"reply is not a descriptor tree ({e}): a daemon without AEDESC "
+                         "(needs 0.8d69) passes the verb to ToolServer",
+                "reply_raw": text[:300]}
+    return {"reply": aedesc.to_text(node), "reply_value": aedesc.to_value(node)}
+
+
 def mac_send_apple_event(target_creator: str, event_class: str, event_id: str,
                          direct_object: Optional[str] = None,
+                         parameters: Optional[str] = None,
                          expect_reply: bool = True,
                          wait_seconds: float = AE_WAIT_DEFAULT_SECONDS,
                          skip_pump_probe: bool = False) -> Dict[str, Any]:
@@ -2590,7 +2638,18 @@ def mac_send_apple_event(target_creator: str, event_class: str, event_id: str,
             if not isinstance(val, str) or not (1 <= len(val) <= 4):
                 return {"success": False, "error": f"{label} must be a 1-4 char code"}
         do_b64 = ""
-        if direct_object:
+        tree = None
+        if parameters is not None and parameters.strip():
+            if direct_object:
+                return {"success": False,
+                        "error": "give direct_object OR parameters, not both: in parameters "
+                                 "a text direct object is '----':\"text\""}
+            try:
+                tree = aedesc.encode_params(aedesc.parse(parameters))
+            except ValueError as e:
+                return {"success": False, "error": f"parameters: {e}"}
+            do_b64 = base64.b64encode(tree).decode("ascii")
+        elif direct_object:
             do_b64 = base64.b64encode(
                 direct_object.encode("mac_roman", errors="replace")).decode("ascii")
         if expect_reply:
@@ -2626,13 +2685,14 @@ def mac_send_apple_event(target_creator: str, event_class: str, event_id: str,
             # made. Recorded so a later reader sees WHY nothing was probed.
             probe_info = {"skipped": True, "why": why}
 
-        verb = (f"AESEND:{_ostype_hex(target_creator)}:{_ostype_hex(event_class)}:"
+        verb = (f"{'AEDESC' if tree is not None else 'AESEND'}:"
+                f"{_ostype_hex(target_creator)}:{_ostype_hex(event_class)}:"
                 f"{_ostype_hex(event_id)}:{do_b64}:{ticks}")
         # Our own read has to outlast the daemon's bound, or we would report a
         # timeout the daemon has not reached yet and leave the caller unsure
         # which side gave up.
         status, stdout, stderr = conn.send_command(verb, timeout=secs + 20.0)
-        return {
+        out = {
             "success": status == 0,
             "status": status,
             "target": target_creator,
@@ -2643,6 +2703,9 @@ def mac_send_apple_event(target_creator: str, event_class: str, event_id: str,
             "error": stderr if stderr else None,
             "probe": probe_info,
         }
+        if tree is not None:
+            out.update(_decode_tree_reply(stdout, stderr, status))
+        return out
     except Exception as e:
         return {"success": False, "error": str(e)}
 

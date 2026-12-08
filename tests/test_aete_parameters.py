@@ -40,6 +40,36 @@ def events():
     return found
 
 
+SPLASH = os.path.join(_ROOT, "tests", "fixtures", "splashdemo.aete")
+
+
+def splash_classes():
+    with open(SPLASH, "rb") as fh:
+        found = ge.parse_aete_classes(fh.read())
+    assert found, "SplashDemo's classes stopped parsing"
+    return {cl["code"] + ("s" if cl["name"].endswith("s") else ""): cl
+            for _suite, cls in found for cl in cls}
+
+
+def test_classes_and_properties_are_read_not_skipped():
+    """An object-model client builds `text of window "Notes"` from a class code,
+    a property code and a key form - none of them is in the events. Lesson 12's
+    agent (2026-12-08) had to DeRez the 'aete' to find SplashDemo's `pbnd`."""
+    cl = splash_classes()
+    props = {p[1]: p for p in cl["cwin"]["properties"]}
+    assert set(props) == {"pnam", "ctxt", "pbnd", "pidx"}
+    assert props["pbnd"][2] == "qdrt"
+    assert cl["capp"]["elements"] == [("cwin", ["indx", "name"])]
+
+
+def test_read_only_is_told_apart_from_read_write():
+    """`set index of window 1 to 3` failed with -10006 in lesson 11; the
+    dictionary says so in advance, and the listing has to show it."""
+    props = {p[1]: p for p in splash_classes()["cwin"]["properties"]}
+    assert props["pidx"][4] is False
+    assert props["pnam"][4] and props["ctxt"][4] and props["pbnd"][4]
+
+
 def test_the_terminology_still_parses():
     assert len(events()) > 20
 

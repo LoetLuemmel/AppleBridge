@@ -186,7 +186,31 @@ def parse_aete(buf, align):
         return None                                  # wrong alignment guess
 
 
-def _parse_aete(buf, align):
+def parse_aete_classes(buf, align=False):
+    """-> [(suite, [{name, code, desc, properties: [(name, code, type, desc, writable)],
+    elements: [(class, [key forms])]}])], or None.
+
+    The other half of the terminology, and the one an OBJECT-MODEL client needs:
+    `get text of window "Notes"` is built from a class code (cwin), a property
+    code (ctxt) and a key form (name), and none of them is in the events. Until
+    2026-12-08 this walk skipped them; lesson 12's agent had to DeRez the 'aete'
+    through ToolServer to learn SplashDemo's `pbnd`.
+    """
+    out = []
+    try:
+        _parse_aete(buf, align, classes_out=out)
+    except (EOFError, IndexError, ValueError):
+        pass
+    return out or None
+
+
+# Property flags word: bit 12 (0x1000) set = read/write (Rez's `readWrite`),
+# measured on SplashDemo's 'aete' (2026-12-08): name/text/bounds readWrite,
+# index readOnly.
+AETE_PROP_WRITABLE = 0x1000
+
+
+def _parse_aete(buf, align, classes_out=None):
     c = _Cur(buf)
     c.u16(); c.u16(); c.u16()                        # version, language, script
     suites = []
@@ -231,14 +255,21 @@ def _parse_aete(buf, align):
         # FIRST suite is usually the Required Suite with NO events, so a parser
         # that stops there reports nothing at all — which is what this did.
         try:
+            classes = []
             for _ in range(c.u16()):                 # classes
-                c.pstr(align); c.ostype(); c.pstr(align)
+                cn = c.pstr(align); cc = c.ostype(); cd = c.pstr(align)
+                props, elems = [], []
                 for _ in range(c.u16()):             # properties
-                    c.pstr(align); c.ostype(); c.ostype(); c.pstr(align); c.u16()
+                    pn = c.pstr(align); pc = c.ostype(); pt = c.ostype()
+                    pd = c.pstr(align); pf = c.u16()
+                    props.append((pn, pc, pt, pd, bool(pf & AETE_PROP_WRITABLE)))
                 for _ in range(c.u16()):             # elements
-                    c.ostype()
-                    for _ in range(c.u16()):         # key forms
-                        c.ostype()
+                    ec = c.ostype()
+                    elems.append((ec, [c.ostype() for _ in range(c.u16())]))   # key forms
+                classes.append({"name": cn, "code": cc, "desc": cd,
+                                "properties": props, "elements": elems})
+            if classes_out is not None and classes:
+                classes_out.append((name, classes))
             for _ in range(c.u16()):                 # comparisons
                 c.pstr(align); c.ostype(); c.pstr(align)
             for _ in range(c.u16()):                 # enumerations
@@ -269,13 +300,15 @@ def cmd_aete(args):
     if not suites:
         print("  could not parse the terminology")
         return 1
+    classes = dict(parse_aete_classes(buf, align=False) or [])
     for name, desc, events, declared in suites:
-        if not events:
+        if not events and name not in classes:
             print(f"\n  suite: {name}  —  (no events)")
             continue
         print(f"\n  suite: {name}  —  {desc[:60]}")
         shown = f"{len(events)} of {declared}" if len(events) != declared else f"{declared}"
-        print(f"  {shown} events:")
+        if events:
+            print(f"  {shown} events:")
         for ev, cls, eid, ed, sig in events:
             print(f"    {cls}/{eid}  {ev:<22} {ed[:44]}")
             if not args.full:
@@ -293,13 +326,27 @@ def cmd_aete(args):
                 print(f"        {prm['keyword']}    {prm['name'][:18]:<18} "
                       f"{prm['type']}  ({mark})")
             print(f"        -> {verdict(sig)}")
+        for cl in classes.get(name, []):
+            if cl["code"] == "cwin" and cl["name"].endswith("s") and not cl["elements"] \
+                    and all(p[1] == "c@#!" for p in cl["properties"]):
+                continue                             # the plural entry: no terms of its own
+            print(f"  class {cl['code']}  {cl['name']:<20} {cl['desc'][:44]}")
+            for pn, pc, pt, pd, rw in cl["properties"]:
+                if pc == "c@#!":
+                    continue
+                print(f"        {pc}  {pn[:18]:<18} {pt}  {'r/w' if rw else 'read-only'}"
+                      f"   {pd[:36]}")
+            for ec, forms in cl["elements"]:
+                print(f"        elements {ec} by {', '.join(forms)}")
     return 0
 
 
 def verdict(sig):
     """Can this event be built with the tools in this repo? -> one sentence.
 
-    `AESEND` sends a `typeChar` direct object and nothing else. So an event is
+    `AESEND` sends a `typeChar` direct object and nothing else. (`AEDESC`, daemon
+    0.8d69, sends any descriptor - object specifiers included - so the "no" below
+    names the verb that can.) So an event is
     reachable when it needs no direct parameter, or when the one it declares is
     optional — and unreachable when a direct parameter of another type is
     mandatory. Stated as a judgement rather than left to the reader, because the
@@ -318,7 +365,8 @@ def verdict(sig):
     if d["type"] in ("TEXT", "ctxt", "cstr"):
         return f"AESEND-reachable (direct {d['type']} is text)"
     return (f"NOT constructible with AESEND: direct {d['type']} is required "
-            "and AESEND sends only typeChar")
+            "and AESEND sends only typeChar - reachable with AEDESC "
+            "(mac_send_apple_event parameters=..., daemon 0.8d69)")
 
 
 # --- verbs -------------------------------------------------------------------
