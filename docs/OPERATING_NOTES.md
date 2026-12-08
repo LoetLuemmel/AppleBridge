@@ -2934,3 +2934,26 @@ into ResEdit 2.1.1 on dev2019 — found that only half of it worked:
   Apple Event Manager reads `{left, top, right, bottom}`. A rectangle read back is printed raw,
   `qdrt(«top left bottom right»)`, and `reply_value` names the fields. To send one exactly,
   send it raw: `qdrt(«0064005000C801E0»)`.
+
+## 2026-12-08 — `KAHL/MAKE` with a project specifier, and how to read its outcome
+
+Measured on dev2019 (0.8d70, THINK Project Manager from Symantec C++ 7, a copy of
+lesson 11's `SplashDemo.π`). The `'obj '` direct parameter that `AESEND` could not
+send now goes through `parameters`:
+
+    target='KAHL', class='KAHL', id='MAKE', expect_reply=false, parameters=
+      '----':obj{want:type(PDOC), form:indx, seld:1, from:null()}, CNFM:false, CFLG:4
+
+* **`CFLG:4` ("Use Disk") is what makes it see an edited file.** With it, a
+  `SetFile -m .` on the source was enough for the make to recompile it; this is the
+  case the 2026-08-05 note above ran into without the flag.
+* **The reply is `null`, so the outcome is read from the object model**, not from
+  the status. Both live on the source element:
+  `obj{want:type(prop), form:prop, seld:type(MAKE), from:obj{want:type(SFIL), form:name, seld:"SplashDemo.c", from:obj{want:type(PDOC), form:indx, seld:1, from:null()}}}`
+  — `MAKE` (`needs_to_be_compiled`) is `false` after a good compile and **stays
+  `true` after a failed one**; `COMP` (`compiled_at`, a signed long, add 2^32)
+  becomes the source's modification date when it compiled.
+* **The error text is not reachable as an object.** It goes to the non-modal
+  *Compile Errors* window (`File "SplashDemo.c"; Line 876 / Error: syntax error`),
+  which keeps the bridge alive but has no class: `get name of window 1` answers
+  −1723 (no accessor). Read it from the screen.
