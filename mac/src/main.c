@@ -4690,6 +4690,56 @@ ptr_reply:
     gLastTX = TickCount(); gTXCount++;
 }
 
+/* "AEDESC:53706c44:636f7265:67657464:145:1200" -> "AEDESC SplD core/getd 145 B",
+ * in place (the result is never longer). Anything that does not parse is left
+ * as it was: this is only the console's echo, never the command itself. */
+static int HexNib(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static void NameAEHeader(char *vt)
+{
+    char out[48];        /* "AEDESC SplD core/getd " + up to 10 digits + " B" */
+    char code[3][5];
+    const char *p = vt + 7;          /* both prefixes are 7 characters */
+    short f, k, o;
+    long len = 0;
+
+    for (f = 0; f < 3; f++) {
+        for (k = 0; k < 4; k++) {
+            int hi = HexNib(p[0]), lo = HexNib(p[1]);
+            unsigned char ch;
+            if (hi < 0 || lo < 0) return;
+            ch = (unsigned char)(hi * 16 + lo);
+            code[f][k] = (ch >= 32 && ch < 127) ? (char)ch : '.';
+            p += 2;
+        }
+        code[f][4] = '\0';
+        if (*p++ != ':') return;
+    }
+    while (*p >= '0' && *p <= '9') len = len * 10 + (*p++ - '0');
+    o = 0;
+    for (k = 0; k < 6; k++) out[o++] = vt[k];
+    out[o++] = ' ';
+    for (k = 0; k < 4; k++) out[o++] = code[0][k];
+    out[o++] = ' ';
+    for (k = 0; k < 4; k++) out[o++] = code[1][k];
+    out[o++] = '/';
+    for (k = 0; k < 4; k++) out[o++] = code[2][k];
+    if (len > 0) {
+        char *e = StatDec(StatStr(out + o, " "), len);
+        e = StatStr(e, " B");
+        *e = '\0';
+    } else {
+        out[o] = '\0';
+    }
+    strcpy(vt, out);
+}
+
 Boolean ProcessRequest(ABConn *conn, char *request, long requestLen)
 {
     char responseBuffer[RESP_SCRATCH];   /* small: fixed verb/error strings only (was 64 KB on the stack) */
@@ -4748,6 +4798,12 @@ Boolean ProcessRequest(ABConn *conn, char *request, long requestLen)
         }
         vt[vk] = '\0';
         if (mask >= 0 && colons > mask) strcat(vt, ":***");
+        /* AESEND/AEDESC carry their codes as hex ("AEDESC:53706c44:636f7265:...");
+         * name them instead: "AEDESC SplD core/getd 145 B". A viewer of the console
+         * (lesson 12's videos, 2026-12-08) reads the event, not its encoding. */
+        if (strncmp(vt, PROTO_AESEND, strlen(PROTO_AESEND)) == 0 ||
+            strncmp(vt, PROTO_AEDESC, strlen(PROTO_AEDESC)) == 0)
+            NameAEHeader(vt);
         if (strncmp(request, "PING", 4) == 0 ||
             strncmp(request, PROTO_STAT, strlen(PROTO_STAT)) == 0 ||
             strncmp(request, PROTO_PROCLIST "/Q", strlen(PROTO_PROCLIST) + 2) == 0)

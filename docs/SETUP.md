@@ -368,4 +368,4 @@ caveats for real hardware are in [SERIAL_TRANSPORT.md](SERIAL_TRANSPORT.md).
 ---
 
 **Last Updated:** August 1, 2026
-**Target:** AppleBridge 0.8d69 (protocol v0.2), Python host via launchd, 39 MCP tools
+**Target:** AppleBridge 0.8d70 (protocol v0.2), Python host via launchd, 39 MCP tools

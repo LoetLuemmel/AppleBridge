@@ -172,6 +172,19 @@ def test_daemon_dispatches_aedesc_with_the_aesend_header():
     assert "ExecuteDescEvent(" in MAIN_C
 
 
+def test_the_console_names_the_event_instead_of_its_hex():
+    """0.8d70: "AEDESC:53706c44:636f7265:67657464:145:1200" told a viewer of the
+    console nothing (lesson 12's videos); it reads "AEDESC SplD core/getd 145 B"."""
+    m = re.search(r"static void NameAEHeader\(.*?\n}\n", MAIN_C, re.S)
+    assert m, "NameAEHeader missing"
+    body = m.group(0)
+    assert "sprintf" not in body                      # the daemon is sprintf-free
+    assert "return;" in body                          # an unparsable header stays as it was
+    echo = MAIN_C[MAIN_C.index("--- Verbose visibility: one choke point"):]
+    echo = echo[:echo.index("AddLogLine(vt, 2)")]
+    assert "NameAEHeader(vt)" in echo and "PROTO_AEDESC" in echo
+
+
 def test_host_routes_aedesc_before_the_mpw_fall_through():
     fall = HOST_SRC.index('log(f"cmd: {redact_secrets(cmd)')
     assert HOST_SRC.index('cmd.startswith("AEDESC:")') < fall
