@@ -3026,3 +3026,28 @@ Measured on dev2019. The tool reads a file's `'aete'` and returns its events (ea
   BasiliskII at 100 % CPU with the bridge silent; the operator stopped it. Not isolated which
   part hung - the file loop or the system's own decompression - so the tool was not kept.
   Before trying again: no FCB loop, and run it under `mac_debug`.
+
+## 2026-12-09 — A slow Link is a background ToolServer, not a slow Link
+
+* **The same `Link` took 20–37 s with the Finder or the daemon in front and 0.3–0.4 s with
+  ToolServer in front** (dev2019; the 2013 measured 0.4 s only because ToolServer happened to be
+  front there). During the slow ones the emulator sat at ~5 % CPU: a background ToolServer runs
+  only when the front process yields, and with `idlewait true` Basilisk sleeps through the gaps.
+  Not the libraries, not `-sym`/`-w` (a 2-s outlier pair first looked like the flags; alternating
+  runs refuted it), not AppleShare, not the emulator prefs (identical on both hosts).
+* **Daemon 0.8d72 brings ToolServer to the front for a command** and hands the front back after,
+  unless someone else took it meanwhile or the previous front was the daemon itself.
+  `TSFRONT=off` in the prefs file turns it off (read at start). Measured with the Finder in
+  front: Link 36 s → 0.3–0.5 s; a short command costs ~0.2 s more for the switch; the whole
+  daemon ILinks in 0.6 s.
+* **Not an emulator artefact: real hardware shows it too.** SE/30 (68030, MacTCP, System 7.5),
+  same Link: SimpleText in front 22–23 s, ToolServer in front 6.4–7.4 s (×3.3, against ×60 under
+  Basilisk's `idlewait`); with 0.8d72 and SimpleText in front 7.4–8.4 s, the front handed back.
+  Also on 0.8d72 the same day: mbp2013 (Finder in front 0.4–0.5 s) and odroid-c2. The C2's cold
+  start after `mac_shutdown` hit its known deaf `tun0` (Störung 2) and c2watch restarted the
+  container twice - a startup fault of the C2's network, before any daemon runs.
+* **Measure a build step with the front process named.** A timing without `PROCLIST`'s front
+  flag beside it says nothing.
+* **A stale object hides behind a renamed one.** d71 had compiled `fileio.c` to
+  `:obj:fileio71.c.o`; `:obj:fileio.c.o` stayed pre-d71, and the next ILink failed with an
+  undefined `ReadRangeVerb`. Recompile every unit before a release link.

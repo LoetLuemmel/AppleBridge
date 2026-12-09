@@ -68,6 +68,9 @@ static AppPrefs gPrefs;
  * (TREE/D). Empty on a legacy setup. */
 const char *DaemonHome(void) { return gPrefs.home; }
 
+/* TSFRONT= (command.c): bring ToolServer to the front for a command. */
+Boolean ToolServerFront(void) { return gPrefs.tsFront != 0; }
+
 /* The port this daemon dials: TCPPORT= from the prefs, else BRIDGE_PORT. One port per guest lets n guests
  * share the hub's one address (D-028). */
 static unsigned short BridgePort(void)
