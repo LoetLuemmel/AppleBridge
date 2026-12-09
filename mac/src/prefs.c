@@ -50,6 +50,7 @@ void PrefsDefaults(AppPrefs *p)
     p->chrome = 0;                 /* NeXT frame (CHROME= absent) */
     p->font[0] = '\0';             /* Monaco 9 */
     p->fontSize = 0;
+    p->tsFront = 1;                /* ToolServer to the front for a command (TSFRONT=off: no) */
     p->extra[0] = '\0';
     p->appCount = 0;
 }
@@ -131,6 +132,10 @@ static void ParseLine(AppPrefs *p, const char *line)
     } else if (strncmp(line, "CHROME=", 7) == 0) {
         /* CHROME=system7 selects the classic Macintosh frame; anything else is NeXT. */
         p->chrome = (strncmp(line + 7, "system7", 7) == 0 || strncmp(line + 7, "System7", 7) == 0) ? 1 : 0;
+    } else if (strncmp(line, "TSFRONT=", 8) == 0) {
+        /* TSFRONT=off (or 0) leaves the front process alone; anything else: ToolServer to the front. */
+        p->tsFront = (strncmp(line + 8, "off", 3) == 0 || strncmp(line + 8, "Off", 3) == 0
+                      || line[8] == '0') ? 0 : 1;
     } else if (strncmp(line, "FONT=", 5) == 0) {
         /* FONT=<name> <size>: the name is everything up to the LAST space (font
          * names have spaces: "New York"), the size the digits after it. */
@@ -308,6 +313,9 @@ OSErr SavePrefs(const AppPrefs *p)
     }
     if (p->chrome == 1) {
         strcat(buf, "CHROME=system7\r");
+    }
+    if (p->tsFront == 0) {
+        strcat(buf, "TSFRONT=off\r");
     }
     if (p->font[0]) {
         strcat(buf, "FONT="); strcat(buf, p->font);

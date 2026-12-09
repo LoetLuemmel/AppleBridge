@@ -80,6 +80,64 @@ static void StrAppend(char *dst, const char *src)
 
 /* ----------------------------------------------------------------------- */
 
+/* main.c: TSFRONT= from the prefs (default on). */
+extern Boolean ToolServerFront(void);
+
+/* ---- ToolServer to the front for a command (0.8d72) ----------------------
+ * In the background ToolServer - and a Link running inside it - only gets the
+ * processor when the front process yields, and with Basilisk's idlewait the
+ * emulator sleeps through the gaps: the same Link took 20-37 s with the Finder
+ * or the daemon in front, 0.3-0.4 s with ToolServer in front, the emulator at
+ * ~5 % CPU throughout the slow ones (dev2019, 2026-12-09). So: ToolServer to
+ * the front for the command, the front handed back afterwards - but only if
+ * ToolServer still has it (nobody took it meanwhile), the previous process is
+ * still alive, and it is not the daemon itself (a faceless front process gains
+ * nothing, and would only make the next command slow again). */
+
+static Boolean IsFront(ProcessSerialNumber *psn)
+{
+	ProcessSerialNumber front;
+	Boolean same = false;
+	if (GetFrontProcess(&front) != noErr) return false;
+	if (SameProcess(&front, psn, &same) != noErr) return false;
+	return same;
+}
+
+/* -> true if it switched; *prev then names the process to hand the front back to. */
+static Boolean ToolServerToFront(ProcessSerialNumber *ts, ProcessSerialNumber *prev, char *diag)
+{
+	ProcessSerialNumber self;
+	EventRecord e;
+	unsigned long until;
+	Boolean same = false;
+
+	if (!ToolServerFront()) return false;
+	if (GetFrontProcess(prev) != noErr) return false;
+	if (SameProcess(prev, ts, &same) == noErr && same) return false;     /* already in front */
+	if (SetFrontProcess(ts) != noErr) return false;
+	/* SetFrontProcess is asynchronous: it takes effect when we yield. Mask 0
+	 * leaves every event queued for the main loop. */
+	until = TickCount() + 30;
+	while (TickCount() < until && !IsFront(ts))
+		(void)WaitNextEvent(0, &e, 1L, NULL);
+	Trace(diag, "front=TS ", IsFront(ts) ? 1 : 0);
+	if (GetCurrentProcess(&self) == noErr
+		&& SameProcess(prev, &self, &same) == noErr && same)
+		return false;                                   /* was us: leave ToolServer in front */
+	return true;
+}
+
+static void FrontBack(ProcessSerialNumber *ts, ProcessSerialNumber *prev)
+{
+	ProcessInfoRec info;
+	info.processInfoLength = sizeof(ProcessInfoRec);
+	info.processName = NULL;
+	info.processAppSpec = NULL;
+	if (!IsFront(ts)) return;                           /* someone else took the front */
+	if (GetProcessInformation(prev, &info) != noErr) return;   /* it quit meanwhile */
+	(void)SetFrontProcess(prev);                        /* takes effect at the main loop's yield */
+}
+
 static OSErr InitAppleEvents(void)
 {
 	OSErr err;
@@ -404,7 +462,12 @@ BridgeResult ExecuteCommand(const char *command, CommandResult *result)
 		return kBridgeCommandErr;
 	}
 
-	err = SendDoScript(&psn, command, &cmdHandle, &cmdLen, &capped, diag);
+	{
+		ProcessSerialNumber prev;
+		Boolean back = (found == kToolServerCreator) && ToolServerToFront(&psn, &prev, diag);
+		err = SendDoScript(&psn, command, &cmdHandle, &cmdLen, &capped, diag);
+		if (back) FrontBack(&psn, &prev);
+	}
 
 	if (err != noErr) {
 		/* Surface the full step trace to the host on failure. */

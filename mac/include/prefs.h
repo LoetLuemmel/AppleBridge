@@ -60,6 +60,11 @@ typedef struct {
     char    font[PREFS_NAME_LEN]; /* FONT=<name> <size> : the console log's font, e.g. "Geneva 9".
                                    * Empty => Monaco 9. Re-read live like CONSOLE= (2026-11-22). */
     short   fontSize;     /* the <size> of FONT=; 0 => 9 */
+    short   tsFront;      /* TSFRONT= : 1 (the default, key absent) brings ToolServer to the front for
+                           * a command and hands the front back after; 0 (TSFRONT=off) leaves the
+                           * front alone. A LINK in a background ToolServer took 20-37 s, in front
+                           * 0.4 s: ToolServer only runs when the front process yields, and with
+                           * idlewait the emulator sleeps through the gaps (dev2019, 2026-12-09). */
     char    extra[PREFS_EXTRA_LEN]; /* KEY=value lines no case below recognised, each ending in a
                                      * newline, written back verbatim by SavePrefs. Without this a
                                      * program built before a key existed DELETES it on its next
