@@ -264,6 +264,26 @@ def test_the_catalog_refuses_a_daemon_without_ranges():
     assert T._version_key("1.0") > T._version_key("0.8d71")
 
 
+def test_a_suite_listed_without_terms_means_the_whole_standard_suite():
+    # Visual Architect's template 'aete' in every TCL 2.0 program (MacNetScan MT,
+    # Mac-59 1.1, dev2019): four standard suites, no terms of their own. Inside
+    # Macintosh: IAC ch. 8 - "all of this suite, terms from 'aeut'", not "nothing";
+    # Mac-59 answered count windows -> 3 over Apple Events (2026-12-09).
+    b = _raw("tcl_template.aete")
+    m = aete.model(b)
+    assert m["complete"]
+    assert [s["code"] for s in m["whole_suites"]] == ["reqd", "core", "misc", "TEXT"]
+    s = R.summary(b)
+    assert s["events"] == 0 and s["suites"] == []
+    assert s["whole_suites"] == ["reqd", "core", "misc", "TEXT"]
+
+
+def test_a_suite_with_terms_is_not_a_whole_suite():
+    m = aete.model(load("splashdemo"))
+    named = {s["code"] for s in m["suites"] if s["events"] or s.get("classes")}
+    assert not named & {s["code"] for s in m["whole_suites"]}
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
