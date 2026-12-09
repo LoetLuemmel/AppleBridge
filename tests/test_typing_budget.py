@@ -143,7 +143,9 @@ def test_a_failed_injection_is_no_longer_reported_as_success():
     one shape in two days, after QUIT's "Quit OK" and append()'s ignored False."""
     src = open(os.path.join(_ROOT, "mac", "src", "main.c"), encoding="utf-8",
                errors="replace").read()
-    verb = src[src.index('if (strncmp(request, PROTO_TYPE'):][:1800]
+    # the handler left ProcessRequest in 0.8d73 (SC's internal error): read the function
+    verb = src[src.index('static void TypeVerb('):][:2400]
+    assert "TypeVerb(conn, request, requestLen)" in src, "TYPE no longer reaches TypeVerb"
     assert "OSErr tErr = InjectType(" in verb, "the result is being discarded again"
     assert "STATUS:-1" in verb, "a failed injection must not answer STATUS:0"
     assert "NoteErrCode" in verb, "and it must move the error counter"
@@ -156,10 +158,26 @@ def test_the_instrument_reports_what_it_measured_not_what_it_inferred():
     every bit but keyUpMask)."""
     src = open(os.path.join(_ROOT, "mac", "src", "main.c"), encoding="utf-8",
                errors="replace").read()
-    verb = src[src.index('PROTO_KEYSTAT'):][:1500]
+    verb = src[src.index('static void KeyStatVerb('):][:1800]
     for field in ("keydownTries", "keyupTries", "keyupErr", "sysEvtMask",
                   "maskPatched"):
         assert field in verb, f"KEYSTAT no longer reports {field}"
+
+
+def test_a_post_waits_for_room_because_postevent_drops_the_oldest():
+    """PostEvent has no queue-full error: a full queue loses its OLDEST event
+    (Toolbox Essentials 2-104), so a retry on an error never fires. 0.8d73 counts
+    the queue before every post and yields until there is room - and refuses to
+    post into a queue nobody drains (dev2019, 2026-12-09: "brn fox jumpover")."""
+    src = open(os.path.join(_ROOT, "mac", "src", "events.c"), encoding="utf-8",
+               errors="replace").read()
+    retry = src[src.index("static OSErr PPostEventRetry("):]
+    retry = retry[:retry.index("PPostEvent((EventKind)")]
+    assert "WaitForRoom()" in retry, "every post must first wait for room in the queue"
+    assert "kErrQueueStuck" in retry, "a queue that stays full must stop the post"
+    room = src[src.index("static Boolean WaitForRoom("):][:900]
+    assert "WaitNextEvent" in room, "only WaitNextEvent runs the front application"
+    assert "GetEvQHdr" in src[src.index("static short QueueDepth("):][:400]
 
 
 if __name__ == "__main__":

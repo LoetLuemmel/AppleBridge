@@ -253,6 +253,11 @@ OSErr FindAppFileBySignature(OSType creator, FSSpec *spec);
 OSErr InjectKey(short charCode, short keyCode);
 OSErr InjectKeyMod(short charCode, short keyCode, short modifiers);
 OSErr InjectType(const char *text, long len);
+/* events.c (0.8d73): a keystroke not posted because the event queue stayed full for
+ * 2 s - no application in front reads keys. Posting anyway would push out the
+ * OLDEST queued event (PostEvent has no queue-full error). */
+#define kErrQueueStuck  (-30731)
+void TypeQueueRead(short *maxDepth, long *waited);
 OSErr InjectClick(short h, short v);
 OSErr InjectClickMod(short h, short v, short count, short modifiers);
 
