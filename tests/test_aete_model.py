@@ -313,6 +313,15 @@ def test_the_range_verb_is_routed_on_both_sides():
     assert not "READFILE/R:".startswith("READFILE:")
 
 
+def test_whole_standard_suites_are_named_not_dropped():
+    with open(os.path.join(FIX, "tcl_template.aete"), "rb") as fh:
+        rsrc = build_fork([("aete", 0, "", fh.read())])
+    r, _ = _call(rsrc)
+    assert r["success"] and r["scriptable"] and r["suites"] == []
+    assert [s["code"] for s in r["whole_suites"]] == ["reqd", "core", "misc", "TEXT"]
+    assert "aeut" in r["whole_suites_note"]
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

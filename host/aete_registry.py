@@ -166,6 +166,7 @@ def summary(buf):
             "suites": [{"code": s["code"], "name": s["name"], "events": len(s["events"]),
                         "classes": len(s.get("classes", []))}
                        for s in m["suites"] if s["events"] or s.get("classes")],
+            "whole_suites": [s["code"] for s in m.get("whole_suites", [])],
             "events": sum(len(s["events"]) for s in m["suites"]),
             "classes": sum(len(s.get("classes", [])) for s in m["suites"])}
 

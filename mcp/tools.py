@@ -2733,15 +2733,16 @@ def _gdte(creator: str):
 
 def _merge_models(bufs, full):
     """Several 'aete' descriptors (Get AETE may answer a list) -> one model."""
-    suites, complete = [], True
+    suites, complete, whole = [], True, []
     for b in bufs:
         m = aete.model(b, full=full)
         if m is None:
             complete = False
             continue
         suites += m["suites"]
+        whole += m.get("whole_suites", [])
         complete = complete and m["complete"]
-    return {"suites": suites, "complete": complete} if suites else None
+    return {"suites": suites, "complete": complete, "whole_suites": whole} if suites else None
 
 
 def mac_app_terminology(path: Optional[str] = None, full: bool = False,
@@ -2862,6 +2863,13 @@ def mac_app_terminology(path: Optional[str] = None, full: bool = False,
         res = {"success": True, "scriptable": True, **out, "kind": kind,
                "aete_bytes": sum(len(b) for b in bufs), "complete": m["complete"],
                "suites": suites}
+        if m.get("whole_suites") and not suite:
+            res["whole_suites"] = m["whole_suites"]
+            res["whole_suites_note"] = (
+                "listed without terms of their own, which is not 'empty': the program declares "
+                "it supports the WHOLE standard suite, terms from AppleScript's 'aeut' (Inside "
+                "Macintosh: IAC, ch. 8). TCL 2.0 apps list reqd/core/misc/TEXT this way and "
+                "answer count/get/set on windows and documents.")
         if kind == "aeut":
             res["note"] = ("'aeut': the STANDARD terminology a scripting component contributes "
                            "(AppleScript's own), which every scriptable program inherits")

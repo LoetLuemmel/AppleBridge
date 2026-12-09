@@ -479,4 +479,11 @@ def model(buf, full=True):
             suite["events_declared"] = s["declared"]
         out.append(suite)
     complete = not any(s["cut"] for s in suites)
-    return {"suites": out, "complete": complete, "align": align}
+    # A suite listed with no terms of its own is NOT empty: Inside Macintosh:
+    # IAC ch. 8 - the program supports that whole standard suite, and the
+    # scripting component takes its terms from 'aeut'. Visual Architect's
+    # template lists reqd/core/misc/TEXT that way, and TCL 2.0 answers them
+    # (Mac-59, count windows -> 3, 2026-12-09).
+    whole = [{"code": s["code"], "name": s["name"]} for s in suites
+             if not (s["events"] or s["classes"] or s["enums"] or s["comparisons"])]
+    return {"suites": out, "complete": complete, "align": align, "whole_suites": whole}
