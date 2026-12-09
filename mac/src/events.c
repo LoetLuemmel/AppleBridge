@@ -70,6 +70,59 @@ static short gKeyMaskFix = 0;    /* 1 if the last post had to enable its own eve
 
 short KeyProbeMaskFix(void) { return gKeyMaskFix; }
 
+/* ---- room in the event queue (0.8d73) ---------------------------------------
+ * "If the event queue is full, PostEvent removes the oldest event in the queue
+ * and posts the new event" (Inside Macintosh: Macintosh Toolbox Essentials,
+ * 2-104). There IS no queue-full error: the retry loop below never saw one, and
+ * a burst lost its OLDEST keystrokes in silence - "The quick brown fox jumps"
+ * arrived as "e quick brn fox jumpover" in SimpleText, answered "Typed"
+ * (dev2019, 2026-12-09). And nothing drained the queue during a burst: Delay is
+ * a busy wait and SystemTask serves desk accessories, not the front
+ * application. So before every post: count the queue (GetEvQHdr) and, while it
+ * holds kMaxPending or more, yield with WaitNextEvent - the only call that runs
+ * the front application. A queue that stays full means nobody reads it (no
+ * application in front takes keys): the post is NOT made, since it would push
+ * out someone else's event, and the caller says so. */
+#define kMaxPending   8          /* the queue holds ~20; a keystroke takes two */
+#define kRoomTicks    120L       /* 2 s for the front application to drain it */
+
+static short gQMax     = 0;      /* deepest queue seen before a post, this burst */
+static long  gQWaited  = 0;      /* ticks spent waiting for room, this burst */
+
+static short QueueDepth(void)
+{
+    QHdrPtr  q = GetEvQHdr();
+    QElemPtr e;
+    short    n = 0;
+    if (q == NULL) return 0;
+    for (e = q->qHead; e != NULL && n < 100; e = e->qLink) n++;
+    return n;
+}
+
+static Boolean WaitForRoom(void)
+{
+    unsigned long t0 = TickCount();
+    EventRecord   ev;
+    short         d = QueueDepth();
+    if (d > gQMax) gQMax = d;
+    while (d >= kMaxPending) {
+        if (TickCount() - t0 > (unsigned long)kRoomTicks) {
+            gQWaited += (long)(TickCount() - t0);
+            return false;
+        }
+        (void)WaitNextEvent(0, &ev, 1L, NULL);       /* mask 0: leave every event queued */
+        d = QueueDepth();
+    }
+    gQWaited += (long)(TickCount() - t0);
+    return true;
+}
+
+void TypeQueueRead(short *maxDepth, long *waited)
+{
+    *maxDepth = gQMax;
+    *waited = gQWaited;
+}
+
 void KeyProbeRead(short *kdTries, short *kuTries, short *kdErr, short *kuErr,
                   long *ticks, long *count, short *sysEvtMask)
 {
@@ -147,6 +200,7 @@ static OSErr PPostEventRetry(short what, long msg, short modifiers)
     short     bit       = (short)(1 << what);
     short     savedMask = LM_SysEvtMask;
     Boolean   patched   = (Boolean)((savedMask & bit) == 0);
+    if (!WaitForRoom()) return kErrQueueStuck;      /* nobody drains it: do not push one out */
     if (patched) SetEventMask((short)(savedMask | bit));
     for (tries = 0; tries < 48; tries++) {
         qEl = 0L;
@@ -188,6 +242,10 @@ OSErr InjectKeyMod(short charCode, short keyCode, short modifiers)
     e1 = PPostEventRetry(keyDown, msg, m);
     SystemTask();                                /* let the app read keyDown while held */
     ShortDelay(2L);
+    if (e1 == kErrQueueStuck) {                  /* no keyDown queued: no keyUp either */
+        ApplyModifierKeys(modifiers, false);
+        return e1;
+    }
     e2 = PPostEventRetry(keyUp, msg, m);
     ShortDelay(2L);
     ApplyModifierKeys(modifiers, false);         /* release: restore keyboard state */
@@ -210,13 +268,19 @@ OSErr InjectType(const char *text, long len)
 {
     long  i;
     OSErr last = noErr;
+    EventRecord ev;
+    gQMax = 0;
+    gQWaited = 0;
     if (len > 1024L) len = 1024L;             /* bound a single burst */
     for (i = 0; i < len; i++) {
         OSErr r = InjectKey((short)(unsigned char)text[i], 0);
+        if (r == kErrQueueStuck) return r;    /* the rest would only wait 2 s each */
         if (r != noErr) last = r;
-        SystemTask();                         /* give the front app a slice */
-        ShortDelay(1L);                       /* ~1/60 s; keep the queue shallow */
+        /* No yield per character: that cost 0.19 s a key (81 in 15.5 s). WaitForRoom
+         * yields when the queue reaches kMaxPending, so the front application drains
+         * it in batches and nothing is pushed out. */
     }
+    (void)WaitNextEvent(0, &ev, 1L, NULL);    /* one slice at the end: the last keys get read */
     return last;
 }
 

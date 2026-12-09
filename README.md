@@ -594,7 +594,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d72 ("ToolServer in front") — the version the
+**Current daemon:** 0.8d73 ("lossless typing") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect

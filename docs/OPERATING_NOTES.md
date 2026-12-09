@@ -3051,3 +3051,27 @@ Measured on dev2019. The tool reads a file's `'aete'` and returns its events (ea
 * **A stale object hides behind a renamed one.** d71 had compiled `fileio.c` to
   `:obj:fileio71.c.o`; `:obj:fileio.c.o` stayed pre-d71, and the next ILink failed with an
   undefined `ReadRangeVerb`. Recompile every unit before a release link.
+
+## 2026-12-09 — Typing lost keys in silence; a compiler error crashed the emulator
+
+* **`PostEvent` has no queue-full error.** "If the event queue is full, PostEvent removes the
+  oldest event in the queue and posts the new event" (*Macintosh Toolbox Essentials* 2-104).
+  The retry loop for a full queue in `PPostEventRetry` could never fire; a `TYPE` burst into SimpleText lost
+  its *oldest* keys and answered `Typed` ("The quick brown fox jumps" → "e quick brn fox
+  jumpover"). Nothing drained the queue during a burst either: `Delay` is a busy wait and
+  `SystemTask` serves desk accessories, not the front application. Daemon 0.8d73 counts the
+  queue (`GetEvQHdr`) before every post and yields with `WaitNextEvent` while it holds 8 or
+  more; a queue that stays full for 2 s means nobody reads keys, and `TYPE` fails with -30731
+  instead of pushing someone's event out. Measured: 47 and 81 characters complete, 0.12 s a key;
+  `KEYSTAT` reports `queueMax` and `queueWaitTicks`. A yield after *every* key was lossless too
+  but twice as slow (0.19 s a key).
+* **SC can fail with "Internal error compiling <function>" and still leave an object.** Four
+  more fields in `KEYSTAT`, inline in `ProcessRequest` (the daemon's dispatcher), were past what
+  SC 8.9's code generator takes. The `.o` it left made **ILink write to a wild address and
+  BasiliskII die with SIGSEGV** (`op_4210`, `CLR.B (A0)`) - three emulator crashes before a
+  bisect found it. A build check must look for `Internal error`, not only `#Error` and `Fatal`.
+  New verbs go into functions of their own; `KEYSTAT` and `TYPE` moved out (`KeyStatVerb`,
+  `TypeVerb`).
+* **Bisect before blaming the newest suspect.** The crash came right after d72 changed how
+  ToolServer is driven; `TSFRONT=off` ruled that out in one run, and swapping `events.c` and
+  `main.c` between d72 and d73 found the file.

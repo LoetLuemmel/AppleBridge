@@ -4743,6 +4743,98 @@ static void NameAEHeader(char *vt)
     strcpy(vt, out);
 }
 
+/* KEYSTAT verb, out of ProcessRequest (0.8d73): adding four fields inline made SC 8.9
+ * fail with "Internal error compiling ProcessRequest" - and still leave a main.c.o, which
+ * then crashed BasiliskII inside ILink (SIGSEGV, three times, 2026-12-09). New verbs go
+ * into functions of their own. */
+static void KeyStatVerb(ABConn *conn)
+{
+    short kd = 0, ku = 0, kde = 0, kue = 0, mask = 0;
+    long  ticks = 0, count = 0;
+    char  body[260];
+    char *b = body;
+    KeyProbeRead(&kd, &ku, &kde, &kue, &ticks, &count, &mask);
+    b = StatStr(b, "keydownTries="); b = StatDec(b, (long)kd);
+    b = StatStr(b, ";keydownErr=");  b = StatDec(b, (long)kde);
+    b = StatStr(b, ";keyupTries=");  b = StatDec(b, (long)ku);
+    b = StatStr(b, ";keyupErr=");    b = StatDec(b, (long)kue);
+    b = StatStr(b, ";ticks=");       b = StatDec(b, ticks);
+    b = StatStr(b, ";keystrokes=");  b = StatDec(b, count);
+    b = StatStr(b, ";sysEvtMask=");  b = StatDec(b, (long)mask);
+    b = StatStr(b, ";maskPatched="); b = StatDec(b, (long)KeyProbeMaskFix());
+    b = StatStr(b, ";retryBudget=48");
+    {
+        short qmax = 0; long qwait = 0;
+        TypeQueueRead(&qmax, &qwait);           /* the last TYPE burst (0.8d73) */
+        b = StatStr(b, ";queueMax=");    b = StatDec(b, (long)qmax);
+        b = StatStr(b, ";queueWaitTicks="); b = StatDec(b, qwait);
+    }
+    *b = '\0';
+    {
+        /* Framed by hand, like STAT. `sprintf` here drags _doprnt and
+         * fwrite out of StdCLib and the link dies with a page of undefined
+         * stdio entries — which is why this file has StatStr/StatDec at
+         * all. Cost of learning that: one failed link that still left a
+         * plausible 33 KB APPL behind. */
+        char frame[352];
+        char *f = frame;
+        f = StatStr(f, "STATUS:0\rSTDOUT:");
+        f = StatDec(f, (long)(b - body));
+        *f++ = '\r';
+        f = StatStr(f, body);
+        f = StatStr(f, "\rSTDERR:0\r\r");
+        ABSend(conn, frame, (long)(f - frame));
+    }
+    gLastTX = TickCount();
+    gTXCount++;
+}
+
+/* TYPE:<text> verb, out of ProcessRequest for the same reason (0.8d73). */
+static void TypeVerb(ABConn *conn, char *request, long requestLen)
+{
+    char responseBuffer[RESP_SCRATCH];
+    long base = (long)strlen(PROTO_TYPE), n = 0;
+    while (request[base + n] && request[base + n] != '\r' &&
+           request[base + n] != '\n' && (base + n) < requestLen) n++;
+    SetActivity("TYPE");
+    {
+        /* The return value was DISCARDED here, and the verb answered
+         * "Typed" unconditionally -- so a keystroke that never reached the
+         * event queue was reported as success. Third instance of one shape
+         * in two days, after QUIT's "Quit OK" for a merely-delivered event
+         * and append()'s ignored False: a return value that can be ignored
+         * by omission, and was. */
+        OSErr tErr = InjectType(request + base, n);
+        if (tErr == noErr) {
+            strcpy(responseBuffer, "STATUS:0\rSTDOUT:5\rTyped\rSTDERR:0\r\r");
+        } else {
+            char  msg[96];
+            char *m = msg;
+            char *r = responseBuffer;
+            if (tErr == kErrQueueStuck) {
+                m = StatStr(m, "event queue stayed full for 2 s: the front application reads no keys (err ");
+                m = StatDec(m, (long)tErr);
+                m = StatStr(m, ")");
+            } else {
+                m = StatStr(m, "PostEvent refused a keystroke (err ");
+                m = StatDec(m, (long)tErr);
+                m = StatStr(m, ") - see KEYSTAT");
+            }
+            *m = '\0';
+            r = StatStr(r, "STATUS:-1\rSTDOUT:0\rSTDERR:");
+            r = StatDec(r, (long)(m - msg));
+            *r++ = '\r';
+            r = StatStr(r, msg);
+            r = StatStr(r, "\r\r");
+            *r = '\0';
+            NoteErrCode("TYPE", (long)tErr);
+        }
+    }
+    ABSend(conn, responseBuffer, strlen(responseBuffer));
+    gLastTX = TickCount();
+    gTXCount++;
+}
+
 Boolean ProcessRequest(ABConn *conn, char *request, long requestLen)
 {
     char responseBuffer[RESP_SCRATCH];   /* small: fixed verb/error strings only (was 64 KB on the stack) */
@@ -5986,77 +6078,13 @@ Boolean ProcessRequest(ABConn *conn, char *request, long requestLen)
      * evtNotEnb (1) for an event type whose bit is clear there, every time, and
      * a retry loop against that can only burn its budget. */
     if (strncmp(request, PROTO_KEYSTAT, strlen(PROTO_KEYSTAT)) == 0) {
-        short kd = 0, ku = 0, kde = 0, kue = 0, mask = 0;
-        long  ticks = 0, count = 0;
-        char  body[200];
-        char *b = body;
-        KeyProbeRead(&kd, &ku, &kde, &kue, &ticks, &count, &mask);
-        b = StatStr(b, "keydownTries="); b = StatDec(b, (long)kd);
-        b = StatStr(b, ";keydownErr=");  b = StatDec(b, (long)kde);
-        b = StatStr(b, ";keyupTries=");  b = StatDec(b, (long)ku);
-        b = StatStr(b, ";keyupErr=");    b = StatDec(b, (long)kue);
-        b = StatStr(b, ";ticks=");       b = StatDec(b, ticks);
-        b = StatStr(b, ";keystrokes=");  b = StatDec(b, count);
-        b = StatStr(b, ";sysEvtMask=");  b = StatDec(b, (long)mask);
-        b = StatStr(b, ";maskPatched="); b = StatDec(b, (long)KeyProbeMaskFix());
-        b = StatStr(b, ";retryBudget=48");
-        *b = '\0';
-        {
-            /* Framed by hand, like STAT. `sprintf` here drags _doprnt and
-             * fwrite out of StdCLib and the link dies with a page of undefined
-             * stdio entries — which is why this file has StatStr/StatDec at
-             * all. Cost of learning that: one failed link that still left a
-             * plausible 33 KB APPL behind. */
-            char frame[288];
-            char *f = frame;
-            f = StatStr(f, "STATUS:0\rSTDOUT:");
-            f = StatDec(f, (long)(b - body));
-            *f++ = '\r';
-            f = StatStr(f, body);
-            f = StatStr(f, "\rSTDERR:0\r\r");
-            ABSend(conn, frame, (long)(f - frame));
-        }
-        gLastTX = TickCount();
-        gTXCount++;
+        KeyStatVerb(conn);
         return true;
     }
 
     /* TYPE:<text> verb: inject a run of characters into the front app. */
     if (strncmp(request, PROTO_TYPE, strlen(PROTO_TYPE)) == 0) {
-        long base = (long)strlen(PROTO_TYPE), n = 0;
-        while (request[base + n] && request[base + n] != '\r' &&
-               request[base + n] != '\n' && (base + n) < requestLen) n++;
-        SetActivity("TYPE");
-        {
-            /* The return value was DISCARDED here, and the verb answered
-             * "Typed" unconditionally -- so a keystroke that never reached the
-             * event queue was reported as success. Third instance of one shape
-             * in two days, after QUIT's "Quit OK" for a merely-delivered event
-             * and append()'s ignored False: a return value that can be ignored
-             * by omission, and was. */
-            OSErr tErr = InjectType(request + base, n);
-            if (tErr == noErr) {
-                strcpy(responseBuffer, "STATUS:0\rSTDOUT:5\rTyped\rSTDERR:0\r\r");
-            } else {
-                char  msg[96];
-                char *m = msg;
-                char *r = responseBuffer;
-                m = StatStr(m, "PostEvent refused a keystroke (err ");
-                m = StatDec(m, (long)tErr);
-                m = StatStr(m, ") - see KEYSTAT");
-                *m = '\0';
-                r = StatStr(r, "STATUS:-1\rSTDOUT:0\rSTDERR:");
-                r = StatDec(r, (long)(m - msg));
-                *r++ = '\r';
-                r = StatStr(r, msg);
-                r = StatStr(r, "\r\r");
-                *r = '\0';
-                NoteErrCode("TYPE", (long)tErr);
-            }
-        }
-        ABSend(conn, responseBuffer, strlen(responseBuffer));
-        gLastTX = TickCount();
-        gTXCount++;
+        TypeVerb(conn, request, requestLen);
         return true;
     }
 

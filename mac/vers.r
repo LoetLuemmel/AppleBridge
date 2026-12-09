@@ -6,7 +6,10 @@
  * the classic way to tell builds apart (replacing ad-hoc names like
  * "AppleBridge5"). One 'vers' file stamps the whole suite uniformly.
  *
- * This build: 0.8 development — d72 brings ToolServer to the FRONT for a command and hands the front
+ * This build: 0.8 development — d73 types without losing keys: PostEvent has no queue-full error, it
+ * drops the OLDEST event, and a burst lost characters in silence ("brn fox jumpover"); now the daemon
+ * waits for room in the event queue and yields to the front application while typing (2026-12-09).
+ * d72 brings ToolServer to the FRONT for a command and hands the front
  * back after (TSFRONT=off: not): a Link in a background ToolServer took 20-37 s, in front 0.4 s - with
  * idlewait the emulator slept through the gaps the front process left (dev2019, 2026-12-09).
  * d71 reads a byte RANGE of a resource fork: READFILE/R:<offset>:<length>:<path>
@@ -214,16 +217,16 @@
 
 resource 'vers' (1) {
     0x00, 0x80,          /* 0.8.0 in BCD: major=0, minor=8, bugfix=0 */
-    development, 0x72,   /* development stage, non-release revision 68 (BCD) */
+    development, 0x73,   /* development stage, non-release revision 68 (BCD) */
     verUS,
-    "0.8d72",            /* short version -> Finder "Version" column + Get Info */
-    "AppleBridge 0.8d72 - ToolServer in front"  /* long -> Get Info */
+    "0.8d73",            /* short version -> Finder "Version" column + Get Info */
+    "AppleBridge 0.8d73 - lossless typing"  /* long -> Get Info */
 };
 
 resource 'vers' (2) {
     0x00, 0x80,
-    development, 0x72,
+    development, 0x73,
     verUS,
-    "0.8d72",
+    "0.8d73",
     "AppleBridge"        /* the shared/suite version line */
 };
