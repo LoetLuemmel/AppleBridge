@@ -133,7 +133,9 @@ PROCEDURE tabs
 	@ 0.5, WCOLS("wMain") - 15 GET m.done PICTURE "@*HT Close" SIZE 1.6, 12
 	@ 3, 1 SAY "Program:" STYLE "B"
 	@ 3, 10 GET gc_pname SIZE 1, 90 DISABLE
-	@ 4.3, 1 GET gc_head SIZE 1, m.lc DISABLE FONT "Monaco", 9 STYLE "B"
+	* same font and style as the list rows: in bold Monaco each character is wider, and the
+	* column titles drifted right of their columns
+	@ 4.3, 1 GET gc_head SIZE 1, m.lc DISABLE FONT "Monaco", 9
 	@ 5.5, 1 GET m.sel FROM gaRows SIZE m.lr, m.lc FONT "Monaco", 9 VALID pickrow()
 	* Close, Escape or 90 s without input end the READ. (The close box does NOT: a READ
 	* CYCLE outlives its window, and FoxPro then refuses every Apple Event - measured.)
