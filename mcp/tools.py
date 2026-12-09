@@ -34,6 +34,7 @@ import pump_probe  # noqa: E402  (is the target reading, before a no-reply send)
 import aedesc  # noqa: E402  (AEDESC: event parameters as descriptor trees, object specifiers)
 import aete  # noqa: E402  (an application's 'aete': its Apple Event vocabulary as data)
 import aete_registry  # noqa: E402  (which programs on a guest are scriptable; ranged resource reads)
+import aete_tools  # noqa: E402  (the registry as questions; a program's events as generated tools)
 import c89_lint  # noqa: E402  (name the C99 habits MPW's 1994 compiler rejects)
 import fb_export  # noqa: E402  (host-side framebuffer capture from a local Basilisk)
 import guest_remote  # noqa: E402  (the same tools on a guest's own machine, over SSH)
@@ -1026,6 +1027,56 @@ roots (e.g. ["AppleShare:"]) for another. The System folder alone took 25 s
                 "include_unscriptable": {"type": "boolean", "description": "Also list programs without terminology. Default false."}
             },
             "required": []
+        }
+    },
+    {
+        "name": "mac_aete_query",
+        "description": """Ask the registry of a guest's scriptable programs - answered on the host, no guest needed.
+
+Reads the cache mac_app_catalog and `host/tools/aete_dbf.py collect` keep in
+~/.applebridge/terminology/ (one per guest). Questions:
+  programs          every scriptable program (filter with `term`): events, classes, copies
+  who_understands   programs with an event or class whose code or name is `term` ('core/getd', 'get data', 'cwin')
+  object_model      one `program`'s classes: properties (settable?), elements and by which key forms
+  shared_classes    programs declaring the class `term` (code or name) - the join across programs
+  script_doors      programs taking a script as text (Do Script misc/dosc and the like)
+A program is named by creator code, path, or part of its name. Next step for one
+program: mac_app_enable turns its events into tools of their own.""",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "enum": ["programs", "who_understands", "object_model",
+                                                        "shared_classes", "script_doors"]},
+                "term": {"type": "string", "description": "Event/class code or name, or a name filter for `programs`."},
+                "program": {"type": "string", "description": "For object_model: creator code, path or part of the name."}
+            },
+            "required": ["question"]
+        }
+    },
+    {
+        "name": "mac_app_enable",
+        "description": """Turn one scriptable program's terminology into MCP tools of its own (phase 4 of the aete roadmap).
+
+Each event of the program's 'aete' becomes a tool `<alias>_<event>` (e.g.
+filemaker_count, filemaker_get_data) with the aete's description and an input
+schema from the declared types: text, integers, booleans, enumerations as enums,
+classes by name, objects as JSON references -
+  {"class": "record", "index": 1, "of": {"class": "layout", "index": 1, "of": {"class": "database", "index": 1}}}
+  {"class": "record", "every": true, "of": ...}   {"class": "field", "name": "Ort", "of": ...}
+  {"class": "record", "whose": {"element": {"class": "cell", "name": "Ort"}, "=": "Muenchen"}, "of": ...}
+  {"property": "name", "of": ...}
+or aedesc notation as a string. A call becomes mac_send_apple_event to the program
+(it must be running: launch_app). The client is told the tool list changed; a
+client that does not listen sees the tools on its next tools/list.
+disable=true removes them again. Needs the program in the registry (mac_aete_query).""",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "program": {"type": "string", "description": "Creator code, path, or part of the program's name."},
+                "alias": {"type": "string", "description": "Tool prefix (default: the first word of the name)."},
+                "disable": {"type": "boolean", "description": "Remove this program's tools instead. Default false."}
+            },
+            "required": ["program"]
         }
     },
     {
@@ -3046,6 +3097,111 @@ def mac_app_catalog(roots: Optional[list] = None, refresh: bool = False,
         return {"success": False, "error": str(e)}
 
 
+def _registry(port=None):
+    return aete_tools.load(port or current_port())
+
+
+def mac_aete_query(question: str, term: Optional[str] = None,
+                   program: Optional[str] = None) -> Dict[str, Any]:
+    """The registry of scriptable programs as questions (host/aete_tools.py). No guest traffic."""
+    progs = _registry()
+    if not progs:
+        return {"success": False, "error": f"no terminology cache for port {current_port()}: run mac_app_catalog, "
+                                           "then host/tools/aete_dbf.py collect"}
+    need_term = {"who_understands", "shared_classes"}
+    if question in need_term and not term:
+        return {"success": False, "error": f"{question} needs `term`"}
+    if question == "programs":
+        rows = aete_tools.programs_list(progs, term)
+    elif question == "who_understands":
+        rows = aete_tools.who_understands(progs, term)
+    elif question == "shared_classes":
+        rows = aete_tools.shared_classes(progs, term)
+    elif question == "script_doors":
+        rows = aete_tools.script_doors(progs)
+    elif question == "object_model":
+        found = aete_tools.find(progs, program or term or "")
+        if len(found) != 1:
+            return {"success": False, "error": f"{len(found)} programs match {program or term!r}",
+                    "candidates": [f"{p['name']} ({p['creator']})" for p in found[:20]]}
+        return {"success": True, **aete_tools.object_model(found[0])}
+    else:
+        return {"success": False, "error": f"unknown question {question!r}"}
+    return {"success": True, "question": question, "count": len(rows), "results": rows[:200],
+            **({"truncated": True} if len(rows) > 200 else {})}
+
+
+# Generated tools (mac_app_enable): name -> (spec, model). They live in TOOLS/TOOL_HANDLERS like the
+# others, for this server's lifetime; TOOLS_CHANGED tells mcp/server.py to send notifications/tools/list_changed.
+_GENERATED: Dict[str, Any] = {}
+TOOLS_CHANGED = False
+
+
+def _generated_handler(name):
+    def handler(**args):
+        spec, model = _GENERATED[name]
+        wait = args.pop("wait_seconds", None)
+        try:
+            params = aete_tools.parameters(spec, args, model)
+        except (ValueError, KeyError) as e:
+            return {"success": False, "error": str(e), "tool": name}
+        s = spec["send"]
+        # A declared reply is waited for; an event declaring none gets a short wait - long enough for an
+        # error reply, short enough that an event which runs a long time does not hold the daemon
+        # (KAHL/RUN, 2026-07-27).
+        secs = float(wait) if wait is not None else (30.0 if s["reply"] else 5.0)
+        result = mac_send_apple_event(s["creator"], s["event_class"], s["event_id"],
+                                      parameters=params or None, expect_reply=True, wait_seconds=secs)
+        if isinstance(result, dict):
+            result.setdefault("sent", {"event": f"{s['event_class']}/{s['event_id']}", "to": s["creator"],
+                                       "parameters": params})
+        return result
+    return handler
+
+
+def mac_app_enable(program: str, alias: Optional[str] = None, disable: bool = False) -> Dict[str, Any]:
+    """Register (or remove) one program's events as tools. Host only: reads the registry cache."""
+    global TOOLS_CHANGED
+    found = aete_tools.find(_registry(), program)
+    if len(found) != 1:
+        exact = [p for p in found if p["name"].lower() == program.lower()]
+        if len(exact) != 1:
+            return {"success": False, "error": f"{len(found)} programs match {program!r} - name one by creator "
+                                               "code or path", "candidates": [f"{p['name']} ({p['creator']})"
+                                                                              for p in found[:20]]}
+        found = exact
+    prog = found[0]
+    specs = aete_tools.tool_specs(prog, alias=alias, port=current_port())
+    names = {s["name"] for s in specs}
+    if disable:
+        gone = [n for n, (sp, _m) in _GENERATED.items() if sp["send"]["path"] == prog["path"]]
+        for n in gone:
+            _GENERATED.pop(n, None)
+            TOOL_HANDLERS.pop(n, None)
+        TOOLS[:] = [t for t in TOOLS if t["name"] not in gone]
+        TOOLS_CHANGED = TOOLS_CHANGED or bool(gone)
+        return {"success": True, "program": prog["name"], "removed": sorted(gone)}
+    clash = sorted(n for n in names if n in TOOL_HANDLERS and n not in _GENERATED)
+    if clash:
+        return {"success": False, "error": f"would shadow existing tools {clash}: pass another alias"}
+    TOOLS[:] = [t for t in TOOLS if t["name"] not in names]
+    for s in specs:
+        schema = json.loads(json.dumps(s["inputSchema"]))
+        schema["properties"]["wait_seconds"] = {
+            "type": "number", "description": "How long to wait for the reply (default 30 s with a declared "
+                                             "reply, 5 s without; at most 180)."}
+        schema["properties"]["guest"] = GUEST_PARAM
+        TOOLS.append({"name": s["name"], "description": s["description"], "inputSchema": schema})
+        _GENERATED[s["name"]] = (s, prog["model"])
+        TOOL_HANDLERS[s["name"]] = _generated_handler(s["name"])
+    TOOLS_CHANGED = True
+    return {"success": True, "program": prog["name"], "creator": prog["creator"], "path": prog["path"],
+            "tools": [{"name": s["name"], "event": f"{s['send']['event_class']}/{s['send']['event_id']}",
+                       "required": s["inputSchema"]["required"]} for s in specs],
+            "next": f"launch_app the program if it is not running, then call the tools; "
+                    f"mac_aete_query(question='object_model', program={prog['creator']!r}) shows what to reference"}
+
+
 def mac_send_apple_event(target_creator: str, event_class: str, event_id: str,
                          direct_object: Optional[str] = None,
                          parameters: Optional[str] = None,
@@ -4033,6 +4189,8 @@ TOOL_HANDLERS = {
     "mac_send_apple_event": mac_send_apple_event,
     "mac_app_terminology": mac_app_terminology,
     "mac_app_catalog": mac_app_catalog,
+    "mac_aete_query": mac_aete_query,
+    "mac_app_enable": mac_app_enable,
     "mac_clipboard_get": mac_clipboard_get,
     "mac_clipboard_set": mac_clipboard_set,
     "mac_put_file": mac_put_file,
