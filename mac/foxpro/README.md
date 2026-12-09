@@ -1,7 +1,16 @@
 # AETE Viewer (FoxPro 2.5b for the Mac)
 
-Browses the scripting landscape of a guest: the tables `host/tools/aete_dbf.py write` produces
-(PROGS, EVENTS, CLASSES, PROPS, CODES; ELEMS and INHERITS are not shown yet).
+Browses the scripting landscape of a guest: all seven tables `host/tools/aete_dbf.py write`
+produces. Menu AETE:
+
+- *Programs and their terminology* - linked browses: program -> events, program -> classes -> properties
+- *Object model of the selected program* - ELEMS and INHERITS as one list, class names from CODES
+  ("Application contains Document, reached by indx name rang test"; "IP address inherits from
+  address specification")
+- *Who understands ...?*, *Shared vocabulary*, *Script doors (Do Script)*, *About the catalog*
+
+Every procedure can also be called from outside while the viewer is open, e.g. by Do Script:
+`SELECT progs`, `LOCATE FOR prog_id = 2305`, `DO objmodel IN "…:AETE Viewer.app"`.
 
 Built on dev2019 on 2026-12-09 entirely through Apple Events (`misc/dosc`, Do Script):
 
