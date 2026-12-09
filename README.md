@@ -449,12 +449,17 @@ launches the server itself — no `claude mcp add`, no editing, no approval step
     "applebridge": {
       "type": "stdio",
       "command": "uv",
-      "args": ["run", "python", "-m", "mcp.server"],
+      "args": ["run", "--with", "unicorn", "python", "-m", "mcp.server"],
       "env": {}
     }
   }
 }
 ```
+
+`--with unicorn` brings in a 68K emulator, used for one thing only: reading resources that
+System 7 compressed with a "type 9" decompressor (Desktop Patterns, Canvas 3.0), by running
+that decompressor's own code (`host/rsrc_dcmp_emu.py`, added 2026-12-09). Everything else is
+stdlib; without Unicorn those few resources are listed as compressed instead of read.
 
 Measured rather than assumed (2026-08-01): a **fresh clone**, in a directory
 Claude Code had never seen, had all 33 tools available in its very first session,
@@ -462,7 +467,7 @@ and no approval record was written for it. Confirm it yourself with:
 
 ```console
 $ claude mcp list
-applebridge: uv run python -m mcp.server - ✔ Connected
+applebridge: uv run --with unicorn python -m mcp.server - ✔ Connected
 ```
 
 `✔ Connected` means the server started; it does **not** mean the guest is up —

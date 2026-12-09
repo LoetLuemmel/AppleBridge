@@ -88,6 +88,7 @@ def read_resource(send, path, rtype, fetch=True):
     if not refs or not fetch:
         return meta, [(r, None) for r, _ in refs], fetched, types
     rid, doff = refs[0]
+    find = _dcmp_finder(send, path, entries, data_off)
     at = data_off + doff
     got = _range(send, path, at, 4)
     if got is None or len(got[1]) != 4:
@@ -97,19 +98,87 @@ def read_resource(send, path, rtype, fetch=True):
     if got is None or len(got[1]) != ln:
         return None
     fetched += 4 + ln
-    return meta, [(rid, expand(got[1]))] + [(r, None) for r, _ in refs[1:]], fetched, types
+    return meta, [(rid, expand(got[1], find))] + [(r, None) for r, _ in refs[1:]], fetched, types
 
 
-def expand(buf):
+def expand(buf, dcmp_lookup=None):
     """A resource's bytes as the Resource Manager would hand them over: System 7
-    compression (A8 9F 65 72) undone. Undecodable data is returned as it is, and
-    then fails to parse - visibly, as `parsed: false` - rather than vanishing."""
+    compression (A8 9F 65 72) undone - type 9 only with `dcmp_lookup`, which
+    supplies the decompressor's code (see _dcmp_finder). Undecodable data is
+    returned as it is, and then fails to parse - visibly, as `parsed: false` -
+    rather than vanishing."""
     if rsrc_dcmp.is_compressed(buf):
         try:
-            return rsrc_dcmp.decompress(buf)
+            return rsrc_dcmp.decompress(buf, dcmp_lookup)
         except rsrc_dcmp.DecompressError:
             return buf
     return buf
+
+
+# ---- the decompressor for a type-9 resource ----------------------------------------
+# The Resource Manager runs 'dcmp' <id> from the open resource files: the program's own
+# first (Canvas 3.0 carries 'dcmp' 14), then the System file (Apple's 'dcmp' 2 and 3).
+# The startup volume is the first one DISKINFO lists; its System Folder may be localised.
+
+SYSTEM_FOLDERS = ("System Folder", "Systemordner", "Dossier Système")
+
+
+def _resource_at(send, path, at):
+    got = _range(send, path, at, 4)
+    if got is None or len(got[1]) != 4:
+        return None
+    ln = int.from_bytes(got[1], "big")
+    got = _range(send, path, at + 4, ln)
+    return got[1] if got is not None and len(got[1]) == ln else None
+
+
+def _resource_by_id(send, path, rtype, rid):
+    got = _range(send, path, 0, 16)
+    if got is None or len(got[1]) < 16:
+        return None
+    data_off, map_off, _dl, map_len = (int.from_bytes(got[1][i:i + 4], "big") for i in (0, 4, 8, 12))
+    got = _range(send, path, map_off, map_len)
+    if got is None or len(got[1]) != map_len:
+        return None
+    for r, doff in aete.map_entries(got[1]).get(rtype, []):
+        if r == rid:
+            return _resource_at(send, path, data_off + doff)
+    return None
+
+
+def _system_files(send):
+    status, out, _err = send("DISKINFO", 30.0)
+    rows = [r.split("\t") for r in (out or "").replace("\r", "\n").split("\n") if "\t" in r]
+    if status != 0 or not rows:
+        return []
+    return [f"{rows[0][0]}:{folder}:System" for folder in SYSTEM_FOLDERS]
+
+
+def dcmp_finder(send, own=None):
+    """For a resource fork already in hand: `own` = {id: bytes} of its 'dcmp's,
+    then the System file over `send`."""
+    def find(dcmp_id):
+        if own and own.get(dcmp_id):
+            return own[dcmp_id]
+        for system in _system_files(send):
+            code = _resource_by_id(send, system, "dcmp", dcmp_id)
+            if code:
+                return code
+        return None
+    return find
+
+
+def _dcmp_finder(send, path, entries, data_off):
+    def find(dcmp_id):
+        for r, doff in entries.get("dcmp", []):
+            if r == dcmp_id:
+                return _resource_at(send, path, data_off + doff)
+        for system in _system_files(send):
+            code = _resource_by_id(send, system, "dcmp", dcmp_id)
+            if code:
+                return code
+        return None
+    return find
 
 
 # ---- walking a volume ------------------------------------------------------------
