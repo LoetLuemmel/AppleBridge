@@ -6,7 +6,10 @@
  * the classic way to tell builds apart (replacing ad-hoc names like
  * "AppleBridge5"). One 'vers' file stamps the whole suite uniformly.
  *
- * This build: 0.8 development — d70 names Apple Events in the console ("AEDESC SplD core/getd 145 B"
+ * This build: 0.8 development — d71 reads a byte RANGE of a resource fork: READFILE/R:<offset>:<length>:<path>
+ * answers in READFILE's own FILE: frame, so the host walks the resource map and fetches one 'aete' instead
+ * of the whole file (4 MB in 6.8 s for Photoshop 3.0 on dev2019 just to learn it has none, 2026-12-09).
+ * d70 names Apple Events in the console ("AEDESC SplD core/getd 145 B"
  * instead of the hex of their codes), for lesson 12's videos (2026-12-08).
  * d69 adds AEDESC: an Apple Event whose parameters are a descriptor TREE
  * (object specifiers, records, lists, typed values), built by the host from AEBuild-like text, and whose
@@ -208,16 +211,16 @@
 
 resource 'vers' (1) {
     0x00, 0x80,          /* 0.8.0 in BCD: major=0, minor=8, bugfix=0 */
-    development, 0x70,   /* development stage, non-release revision 68 (BCD) */
+    development, 0x71,   /* development stage, non-release revision 68 (BCD) */
     verUS,
-    "0.8d70",            /* short version -> Finder "Version" column + Get Info */
-    "AppleBridge 0.8d70 - named events"  /* long -> Get Info */
+    "0.8d71",            /* short version -> Finder "Version" column + Get Info */
+    "AppleBridge 0.8d71 - resource ranges"  /* long -> Get Info */
 };
 
 resource 'vers' (2) {
     0x00, 0x80,
-    development, 0x70,
+    development, 0x71,
     verUS,
-    "0.8d70",
+    "0.8d71",
     "AppleBridge"        /* the shared/suite version line */
 };

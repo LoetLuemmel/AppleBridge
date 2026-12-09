@@ -62,6 +62,7 @@
 #define PROTO_IMAGE2 "IMAGE2:"           /* SCREENSHOT2 response header */
 #define PROTO_WRITEFILE "WRITEFILE:"   /* host->daemon: write both forks to disk */
 #define PROTO_READFILE "READFILE:"     /* daemon->host: stream both forks back */
+#define PROTO_READRANGE "READFILE/R:"  /* host->daemon: a byte range of the resource fork (0.8d71) */
 #define PROTO_FILE "FILE:"             /* READFILE response header */
 #define PROTO_KEY "KEY:"               /* host->daemon: inject one keystroke */
 #define PROTO_TYPE "TYPE:"             /* host->daemon: inject a run of characters */
@@ -184,6 +185,7 @@ void CleanupScreenshot(ScreenshotData *screenshot);
  * caller must then drop + reconnect, like ProcessRequest's other verbs). */
 Boolean WriteFileVerb(ABConn *conn, char *request, long requestLen);
 Boolean ReadFileVerb(ABConn *conn, char *request, long requestLen);
+Boolean ReadRangeVerb(ABConn *conn, char *request, long requestLen);  /* READFILE/R: a resource-fork range */
 
 /* Native directory listing (fileio.c): enumerate a folder with PBGetCatInfo and
  * stream a tab-separated listing — works with NO ToolServer (unlike the MPW

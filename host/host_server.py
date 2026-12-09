@@ -2032,17 +2032,22 @@ class AppleBridgeServer:
                 pass
         return resp.decode("mac_roman", errors="replace") if resp else None
 
-    def get_file(self, mac_path):
+    def get_file(self, mac_path, verb="READFILE:"):
         """READFILE: pull a file's forks back. Returns (type, creator, data, rsrc)
-        or None on failure / error frame."""
+        or None on failure / error frame.
+
+        verb="READFILE/R:" (daemon 0.8d71) sends "<offset>:<length>:<path>" as
+        mac_path and gets one byte range of the resource fork in the same FILE:
+        frame (data 0, rsrc = the range). An older daemon answers it with a
+        STATUS frame, which lands here as None: the caller falls back."""
         if not self.connected or not self.client_socket:
             return None
         if not self._drain():
             self._mark_disconnected("drain detected closed socket")
             return None
         try:
-            self.client_socket.sendall(("READFILE:" + mac_path).encode("mac_roman",
-                                                                       errors="replace"))
+            self.client_socket.sendall((verb + mac_path).encode("mac_roman",
+                                                                errors="replace"))
         except OSError as e:
             self._mark_disconnected(f"send failed: {e}")
             return None
@@ -2791,12 +2796,19 @@ def run_control_server(server):
                     elif cmd.startswith("AFPUNMOUNT:"):
                         resp = server.afp_verb(cmd, afp_log_label(cmd))
                         out = resp if resp is not None else "No response"
-                    elif cmd.startswith("READFILE:"):
-                        mac_path = cmd[len("READFILE:"):]
-                        got = server.get_file(mac_path)
+                    elif cmd.startswith("READFILE:") or cmd.startswith("READFILE/R:"):
+                        # READFILE/R:<offset>:<length>:<path> (0.8d71): one range of
+                        # the resource fork, packaged exactly like READFILE so a
+                        # client reads both the same way.
+                        ranged = cmd.startswith("READFILE/R:")
+                        verb = "READFILE/R:" if ranged else "READFILE:"
+                        mac_path = cmd[len(verb):]
+                        got = server.get_file(mac_path, verb=verb)
                         if got:
                             type_b, creator_b, data, rsrc = got
                             leaf = mac_path.rsplit(":", 1)[-1] or "File"
+                            if ranged:
+                                leaf = "range"
                             blob = macbinary.encode(data, rsrc, name=leaf,
                                                     type_=type_b, creator=creator_b)
                             b64 = base64.b64encode(blob).decode("ascii")

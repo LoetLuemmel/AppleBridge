@@ -7021,6 +7021,16 @@ msinstall_reply:
         return ok;
     }
 
+    /* READFILE/R: verb: one byte range of the resource fork (an 'aete' without the rest). */
+    if (strncmp(request, PROTO_READRANGE, strlen(PROTO_READRANGE)) == 0) {
+        Boolean ok;
+        SetActivity("READFILE/R");
+        ok = ReadRangeVerb(conn, request, requestLen);
+        gLastTX = TickCount();
+        gTXCount++;
+        return ok;
+    }
+
     /* READFILE: verb: stream a file's forks back to the host. */
     if (strncmp(request, PROTO_READFILE, strlen(PROTO_READFILE)) == 0) {
         Boolean ok;

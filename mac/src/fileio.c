@@ -431,6 +431,96 @@ Boolean ReadFileVerb(ABConn *conn, char *request, long requestLen)
     return ok;   /* false on a mid-stream send failure -> reconnect */
 }
 
+/* ---- READFILE/R: a byte range of the resource fork (0.8d71) -------------- */
+
+/*
+ * READFILE/R:<offset>:<length>:<macPath>
+ *   -> FILE:<typeHex8>:<creatorHex8>:0:<n>\n<n bytes of the resource fork>
+ *
+ * Why: an application's 'aete' is a few kilobytes inside a resource fork of
+ * megabytes, and READFILE carries the whole file - 4 MB in 6.8 s to learn that
+ * Photoshop 3.0 has no 'aete' (dev2019, 2026-12-09); on a SE/30 that is minutes.
+ * With a range the HOST walks the fork: the 16-byte header names the map, the
+ * map names each resource's offset, and one more range is the resource itself
+ * (host/aete.py, mcp/tools.py mac_app_terminology).
+ *
+ * Deliberately the File Manager, not the Resource Manager. FSpOpenResFile on a
+ * file that is already open - a running application, an extension the system
+ * has loaded, the daemon itself - hands back the EXISTING refNum, and closing
+ * it would take that application's resources away. A read-only path on the
+ * fork shares nothing: READFILE has read the loaded Finder Scripting Extension
+ * this way. Reads past the end are clamped, so n may be less than <length>.
+ *
+ * Same FILE: frame as READFILE, so the host reads it with the same code; an
+ * older daemon does not know the prefix, passes it to ToolServer and answers
+ * with a STATUS frame - which is how the host knows to fall back.
+ */
+Boolean ReadRangeVerb(ABConn *conn, char *request, long requestLen)
+{
+    char    macPath[512];
+    FSSpec  spec;
+    FInfo   fndr;
+    short   rsrcRef = 0;
+    long    rsrcLen = 0, offset, want;
+    char    header[64];
+    char   *p, *end;
+    short   n;
+    Boolean ok;
+
+    if (EnsureChunk() == NULL)
+        return ReplyStatus(conn,
+            "STATUS:-1\rSTDOUT:0\rSTDERR:13\rout of memory\r\r", true);
+
+    /* "READFILE/R:" is 11 characters; then <offset>:<length>: and the path. */
+    end = request + requestLen;
+    p = request + 11;
+    offset = ParseDecimal(&p);
+    if (p >= end || *p != ':')
+        return ReplyStatus(conn,
+            "STATUS:-1\rSTDOUT:0\rSTDERR:15\rbad range syntax\r\r", true);
+    p++;
+    want = ParseDecimal(&p);
+    if (p >= end || *p != ':')
+        return ReplyStatus(conn,
+            "STATUS:-1\rSTDOUT:0\rSTDERR:15\rbad range syntax\r\r", true);
+    p++;
+    for (n = 0; p + n < end && p[n] && p[n] != '\r' && p[n] != '\n' && n < 511; n++)
+        macPath[n] = p[n];
+    macPath[n] = '\0';
+
+    if (MakeFSSpecFromPath(macPath, &spec) != noErr || FSpGetFInfo(&spec, &fndr) != noErr)
+        return ReplyStatus(conn,
+            "STATUS:-1\rSTDOUT:0\rSTDERR:14\rno such file\r\r", true);
+
+    /* No resource fork is an answer: zero bytes, not an error. */
+    if (FSpOpenRF(&spec, fsRdPerm, &rsrcRef) == noErr)
+        GetEOF(rsrcRef, &rsrcLen);
+    else
+        rsrcRef = 0;
+
+    if (offset < 0 || offset > rsrcLen) offset = rsrcLen;
+    if (want < 0) want = 0;
+    if (want > rsrcLen - offset) want = rsrcLen - offset;
+    if (want > MAX_FILE_BYTES) want = MAX_FILE_BYTES;
+    if (rsrcRef && SetFPos(rsrcRef, fsFromStart, offset) != noErr) want = 0;
+
+    p = header;
+    *p++='F'; *p++='I'; *p++='L'; *p++='E'; *p++=':';
+    p = AppendHex8(p, fndr.fdType);   *p++ = ':';
+    p = AppendHex8(p, fndr.fdCreator); *p++ = ':';
+    *p++ = '0'; *p++ = ':';
+    p = AppendULong(p, (unsigned long)want); *p++ = '\n';
+
+    if (ABSend(conn, header, p - header) != noErr) {
+        if (rsrcRef) FSClose(rsrcRef);
+        return false;
+    }
+    ok = true;
+    if (rsrcRef && want > 0) ok = SendFork(conn, rsrcRef, want);
+    if (rsrcRef) FSClose(rsrcRef);
+    return ok;   /* false on a mid-stream send failure -> reconnect */
+}
+
 /* ---- LISTDIR: native directory listing (no ToolServer) ------------------ */
 
 static short LD_len(const char *s) { short n = 0; while (s[n]) n++; return n; }
