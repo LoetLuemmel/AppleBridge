@@ -135,7 +135,9 @@ PROCEDURE tabs
 	@ 3, 10 GET gc_pname SIZE 1, 90 DISABLE
 	* same font and style as the list rows: in bold Monaco each character is wider, and the
 	* column titles drifted right of their columns
-	@ 4.3, 1 GET gc_head SIZE 1, m.lc DISABLE FONT "Monaco", 9
+	* every title at least two spaces from the next: a title that fills its column ran into
+	* the next one and read as misplaced; 1.3 = the list's inner margin
+	@ 4.3, 1.3 GET gc_head SIZE 1, m.lc DISABLE FONT "Monaco", 9
 	@ 5.5, 1 GET m.sel FROM gaRows SIZE m.lr, m.lc FONT "Monaco", 9 VALID pickrow()
 	* Close, Escape or 90 s without input end the READ. (The close box does NOT: a READ
 	* CYCLE outlives its window, and FoxPro then refuses every Apple Event - measured.)
@@ -215,27 +217,27 @@ PROCEDURE fillpage
 				STR(laT[m.i, 5], 5) + "  " + PADR(laT[m.i, 6], 12) + TRIM(laT[m.i, 7])
 		ENDFOR
 	CASE m.n = 2
-		gc_head = PADR("Event", 26) + PADR("Code", 11) + PADR("Suite", 6) + PADR("Direct", 7) + ;
-			PADR("Reply", 6) + PADL("Par", 4) + "  Description"
+		gc_head = PADR("Event", 26) + PADR("Code", 11) + PADR("Suite", 7) + PADR("Direct", 8) + ;
+			PADR("Reply", 7) + PADL("Par", 5) + "  Description"
 		SELECT event, code, suite, direct, reply, named, descr FROM events ;
 			WHERE prog_id = m.pid ORDER BY suite, event INTO ARRAY laT
 		IF _TALLY > 0
 			DIMENSION gaRows[_TALLY]
 			FOR m.i = 1 TO _TALLY
-				gaRows[m.i] = PADR(laT[m.i, 1], 26) + PADR(laT[m.i, 2], 11) + PADR(laT[m.i, 3], 6) + ;
-					PADR(laT[m.i, 4], 7) + PADR(laT[m.i, 5], 6) + STR(laT[m.i, 6], 4) + "  " + TRIM(laT[m.i, 7])
+				gaRows[m.i] = PADR(laT[m.i, 1], 26) + PADR(laT[m.i, 2], 11) + PADR(laT[m.i, 3], 7) + ;
+					PADR(laT[m.i, 4], 8) + PADR(laT[m.i, 5], 7) + STR(laT[m.i, 6], 5) + "  " + TRIM(laT[m.i, 7])
 			ENDFOR
 		ENDIF
 	CASE m.n = 3
-		gc_head = PADR("Class", 26) + PADR("Code", 6) + PADR("Suite", 6) + PADL("Props", 6) + ;
-			PADL("Elems", 6) + "  Element codes"
+		gc_head = PADR("Class", 26) + PADR("Code", 6) + PADR("Suite", 7) + PADL("Props", 7) + ;
+			PADL("Elems", 7) + "  Element codes"
 		SELECT class, code, suite, props, elements, elemlist FROM classes ;
 			WHERE prog_id = m.pid ORDER BY class INTO ARRAY laT
 		IF _TALLY > 0
 			DIMENSION gaRows[_TALLY]
 			FOR m.i = 1 TO _TALLY
-				gaRows[m.i] = PADR(laT[m.i, 1], 26) + PADR(laT[m.i, 2], 6) + PADR(laT[m.i, 3], 6) + ;
-					STR(laT[m.i, 4], 6) + STR(laT[m.i, 5], 6) + "  " + TRIM(laT[m.i, 6])
+				gaRows[m.i] = PADR(laT[m.i, 1], 26) + PADR(laT[m.i, 2], 6) + PADR(laT[m.i, 3], 7) + ;
+					STR(laT[m.i, 4], 7) + STR(laT[m.i, 5], 7) + "  " + TRIM(laT[m.i, 6])
 			ENDFOR
 		ENDIF
 	CASE m.n = 4
