@@ -15,7 +15,7 @@ files=(test_macbinary.py test_screenshot_decode.py test_screenshot_v2.py test_en
        test_input_modifiers.py test_menu_front_hardware.py test_mac_pointer.py test_self_update.py test_ctrl_auth.py test_ctrl_deadline.py
        test_bridge_doctor.py test_nbp_lookup.py
        test_ether_backend.py test_guest_input.py test_guest_paths.py test_quit_verb_contract.py test_hostshot_verb.py test_system_shot.py test_aete_parameters.py test_aete_model.py test_aete_catalog.py test_guest_front_guard.py test_menu_title_point.py test_ae_handler_error.py test_ae_list_reply.py test_aedesc.py test_tool_schema.py test_loop_guard.py test_read_file_contract.py test_success_from_a_reply.py test_pump_probe.py test_c89_lint.py test_typing_budget.py
-       test_host_input_tools.py test_afp_mount.py
+       test_host_input_tools.py test_afp_mount.py test_aete_dbf.py
        test_native_verbs.py test_clipset_host_mirror.py test_fb_export.py test_doc_claims.py test_hardware_findings.py
        test_process_mutations.py test_remote_guest_instance.py test_guest_boot.py test_hang_watch.py test_operator_notify.py
        test_extra_daemon_refused.py

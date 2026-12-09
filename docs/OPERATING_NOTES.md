@@ -2994,3 +2994,17 @@ Measured on dev2019. The tool reads a file's `'aete'` and returns its events (ea
 - **An `aete` can be complete and say nothing.** Acrobat Reader 3.01 and DropStuff 5.5 ship 84 bytes: one Required Suite, no events. That means "the four required events, nothing more", not a parse error.
 - **`scsz` means "ask me, don't read me".** The Finder's file declares 13 events and 0 classes. The running Finder (with the Finder Scripting Extension) answers Get AETE with 34 events and 31 classes. `mac_app_terminology` asks a running program whose file carries `scsz`. The catalog reads only files, so a program marked `scsz` is listed with the vocabulary in its file, which may be less than what it can do. Many THINK C/TCL builds carry `scsz` but no `aete`: the TCL adds the resource, the program then has no terminology to offer.
 - **A refresh of one root must not empty the cache of the others.** The cache is one file per guest. Up to 2026-12-09, `refresh=true` threw it away completely, and `mac_app_terminology(creator=…)` then no longer found programs on the other volume.
+
+## 2026-12-09 — FoxPro over Do Script: a query that "hangs" is waiting for a key
+
+* **`SELECT … TO FILE` also prints to FoxPro's screen, and pauses at "Press any key to continue"
+  when the screen is full.** Driven by `misc/dosc` (FoxPro 2.5b, dev2019), a join over the
+  `aete_dbf.py` tables ran past a 120 s Apple Event wait, its result file stood at exactly 512 bytes,
+  and FoxPro still answered other Apple Events (it services them while it waits) - which reads as
+  "a slow join". It was not: one injected key finished it, and with `NOCONSOLE` the same join takes
+  0.3 s. Add `NOCONSOLE` to every `TO FILE`; when a FoxPro result file stops at a block boundary,
+  look at the screen before blaming the query.
+* **Correction to the 2026-12-09 morning entry on `scsz`:** our THINK C/TCL builds do carry an `aete` -
+  Visual Architect's 276-byte template naming reqd/core/misc/TEXT with no terms of their own, which
+  means "the whole suite, terms from `aeut`" (`whole_suites` in `aete.model`), and TCL 2.0 answers it (count windows,
+  name of window 1 - measured on Mac-59 and five other TCL apps the same day).
