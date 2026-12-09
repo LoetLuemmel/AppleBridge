@@ -20,7 +20,7 @@ like the rest of host/ (D-007).
 """
 
 __all__ = ["model", "parse_aete", "parse_aete_classes", "verdict", "reach",
-           "example_parameters", "extract", "resource_types",
+           "example_parameters", "extract", "resource_types", "map_entries",
            "AETE_OPTIONAL", "AETE_PROP_WRITABLE"]
 
 
@@ -85,6 +85,35 @@ def extract(rsrc, want):
                 out.append((rid, rsrc[start + 4:start + 4 + ln]))
     except Exception:                                 # noqa: BLE001
         pass
+    return out
+
+
+def map_entries(m):
+    """-> {type: [(id, data_offset)]} from a resource MAP alone (not the fork).
+
+    For a reader that fetches the fork in ranges (READFILE/R, daemon 0.8d71):
+    the 16-byte fork header gives the map's offset and length, this reads the
+    map, and each data_offset is relative to the header's data offset - where
+    the resource's 4-byte length and then its bytes begin.
+    """
+    out = {}
+    type_list_off = int.from_bytes(m[24:26], "big")
+    n = int.from_bytes(m[type_list_off:type_list_off + 2], "big") + 1
+    for i in range(n):
+        e = type_list_off + 2 + i * 8
+        if e + 8 > len(m):
+            break
+        code = m[e:e + 4].decode("mac_roman", "replace")
+        count = int.from_bytes(m[e + 4:e + 6], "big") + 1
+        ref_off = type_list_off + int.from_bytes(m[e + 6:e + 8], "big")
+        refs = []
+        for j in range(count):
+            r = ref_off + j * 12
+            if r + 12 > len(m):
+                break
+            refs.append((int.from_bytes(m[r:r + 2], "big", signed=True),
+                         int.from_bytes(m[r + 5:r + 8], "big")))
+        out[code] = refs
     return out
 
 

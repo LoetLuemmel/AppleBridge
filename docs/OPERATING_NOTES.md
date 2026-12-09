@@ -2957,3 +2957,33 @@ send now goes through `parameters`:
   *Compile Errors* window (`File "SplashDemo.c"; Line 876 / Error: syntax error`),
   which keeps the bridge alive but has no class: `get name of window 1` answers
   −1723 (no accessor). Read it from the screen.
+
+## 2026-12-09 — reading an application's `aete` (`mac_app_terminology`, 0.8d71)
+
+Measured on dev2019. The tool reads a file's `'aete'` and returns its events (each with a
+`parameters` template for `mac_send_apple_event`), classes, properties and enumerations.
+
+* **The object model is per application.** `count windows` (`core/cnte`, `kocl:type(cwin)`)
+  sent to the Finder answered **0** while AppleBridge's console window was open on screen:
+  the Finder counts *Finder* windows. Running programs are Finder `prcs` elements
+  (`get pnam of every prcs` → `["AppleBridge", "ToolServer"]`; the Finder leaves itself out).
+  For what is on screen, look at the screen. Never send an Apple Event to the daemon itself
+  and wait for the reply — it would wait for an answer only it can give.
+* **An enumerator ends in a Pascal string, and Rez aligns the next one.** Every array
+  element in an `aete` starts on an even boundary; events and properties end in a flags
+  word, so this never showed until the Finder Scripting Extension's `vwby` enumeration
+  stopped the walk (`complete: false`). Fixed in `host/aete.py`; a parse that reports
+  `complete: false` is a parser bug to chase, not a quirk of the application.
+* **`READFILE/R:<offset>:<length>:<path>` reads a range of the resource fork** (0.8d71), in
+  `READFILE`'s own frame. The tool walks header → map → one resource: Photoshop 3.0
+  (no `aete`) went from 4 MB in 6.8 s over `READFILE` to 22 KB in 0.2 s; the Finder
+  Scripting Extension from 203 KB to 25 KB, byte-identical. An older daemon falls back
+  to `READFILE` and the answer's `source` says so.
+* **Reading the fork of a running program is safe through the File Manager.** A
+  read-only path on the fork of ToolServer, the Finder and the running daemon itself
+  answered, and all three kept working. The Resource Manager would *not* be safe:
+  `FSpOpenResFile` on an open file returns its existing refNum, and closing that would
+  take the program's resources away — which is why the verb does not use it.
+* **The host server must be deployed for a new verb** (`deploy_host.sh`): launchd runs a
+  copy. `deploy_host.sh` restarts every guest's instance when the runtime changed; for one
+  guest, `deploy_host.sh --no-restart` and `launchctl kickstart -k` on that guest's label.

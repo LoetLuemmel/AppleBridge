@@ -190,21 +190,35 @@ def test_the_fork_is_read_by_its_map_not_searched():
 # ---- the MCP tool --------------------------------------------------------------
 
 class _Conn:
-    def __init__(self, blob):
-        self.blob, self.sent = blob, []
+    """The control port as the host server answers it. `ranges=False` is a daemon
+    older than 0.8d71: READFILE/R falls through to ToolServer and fails."""
+
+    def __init__(self, rsrc, ranges=True):
+        self.rsrc, self.ranges, self.sent = rsrc, ranges, []
 
     def is_connected(self):
         return True
 
+    def _mb(self, rsrc):
+        blob = macbinary.encode(b"", rsrc, name="App", type_="APPL", creator="SpDm")
+        return 0, base64.b64encode(blob).decode("ascii"), ""
+
     def send_command(self, command, timeout=30.0):
         self.sent.append(command)
-        return 0, base64.b64encode(self.blob).decode("ascii"), ""
+        if command.startswith("READFILE/R:"):
+            if not self.ranges:
+                return -1, "", "READFILE failed"
+            off, ln, _path = command[len("READFILE/R:"):].split(":", 2)
+            off, ln = int(off), int(ln)
+            return self._mb(self.rsrc[off:off + ln])      # clamped, like the daemon
+        if command.startswith("READFILE:"):
+            return self._mb(self.rsrc)
+        raise AssertionError(command)
 
 
-def _call(rsrc, **kw):
+def _call(rsrc, ranges=True, **kw):
     from mcp import tools as T
-    blob = macbinary.encode(b"", rsrc, name="App", type_="APPL", creator="SpDm")
-    conn = _Conn(blob)
+    conn = _Conn(rsrc, ranges)
     get = T.get_connection
     T.get_connection = lambda: conn
     try:
@@ -213,14 +227,46 @@ def _call(rsrc, **kw):
         T.get_connection = get
 
 
-def test_the_tool_reads_the_aete_out_of_the_resource_fork():
-    rsrc = build_fork([("vers", 1, "", b"\x01\x00"), ("aete", 0, "", load("splashdemo"))])
-    r, conn = _call(rsrc)
-    assert conn.sent == ["READFILE:MeinMac:App"]
+def _big_app():
+    """An aete beside half a megabyte of CODE: what the range reader is for."""
+    return build_fork([("CODE", 1, "", bytes(500_000)), ("vers", 1, "", b"\x01\x00"),
+                       ("aete", 0, "", load("splashdemo"))])
+
+
+def test_the_tool_reads_the_aete_in_ranges_not_the_whole_file():
+    r, conn = _call(_big_app())
     assert r["success"] and r["scriptable"] and r["complete"], r
+    assert r["source"] == "READFILE/R"
+    assert not any(c.startswith("READFILE:") for c in conn.sent), conn.sent
+    assert len(conn.sent) == 4                       # header, map, length, aete
+    assert r["bytes_fetched"] < 5_000, r["bytes_fetched"]
     assert r["creator"] == "SpDm"
+    assert "CODE(1)" in r["resource_types"]
     # The empty Required Suite is left out of the answer.
     assert [s["code"] for s in r["suites"]] == ["SplD", "SpOM"]
+
+
+def test_an_older_daemon_falls_back_to_the_whole_file_and_says_so():
+    r, conn = _call(_big_app(), ranges=False)
+    assert r["success"] and r["complete"], r
+    assert conn.sent[-1] == "READFILE:MeinMac:App"
+    assert r["source"].startswith("READFILE (whole file")
+    assert r["bytes_fetched"] > 500_000
+    assert [s["code"] for s in r["suites"]] == ["SplD", "SpOM"]
+
+
+def test_both_roads_give_the_same_terminology():
+    a, _ = _call(_big_app())
+    b, _ = _call(_big_app(), ranges=False)
+    assert a["suites"] == b["suites"]
+
+
+def test_the_map_alone_names_every_resource():
+    rsrc = _big_app()
+    map_off, map_len = (int.from_bytes(rsrc[i:i + 4], "big") for i in (4, 12))
+    e = aete.map_entries(rsrc[map_off:map_off + map_len])
+    assert sorted(e) == ["CODE", "aete", "vers"]
+    assert dict(aete.extract(rsrc, b"aete"))[0] == load("splashdemo")
 
 
 def test_the_tool_narrows_to_one_suite():
@@ -232,9 +278,35 @@ def test_the_tool_narrows_to_one_suite():
 
 
 def test_no_aete_is_an_answer_not_an_error():
-    r, _ = _call(build_fork([("vers", 1, "", b"\x01\x00")]))
+    r, conn = _call(build_fork([("vers", 1, "", b"\x01\x00")]))
+    assert len(conn.sent) == 2                       # header and map: nothing to fetch
     assert r["success"] and r["scriptable"] is False
     assert "aevt/oapp" in r["note"]
+
+
+def test_a_file_without_a_resource_fork_is_not_scriptable():
+    r, conn = _call(b"")
+    assert r["success"] and r["scriptable"] is False and len(conn.sent) == 1
+
+
+# ---- the verb, end to end in source ----------------------------------------------
+
+def test_the_range_verb_is_routed_on_both_sides():
+    """A verb the host does not route falls through to ToolServer and answers
+    STATUS:0 with nothing - the 'reports success, does nothing' class. The host
+    must route READFILE/R before that point, the daemon must dispatch it, and
+    the prefix must not be swallowed by READFILE's own (it is not: no colon
+    after READFILE)."""
+    from tests.test_native_verbs import HOST_SRC, _fallthrough_at
+    assert 'cmd.startswith("READFILE/R:")' in HOST_SRC[:_fallthrough_at()]
+    mac = os.path.join(_ROOT, "mac")
+    main_c = open(os.path.join(mac, "src", "main.c"), encoding="mac_roman").read()
+    fileio = open(os.path.join(mac, "src", "fileio.c"), encoding="mac_roman").read()
+    hdr = open(os.path.join(mac, "include", "applebridge.h"), encoding="mac_roman").read()
+    assert '#define PROTO_READRANGE "READFILE/R:"' in hdr
+    assert "ReadRangeVerb(conn, request, requestLen)" in main_c
+    assert "Boolean ReadRangeVerb(ABConn *conn" in fileio
+    assert not "READFILE/R:".startswith("READFILE:")
 
 
 if __name__ == "__main__":

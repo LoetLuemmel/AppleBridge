@@ -589,7 +589,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d70 ("named events") — the version the
+**Current daemon:** 0.8d71 ("resource ranges") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect

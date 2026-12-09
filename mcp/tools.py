@@ -905,7 +905,7 @@ target app must be running. Returns the reply in `reply`.
 WAITING IS A CHOICE, AND IT COSTS THE GUEST. System 7 schedules cooperatively:
 while the daemon waits for a reply, an application that is not yielding holds
 the whole machine, bridge included. Read the target's vocabulary first
-(`host/tools/guest_explore.py aete <path>`) — if the event declares its reply
+(`mac_app_terminology`) — if the event declares its reply
 'null', as KAHL/RUN and KAHL/MAKE do, pass expect_reply=false and nothing can
 block. Otherwise wait_seconds bounds it (default 30, max 180).
 
@@ -928,7 +928,8 @@ enum(name) / a bare code (= enumerated), null(), long(v) / qdrt([..]) to coerce
 (a list -> rectangle is AppleScript's {left, top, right, bottom}),
 TYPE(«hex») raw bytes; codes shorter than 4 are space-padded, quote odd ones:
 'c@#!'. Forms: name, indx (seld = a number, -1 = last), prop (seld = type(code)).
-Read the target's 'aete' for its classes and property codes first.""",
+Read the target's 'aete' for its classes and property codes first (mac_app_terminology:
+its `example` per event is a ready template for `parameters`).""",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2652,28 +2653,92 @@ def _decode_tree_reply(stdout, stderr, status):
     return {"reply": aedesc.to_text(node), "reply_value": aedesc.to_value(node)}
 
 
+def _rsrc_range(conn, path: str, offset: int, length: int):
+    """One byte range of a resource fork (READFILE/R, daemon 0.8d71) -> (mb, bytes)
+    or None when the daemon cannot (an older one hands the verb to ToolServer)."""
+    status, stdout, _ = conn.send_command(f"READFILE/R:{offset}:{length}:{path}", timeout=60.0)
+    if status != 0 or not stdout:
+        return None
+    try:
+        mb = macbinary.decode(base64.b64decode(stdout))
+    except (ValueError, KeyError):
+        return None
+    return mb, mb["rsrc"]
+
+
+def _read_resources_ranged(conn, path: str, rtype: bytes):
+    """-> (meta, [(id, bytes)], fetched_bytes) by walking the fork in ranges, or None.
+
+    Header (16 B) -> map -> per resource its 4-byte length -> its bytes: four
+    small reads instead of the whole file (Photoshop 3.0: 4 MB, 6.8 s over
+    READFILE on dev2019, 2026-12-09). Only the FIRST resource of the type is
+    fetched; the others are listed by id.
+    """
+    got = _rsrc_range(conn, path, 0, 16)
+    if got is None:
+        return None
+    mb, head = got
+    meta = {"type": mb["type"].decode("mac_roman", errors="replace"),
+            "creator": mb["creator"].decode("mac_roman", errors="replace")}
+    fetched = len(head)
+    if len(head) < 16:
+        return meta, [], fetched, []                 # no resource fork at all
+    data_off, map_off, _data_len, map_len = (int.from_bytes(head[i:i + 4], "big")
+                                             for i in (0, 4, 8, 12))
+    got = _rsrc_range(conn, path, map_off, map_len)
+    if got is None or len(got[1]) != map_len:
+        return None
+    m = got[1]
+    fetched += len(m)
+    entries = aete.map_entries(m)
+    types = sorted((t, len(v)) for t, v in entries.items())
+    refs = entries.get(rtype.decode("mac_roman"), [])
+    if not refs:
+        return meta, [], fetched, types
+    rid, doff = refs[0]
+    at = data_off + doff
+    got = _rsrc_range(conn, path, at, 4)
+    if got is None or len(got[1]) != 4:
+        return None
+    ln = int.from_bytes(got[1], "big")
+    got = _rsrc_range(conn, path, at + 4, ln)
+    if got is None or len(got[1]) != ln:
+        return None
+    fetched += 4 + ln
+    return meta, [(rid, got[1])] + [(r, None) for r, _ in refs[1:]], fetched, types
+
+
 def mac_app_terminology(path: str, full: bool = False,
                         suite: Optional[str] = None) -> Dict[str, Any]:
-    """An application's 'aete' as data (host/aete.py), read over READFILE.
+    """An application's 'aete' as data (host/aete.py).
 
-    READFILE carries the WHOLE file for a resource of a few kilobytes - fine on
-    the emulator, slow on a SE/30. A daemon verb that reads one resource is the
-    planned replacement (the aete plan, step 2); until then this is the road.
+    Read in ranges (READFILE/R, daemon 0.8d71): a few kilobytes instead of the
+    whole file. An older daemon cannot, and then READFILE carries everything -
+    fine on the emulator, slow on a SE/30. `source` in the answer says which.
     """
     try:
         conn = get_connection()
         if not conn.is_connected():
             return {"success": False, "path": path, "error": "Mac not connected"}
-        status, stdout, stderr = conn.send_command("READFILE:" + path, timeout=240.0)
-        if status != 0:
-            return {"success": False, "path": path,
-                    "error": stderr or f"READFILE failed (status {status})"}
-        mb = macbinary.decode(base64.b64decode(stdout))
-        found = aete.extract(mb["rsrc"], b"aete")
-        out = {"path": path,
-               "type": mb["type"].decode("mac_roman", errors="replace"),
-               "creator": mb["creator"].decode("mac_roman", errors="replace"),
-               "resource_fork_bytes": len(mb["rsrc"])}
+        ranged = _read_resources_ranged(conn, path, b"aete")
+        if ranged is not None:
+            meta, found, fetched, types = ranged
+            out = {"path": path, **meta, "source": "READFILE/R",
+                   "bytes_fetched": fetched,
+                   "resource_types": [f"{t}({n})" for t, n in types]}
+        else:
+            status, stdout, stderr = conn.send_command("READFILE:" + path, timeout=240.0)
+            if status != 0:
+                return {"success": False, "path": path,
+                        "error": stderr or f"READFILE failed (status {status})"}
+            mb = macbinary.decode(base64.b64decode(stdout))
+            found = aete.extract(mb["rsrc"], b"aete")
+            out = {"path": path,
+                   "type": mb["type"].decode("mac_roman", errors="replace"),
+                   "creator": mb["creator"].decode("mac_roman", errors="replace"),
+                   "source": "READFILE (whole file: a daemon older than 0.8d71 reads no ranges)",
+                   "bytes_fetched": len(mb["data"]) + len(mb["rsrc"]),
+                   "resource_types": [f"{t}({n})" for t, n in aete.resource_types(mb["rsrc"])]}
         if not found:
             return {"success": True, "scriptable": False, **out,
                     "note": "no 'aete' resource: no Apple Event terminology. It may still "
