@@ -15,6 +15,11 @@ Rule, judged every INTERVAL seconds on the hub:
   * a DEAF tun0 (the guest sends, the bridge delivers nothing - STOERUNGEN.md "Stoerung 2" on the C2) is acted on
     after 60 s, cooldown or not: first tun0 is taken off br0 and put back (no restart), then a restart (2026-11-24).
   * before every restart the guest's screen is saved on the C2 (~/basilisk/data/fb/before_*.bin, last 20).
+  * every deaf tun0 and every reconnect is DIAGNOSED (2026-12-09): the full network state of the C2 goes to
+    ~/basilisk/data/diag/<stamp>_<why>.txt (last 40) and one summary line to the log, so a deaf start can be set
+    beside a healthy one. Three counters were all the watch knew, and "random, about every second start" is what
+    three counters can say. And a clean restart now keeps the screen 8 s after the power key and again when it
+    gives up: what the guest showed while it did not power off was never seen.
   * every restart is CLEAN: SIGTERM makes System 7 ask "shut down?", Return answers it, the guest powers off and
     the container is started again. Only a guest that cannot answer gets the old hard `docker restart`.
   * PAUSED (a pause file with an expiry, see pause_left) it restarts nothing and forgets how long the daemon was
@@ -169,6 +174,53 @@ def snapshot(why):
     log(f"screen saved: before_{stamp}_{why}.bin" if "ok" in r.stdout else f"screen NOT saved ({r.stderr.strip()[:80]})")
 
 
+DIAG_SH = r"""set +e
+C=%(c)s; D=~/basilisk/data/diag; mkdir -p $D; F=$D/%(stamp)s_%(why)s.txt
+{
+echo "== date"; date -Is
+echo "== container"; docker inspect $C --format 'started={{.State.StartedAt}} running={{.State.Running}} restarts={{.RestartCount}}'
+echo "== br0"; echo "br0_mac=$(cat /sys/class/net/br0/address)"; echo "brif=$(ls /sys/class/net/br0/brif | tr '\n' ',')"
+echo "== taps"; echo "taps=$(ls /sys/class/net | grep -E '^(tun|tap)' | tr '\n' ',')"
+for t in /sys/class/net/tun* /sys/class/net/tap*; do [ -e $t ] || continue; n=${t##*/}
+  echo "== $n"; echo "master=$(basename "$(readlink $t/master 2>/dev/null)" 2>/dev/null)"
+  for f in ifindex address carrier operstate tun_flags owner brport/state brport/learning brport/unicast_flood brport/broadcast_flood statistics/rx_packets statistics/tx_packets statistics/tx_dropped statistics/rx_dropped; do
+    printf '%%s=%%s\n' "$f" "$(cat $t/$f 2>/dev/null)"; done; done
+echo "== flow"; a=$(cat /sys/class/net/tun0/statistics/tx_packets); r=$(cat /sys/class/net/tun0/statistics/rx_packets); sleep 10
+echo "tx_per_10s=$(( $(cat /sys/class/net/tun0/statistics/tx_packets) - a ))"; echo "rx_per_10s=$(( $(cat /sys/class/net/tun0/statistics/rx_packets) - r ))"
+echo "== links"; ip -d -s link show
+# one privileged helper in the host's PID namespace: Basilisk's file descriptors need ptrace rights, the journal root
+echo "== host"; timeout 60 docker run --rm --pull never --privileged --pid host --net host debian:trixie nsenter -t 1 -m -- sh -c '
+  for P in $(pgrep -x BasiliskII); do echo "pid=$P"; echo "tun_fds=$(ls -l /proc/$P/fd 2>/dev/null | grep -c net/tun)"; echo "cpu_etime=$(ps -o pcpu=,etime= -p $P)"; done
+  echo "== networkd"; journalctl -u systemd-networkd --since -6min --no-pager | tail -20
+  echo "== kernel"; journalctl -k --since -6min --no-pager | grep -i -E "tun|br0|bridge|end0" | tail -30' 2>&1
+} > $F 2>&1
+ls -1t $D/*.txt 2>/dev/null | tail -n +41 | xargs -r rm -f
+cat $F"""
+DIAG_KEYS = ("taps", "brif", "br0_mac", "master", "address", "ifindex", "carrier", "brport/state", "tun_fds",
+             "tx_per_10s", "rx_per_10s", "statistics/tx_dropped", "cpu_etime")
+
+
+def diag_summary(text):
+    """The few fields that tell a deaf start from a healthy one, from DIAG_SH's output: the FIRST value of each key
+    (tun0 is listed first), in DIAG_KEYS order."""
+    seen = {}
+    for line in text.splitlines():
+        k, sep, v = line.partition("=")
+        if sep and k in DIAG_KEYS and k not in seen:
+            seen[k] = v.strip().rstrip(",")
+    return " ".join(f"{k.split('/')[-1]}={seen[k]}" for k in DIAG_KEYS if k in seen)
+
+
+def netdiag(why):
+    """Keep the C2's network state now (~25 s: 10 s of flow + the networkd journal) and log its summary."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    try:
+        r = ssh(DIAG_SH % {"c": CONTAINER, "stamp": stamp, "why": why}, 120)
+        log(f"diag {why}: {diag_summary(r.stdout)}  (diag/{stamp}_{why}.txt)")
+    except Exception as e:
+        log(f"diag {why} failed: {e}")
+
+
 def clean_restart():
     """Restart the container WITHOUT pulling the guest's plug. -> how it went (for the log).
 
@@ -180,9 +232,13 @@ def clean_restart():
     try: snapshot("restart")
     except Exception as e: log(f"screen NOT saved ({e})")
     ssh(f"docker kill --signal=TERM {CONTAINER}", 30)
-    t0 = time.time()
+    t0, kept = time.time(), False
     while time.time() - t0 < 90:
         time.sleep(3)
+        if not kept and time.time() - t0 >= 8:     # the "shut down?" alert, or what is there instead
+            kept = True
+            try: snapshot("term8s")
+            except Exception as e: log(f"screen NOT saved ({e})")
         if int(time.time() - t0) % 10 < 3:   # every ~10 s: one answer can come too early (10:19, 2026-11-24)
             # CLICK "Shut Down" - not Return: with the AppleBridge console in front, Return went into the
             # daemon's command line (it held "TREE MeinMac:") and the dialog stayed (14:51, 2026-11-24).
@@ -192,6 +248,10 @@ def clean_restart():
         if r.stdout.strip() == "false":
             ssh(f"docker start {CONTAINER}", 60)
             return f"clean shutdown in {int(time.time() - t0) + 3} s, then started"
+    try: snapshot("noshut")
+    except Exception as e: log(f"screen NOT saved ({e})")
+    r = ssh(f"docker exec {CONTAINER} ps -o pcpu=,etime=,stat= -p $(docker exec {CONTAINER} pgrep -x BasiliskII)", 30)
+    log(f"no power-off after 90 s: BasiliskII cpu/etime/stat = {r.stdout.strip() or r.stderr.strip()[:80]}")
     ssh(f"docker restart {CONTAINER}", 120)
     return "guest did not power off in 90 s - hard docker restart"
 
@@ -206,6 +266,7 @@ def restart():
         # a deaf tun0 never heals by waiting: restart once more right away (at most twice)
         if again < 2 and time.time() - started >= 60:
             deaf = tun_deaf()
+            if deaf: netdiag("deaf-after-restart")
             if deaf and not reattach_tun():
                 again += 1
                 log(f"tun0 deaf after {int(time.time() - started)} s ({deaf}) - Stoerung 2, docker restart again ({again}/2)")
@@ -213,6 +274,7 @@ def restart():
     try: ssh("[ -x ~/basilisk/start_live_view.sh ] && ~/basilisk/start_live_view.sh >/dev/null 2>&1; true", 60)
     except Exception: pass
     st = probe()
+    if st == "ok": netdiag("back-after-restart")
     return f"daemon back after {int(time.time() - t0)} s" if st == "ok" else f"daemon NOT back after {int(time.time() - t0)} s ({st})"
 
 
@@ -237,7 +299,9 @@ def main():
         if was_paused: log("pause over - watching again"); was_paused = False
         st = probe(); now = time.time()
         if st == "ok":
-            if dead_since: log(f"daemon answers again after {int(now - dead_since)} s")
+            if dead_since:
+                log(f"daemon answers again after {int(now - dead_since)} s")
+                if now - dead_since >= 20: netdiag("healthy-reconnect")   # a start that worked: the baseline (a cold start is back in ~30 s)
             dead_since = None; said_noserver = False
         elif st == "dead":
             if dead_since is None: dead_since = now; log("host server: Mac daemon not connected")
@@ -247,6 +311,7 @@ def main():
             deaf = tun_deaf() if now - dead_since >= 60 else None
             if deaf:
                 log(f"tun0 deaf ({deaf}) after {int(now - dead_since)} s without the daemon - Stoerung 2")
+                netdiag("deaf")
                 if reattach_tun():
                     time.sleep(INTERVAL); continue      # the daemon reconnects by itself within 30 s
             if (deaf or now - dead_since >= DEAD_S) and (deaf or now - last_restart >= COOLDOWN_S):
