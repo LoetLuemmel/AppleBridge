@@ -3008,3 +3008,21 @@ Measured on dev2019. The tool reads a file's `'aete'` and returns its events (ea
   Visual Architect's 276-byte template naming reqd/core/misc/TEXT with no terms of their own, which
   means "the whole suite, terms from `aeut`" (`whole_suites` in `aete.model`), and TCL 2.0 answers it (count windows,
   name of window 1 - measured on Mac-59 and five other TCL apps the same day).
+
+## 2026-12-09 — Type-9 compressed resources: run the decompressor, don't port it
+
+* **Type 9 names its decompressor, and it is not always Apple's.** Desktop Patterns' `aete`
+  asks for `'dcmp'` 3 (System file, 7.7 KB of compiled C, undocumented); Canvas 3.0's asks for
+  `'dcmp'` 14, which Canvas carries in its own resource fork. `host/rsrc_dcmp_emu.py` runs
+  whichever one the resource names in Unicorn (a 68K emulator), looked up the way the Resource
+  Manager does: the file's own fork first, then the System file of the first `DISKINFO` volume.
+  Both decompressors ran unchanged under one calling convention and gave complete `aete`s of the
+  declared length (150 B and 3,314 B); dev2019's catalog went from 524 to 527 parsed.
+* **For type 9 the length check proves nothing**: the output is read back at the declared
+  length whatever the code wrote. What counts is that the code returned, and that the resource
+  parses afterwards.
+* **A ground-truth MPW tool hung the guest.** `RsrcGet` (OpenResFile + a `PBGetFCBInfo` loop
+  over open files + `Get1Resource` on Desktop Patterns' `aete`, run in ToolServer) left
+  BasiliskII at 100 % CPU with the bridge silent; the operator stopped it. Not isolated which
+  part hung - the file loop or the system's own decompression - so the tool was not kept.
+  Before trying again: no FCB loop, and run it under `mac_debug`.

@@ -24,8 +24,10 @@ common.py), MIT License, Copyright (c) 2016 dgelessus:
     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
 
 Only "type 8" (header 0x0801) with 'dcmp' 0 and 1 is carried over. "Type 9"
-is refused by name rather than ported on spec: Desktop Patterns (dev2019) uses
-type 9 with 'dcmp' 3, which rsrcfork does not know either. Stdlib only (D-007).
+(Desktop Patterns: Apple's 'dcmp' 3; Canvas 3.0: its own 'dcmp' 14) is not
+ported: given the decompressor's code (`dcmp_lookup`), rsrc_dcmp_emu runs it in
+a 68K emulator, and without that it is refused by name. This module itself
+stays stdlib only (D-007).
 """
 
 import struct
@@ -208,16 +210,35 @@ def _dcmp1(src):
             raise DecompressError(f"unknown tag byte 0x{b:02x}")
 
 
-def decompress(data):
+def type9_dcmp(data):
+    """The 'dcmp' id a type-9 compressed resource asks for, else None."""
+    if len(data) >= 18 and is_compressed(data) and data[6:8] == b"\x09\x01":
+        return struct.unpack(">h", data[12:14])[0]
+    return None
+
+
+def decompress(data, dcmp_lookup=None):
     """Compressed resource data (signature included) -> the original bytes.
 
-    Checked against the length the header declares; a mismatch raises, so a
-    wrong decompression can not pass for a short resource."""
+    Type 9 needs `dcmp_lookup(id) -> the 'dcmp' resource's bytes or None`: its
+    code is run in a 68K emulator (rsrc_dcmp_emu). Checked against the length
+    the header declares; a mismatch raises, so a wrong decompression can not
+    pass for a short resource."""
     if len(data) < 18 or not is_compressed(data):
         raise DecompressError("not a compressed resource")
     _sig, hlen, ctype, length, rest = struct.unpack(">4sHHI6s", data[:18])
     if hlen != 0x12:
         raise DecompressError(f"header length 0x{hlen:04x}, expected 0x12")
+    if ctype == 0x0901:
+        dcmp_id = struct.unpack(">h", rest[:2])[0]
+        code = dcmp_lookup(dcmp_id) if dcmp_lookup else None
+        if not code:
+            raise DecompressError(f"type 9 ('dcmp' {dcmp_id}): the decompressor's code was not found")
+        import rsrc_dcmp_emu
+        out = rsrc_dcmp_emu.run(code, data, DecompressError)
+        if len(out) != length:
+            raise DecompressError(f"decompressed {len(out)} bytes, header says {length}")
+        return out
     if ctype != 0x0801:
         raise DecompressError(f"compression type 0x{ctype:04x} ('dcmp' "
                               f"{struct.unpack('>h', rest[:2])[0]}) not supported")

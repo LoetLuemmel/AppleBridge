@@ -3,7 +3,14 @@
     "applebridge": {
       "type": "stdio",
       "command": "uv",
-      "args": ["run", "python", "-m", "mcp.server"],
+      "args": [
+        "run",
+        "--with",
+        "unicorn",
+        "python",
+        "-m",
+        "mcp.server"
+      ],
       "env": {}
     }
   }

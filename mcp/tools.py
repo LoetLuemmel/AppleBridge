@@ -2796,9 +2796,10 @@ def mac_app_terminology(path: Optional[str] = None, full: bool = False,
                     return {"success": False, "path": path,
                             "error": stderr or f"READFILE failed (status {status})"}
                 mb = macbinary.decode(base64.b64decode(stdout))
-                found = [(i, aete_registry.expand(b)) for i, b in aete.extract(mb["rsrc"], b"aete")]
+                find = aete_registry.dcmp_finder(_send_fn(conn), dict(aete.extract(mb["rsrc"], b"dcmp")))
+                found = [(i, aete_registry.expand(b, find)) for i, b in aete.extract(mb["rsrc"], b"aete")]
                 if not found:
-                    found = [(i, aete_registry.expand(b)) for i, b in aete.extract(mb["rsrc"], b"aeut")]
+                    found = [(i, aete_registry.expand(b, find)) for i, b in aete.extract(mb["rsrc"], b"aeut")]
                     kind = "aeut" if found else None
                 types = aete.resource_types(mb["rsrc"])
                 have = {t for t, _ in types}
@@ -2930,7 +2931,8 @@ def mac_app_catalog(roots: Optional[list] = None, refresh: bool = False,
                 if not e.get("parsed", True):
                     row["parsed"] = False
                 if e.get("compressed"):
-                    row["compressed"] = "a resource compression this host cannot undo"
+                    row["compressed"] = ("a resource compression this host cannot undo"
+                                         " (type 9 needs the 68K emulator Unicorn)")
             if e.get("creator") in live:
                 row["running"] = True
             rows.append(row)

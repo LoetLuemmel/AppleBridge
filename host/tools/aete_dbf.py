@@ -2,6 +2,7 @@
 """aete_dbf.py - a guest's program catalog, with every 'aete' in detail, as dBASE tables.
 
     aete_dbf.py collect [--port 9001]       read every catalogued 'aete' in full -> JSON cache
+                                            (type-9 compression needs Unicorn: uv run --with unicorn)
     aete_dbf.py write   [--port 9001] DIR   PROGS.DBF, EVENTS.DBF, CLASSES.DBF from that cache
 
 The catalog (mac_app_catalog, ~/.applebridge/terminology/catalog-<port>.json) holds a summary
@@ -53,8 +54,8 @@ def collect(port):
     todo = [(p, e) for p, e in files.items() if e["entry"].get("kind") in ("aete", "aeut")]
     for n, (path, e) in enumerate(todo, 1):
         old = details.get(path)
-        if old and old.get("size") == e["size"] and old.get("mod") == e["mod"]:
-            continue
+        if old and old.get("size") == e["size"] and old.get("mod") == e["mod"] and old.get("model"):
+            continue                                        # unchanged and read: a failure is tried again
         kind = e["entry"]["kind"]
         rec = {"size": e["size"], "mod": e["mod"], "kind": kind}
         try:
