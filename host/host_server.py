@@ -2229,7 +2229,11 @@ def _recv_control_command(conn):
                 break               # terminator (MCP / mac_connection)
     except socket.timeout:
         pass
-    return data.decode("utf-8", errors="replace").strip()
+    # Strip the terminator, NOT the text: a plain strip() also ate the trailing
+    # space of "TYPE:...e f " - mac_type sends 12-character chunks, so every chunk
+    # that ended in a space lost it, on every guest ("a b c d e fg h", SE/30,
+    # 2026-12-09; it looked like a key-code problem for an hour).
+    return data.decode("utf-8", errors="replace").strip("\r\n")
 
 
 def notes_payload(window=600):

@@ -3075,3 +3075,20 @@ Measured on dev2019. The tool reads a file's `'aete'` and returns its events (ea
 * **Bisect before blaming the newest suspect.** The crash came right after d72 changed how
   ToolServer is driven; `TSFRONT=off` ruled that out in one run, and swapping `events.c` and
   `main.c` between d72 and d73 found the file.
+
+## 2026-12-09 — A trailing space died on the control port, and the readback lied
+
+* **`mac_type` lost every space that ended one of its 12-character chunks**, on every guest.
+  The host server read a control command with `.strip()`, which removed the `\n\n` terminator
+  *and* the trailing space of `TYPE:…e f `. It showed first on the SE/30 only because the test
+  string there was "a b c d …", where every chunk ends in a space: "a b c d e fg h i j k lm n".
+  `_recv_control_command` now strips only `\r` and `\n`. Every byte of a command is payload; a
+  reader that "tidies" text cannot tell padding from content.
+* **The pattern is the measurement.** Lost characters at positions 11, 23, 35, 47 are a period of
+  12 — the client's chunk size — not "every 6th space". Count the positions before you explain
+  the characters.
+* **A clipboard readback from SimpleText lags one step.** `Cmd-A`, `Cmd-C`, `CLIPGET` returned the
+  PREVIOUS text: the copy is processed after the app switch that exports the scrap, so the next
+  readback brings it. One stale readback made a single `KEY` test look lossless with key code 49
+  and lossy with 0, and an hour went into a key-code theory. Do the copy-and-switch twice, or
+  check against a screenshot, before believing a readback.
