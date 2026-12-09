@@ -111,6 +111,15 @@ def test_control_reader_eof():
     assert host_server._recv_control_command(conn) == "Directory"
 
 
+def test_control_reader_keeps_a_trailing_space():
+    # mac_type sends 12-character TYPE chunks; one ending in a space lost it to a
+    # strip() here, on every guest ("a b c d e fg h", SE/30, 2026-12-09).
+    conn = FakeSocket(b"TYPE:d e f g h i \n\n", chunk=3)
+    assert host_server._recv_control_command(conn) == "TYPE:d e f g h i "
+    conn = FakeSocket(b"TYPE: ", chunk=4)               # EOF client, a lone space
+    assert host_server._recv_control_command(conn) == "TYPE: "
+
+
 # --- resynchronisation after an abandoned read -------------------------------
 # The daemon link is PERSISTENT, so a timed-out read does not merely fail its own
 # command: the rest of that reply is still coming, and the next command reads it
