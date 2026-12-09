@@ -80,6 +80,45 @@ def test_whole_suites_and_counts_reach_progs():
     assert vals["SCSZ"] == "T" and vals["COMPLETE"] == "T" and "PROG_ID" in names
 
 
+def _rows(path):
+    _, fields, rows, _ = _read(path)
+    out = []
+    for row in rows:
+        pos, vals = 1, {}
+        for name, _t, w, _d in fields:
+            vals[name] = row[pos:pos + w].decode("mac_roman").strip()
+            pos += w
+        out.append(vals)
+    return out
+
+
+def test_ontology_tables_come_from_the_same_model():
+    buf = open(os.path.join(FIX, "think_project_manager.aete"), "rb").read()
+    m = aete.model(buf, full=True)
+    classes = [c for s in m["suites"] for c in s.get("classes", [])]
+    with tempfile.TemporaryDirectory() as d:
+        D.TERM = d
+        entry = {"type": "APPL", "creator": "KAHL", "kind": "aete", "bytes": len(buf), "dynamic": False}
+        json.dump({"files": {"MeinMac:TPM": {"size": 1, "mod": 2, "entry": entry}}},
+                  open(os.path.join(d, "catalog-1.json"), "w"))
+        json.dump({"MeinMac:TPM": {"size": 1, "mod": 2, "kind": "aete", "model": m}},
+                  open(os.path.join(d, "details-1.json"), "w"))
+        D.write(1, d)
+        props, elems, codes = (_rows(os.path.join(d, n + ".DBF")) for n in ("PROPS", "ELEMS", "CODES"))
+    assert len(props) == sum(len(c["properties"]) for c in classes) > 0
+    assert len(elems) == sum(len(c["elements"]) for c in classes)
+    assert all(p["WRITABLE"] in ("T", "F") for p in props)
+    # every event code appears once in CODES, used by this one program
+    ev = {e["code"].rstrip() for s in m["suites"] for e in s["events"]}  # a column pads; "KAHL/UI  "
+    got = {c["CODE"] for c in codes if c["KIND"] == "event"}
+    assert ev == got and all(c["PROGRAMS"] == "1" for c in codes if c["KIND"] == "event")
+    # STANDARD (no 'aeut' in the cache): exactly the terms declared in Apple's suites
+    std = {c["CODE"] for c in codes if c["KIND"] == "event" and c["STANDARD"] == "T"}
+    apple = {e["code"].rstrip() for s in m["suites"] for e in s["events"]
+             if s["code"] in D.APPLE_SUITES or e["code"].split("/")[0] in D.APPLE_SUITES}
+    assert std == apple and "core/getd" in std and not any(c.startswith("KAHL") for c in std)
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
