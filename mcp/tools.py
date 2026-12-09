@@ -31,6 +31,7 @@ import loop_guard  # noqa: E402  (repetition made visible for a model-driven loo
 import guests as guest_table  # noqa: E402  (D-028: host/guests.conf, for the `guest` parameter)
 import pump_probe  # noqa: E402  (is the target reading, before a no-reply send)
 import aedesc  # noqa: E402  (AEDESC: event parameters as descriptor trees, object specifiers)
+import aete  # noqa: E402  (an application's 'aete': its Apple Event vocabulary as data)
 import c89_lint  # noqa: E402  (name the C99 habits MPW's 1994 compiler rejects)
 import fb_export  # noqa: E402  (host-side framebuffer capture from a local Basilisk)
 import guest_remote  # noqa: E402  (the same tools on a guest's own machine, over SSH)
@@ -940,6 +941,43 @@ Read the target's 'aete' for its classes and property codes first.""",
                 "wait_seconds": {"type": "number", "description": "How long the DAEMON may block waiting for the reply, 1-180. Default 30 (interactive). Ignored when expect_reply is false."}
             },
             "required": ["target_creator", "event_class", "event_id"]
+        }
+    },
+    {
+        "name": "mac_app_terminology",
+        "description": """Read a classic Mac application's Apple Event vocabulary from its 'aete' resource.
+
+What an application can be TOLD to do (events, with the parameter types a caller
+must build), what it can be ASKED about (classes, properties - read-only or r/w -
+and elements with their key forms) and the values its enumerations allow. Read it
+BEFORE mac_send_apple_event: it turns guessing codes into reading them, and needs
+no screen, no mouse and the application need not be running.
+
+Each event comes with `code` ('class/id' for mac_send_apple_event), `reach`
+('aesend' = a text direct object is enough, 'aedesc' = needs `parameters`) and
+`example`: the REQUIRED parameters in mac_send_apple_event's `parameters`
+notation, with placeholders ("…", 0, type(cwin), obj{...}) to fill in - a
+template, not a call to send as it stands.
+
+Classes and elements are THIS application's objects only: `count windows` sent
+to the Finder counts Finder windows, not the screen (dev2019, 2026-12-09: 0, with
+AppleBridge's console open). For what is on screen use mac_screenshot; for what
+runs, PROCLIST or the Finder's `prcs` elements.
+
+The aete describes an interface; it does not prove the handler exists or
+behaves as declared (THINK C's KAHL/MAKE built without its 'required' direct
+parameter, 2026-08-05). No 'aete' = not scriptable: drive it by input instead.
+`full=false` (default) keeps the answer small; `full=true` adds descriptions,
+the direct/reply/named parameter detail and comparison operators. `suite`
+narrows to one suite (name or 4-char code).""",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Mac path of the application (or extension) file, e.g. 'MeinMac:THINK C:THINK Project Manager'"},
+                "full": {"type": "boolean", "description": "Also descriptions and per-parameter detail. Default false."},
+                "suite": {"type": "string", "description": "Only this suite (name or 4-char code)."}
+            },
+            "required": ["path"]
         }
     },
     {
@@ -2614,6 +2652,61 @@ def _decode_tree_reply(stdout, stderr, status):
     return {"reply": aedesc.to_text(node), "reply_value": aedesc.to_value(node)}
 
 
+def mac_app_terminology(path: str, full: bool = False,
+                        suite: Optional[str] = None) -> Dict[str, Any]:
+    """An application's 'aete' as data (host/aete.py), read over READFILE.
+
+    READFILE carries the WHOLE file for a resource of a few kilobytes - fine on
+    the emulator, slow on a SE/30. A daemon verb that reads one resource is the
+    planned replacement (the aete plan, step 2); until then this is the road.
+    """
+    try:
+        conn = get_connection()
+        if not conn.is_connected():
+            return {"success": False, "path": path, "error": "Mac not connected"}
+        status, stdout, stderr = conn.send_command("READFILE:" + path, timeout=240.0)
+        if status != 0:
+            return {"success": False, "path": path,
+                    "error": stderr or f"READFILE failed (status {status})"}
+        mb = macbinary.decode(base64.b64decode(stdout))
+        found = aete.extract(mb["rsrc"], b"aete")
+        out = {"path": path,
+               "type": mb["type"].decode("mac_roman", errors="replace"),
+               "creator": mb["creator"].decode("mac_roman", errors="replace"),
+               "resource_fork_bytes": len(mb["rsrc"])}
+        if not found:
+            return {"success": True, "scriptable": False, **out,
+                    "note": "no 'aete' resource: no Apple Event terminology. It may still "
+                            "answer the four required events (aevt/oapp, odoc, pdoc, quit); "
+                            "anything else is driven by input (mac_key, mac_menu, mac_click)."}
+        rid, buf = found[0]
+        m = aete.model(buf, full=bool(full))
+        if m is None:
+            return {"success": False, **out, "aete_id": rid, "aete_bytes": len(buf),
+                    "error": "the 'aete' did not parse; guest_explore.py aete shows the raw walk"}
+        suites = m["suites"]
+        if suite:
+            want = suite.strip().lower()
+            suites = [x for x in suites
+                      if x["name"].lower() == want or x["code"].strip().lower() == want]
+            if not suites:
+                return {"success": False, **out,
+                        "error": f"no suite {suite!r}; there are: "
+                                 + ", ".join(f"{x['name']} ({x['code']})" for x in m["suites"])}
+        else:
+            suites = [x for x in suites if x["events"] or x.get("classes") or x.get("enums")]
+        res = {"success": True, "scriptable": True, **out, "aete_id": rid,
+               "aete_bytes": len(buf), "complete": m["complete"], "suites": suites}
+        if len(found) > 1:
+            res["note"] = (f"{len(found)} 'aete' resources; shown: id {rid}. The others are "
+                           "usually other languages.")
+        if not m["complete"]:
+            res["warning"] = "the parse stopped early; the vocabulary shown is partial"
+        return res
+    except Exception as e:                            # noqa: BLE001
+        return {"success": False, "path": path, "error": str(e)}
+
+
 def mac_send_apple_event(target_creator: str, event_class: str, event_id: str,
                          direct_object: Optional[str] = None,
                          parameters: Optional[str] = None,
@@ -3599,6 +3692,7 @@ TOOL_HANDLERS = {
     "bridge_doctor": bridge_doctor_tool,
     "mac_build": mac_build,
     "mac_send_apple_event": mac_send_apple_event,
+    "mac_app_terminology": mac_app_terminology,
     "mac_clipboard_get": mac_clipboard_get,
     "mac_clipboard_set": mac_clipboard_set,
     "mac_put_file": mac_put_file,
