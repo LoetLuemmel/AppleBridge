@@ -2987,3 +2987,10 @@ Measured on dev2019. The tool reads a file's `'aete'` and returns its events (ea
 * **The host server must be deployed for a new verb** (`deploy_host.sh`): launchd runs a
   copy. `deploy_host.sh` restarts every guest's instance when the runtime changed; for one
   guest, `deploy_host.sh --no-restart` and `launchctl kickstart -k` on that guest's label.
+
+## 2026-12-09 — the terminology catalog (`mac_app_catalog`): what a resource map does not tell you
+
+- **A raw resource read can return COMPRESSED bytes.** System 7 compresses some resources (`A8 9F 65 72` at the start); the Resource Manager unpacks them on `GetResource`, a fork reader such as `READFILE/R` does not. On dev2019, nine of Apple's scripting additions (Display Dialog, Numerics, File Commands …) keep their `aete` this way; read raw, they "did not parse". `host/rsrc_dcmp.py` undoes type 8 / `'dcmp'` 0 and 1 (ported from rsrcfork, MIT) and checks the length the header declares. Desktop Patterns uses type 9 / `'dcmp'` **3**, which nobody has documented; the catalog marks it `compressed` instead of guessing.
+- **An `aete` can be complete and say nothing.** Acrobat Reader 3.01 and DropStuff 5.5 ship 84 bytes: one Required Suite, no events. That means "the four required events, nothing more", not a parse error.
+- **`scsz` means "ask me, don't read me".** The Finder's file declares 13 events and 0 classes. The running Finder (with the Finder Scripting Extension) answers Get AETE with 34 events and 31 classes. `mac_app_terminology` asks a running program whose file carries `scsz`. The catalog reads only files, so a program marked `scsz` is listed with the vocabulary in its file, which may be less than what it can do. Many THINK C/TCL builds carry `scsz` but no `aete`: the TCL adds the resource, the program then has no terminology to offer.
+- **A refresh of one root must not empty the cache of the others.** The cache is one file per guest. Up to 2026-12-09, `refresh=true` threw it away completely, and `mac_app_terminology(creator=…)` then no longer found programs on the other volume.

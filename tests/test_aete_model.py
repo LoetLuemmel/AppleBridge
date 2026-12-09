@@ -193,8 +193,8 @@ class _Conn:
     """The control port as the host server answers it. `ranges=False` is a daemon
     older than 0.8d71: READFILE/R falls through to ToolServer and fails."""
 
-    def __init__(self, rsrc, ranges=True):
-        self.rsrc, self.ranges, self.sent = rsrc, ranges, []
+    def __init__(self, rsrc, ranges=True, procs=""):
+        self.rsrc, self.ranges, self.sent, self.procs = rsrc, ranges, [], procs
 
     def is_connected(self):
         return True
@@ -204,6 +204,8 @@ class _Conn:
         return 0, base64.b64encode(blob).decode("ascii"), ""
 
     def send_command(self, command, timeout=30.0):
+        if command == "PROCLIST/Q":
+            return 0, self.procs, ""               # not counted: not a read of the file
         self.sent.append(command)
         if command.startswith("READFILE/R:"):
             if not self.ranges:
@@ -216,15 +218,17 @@ class _Conn:
         raise AssertionError(command)
 
 
-def _call(rsrc, ranges=True, **kw):
+def _call(rsrc, ranges=True, procs="", gdte=None, path="MeinMac:App", **kw):
+    """`gdte`: what the running program answers to Get AETE ([bytes] or None)."""
     from mcp import tools as T
-    conn = _Conn(rsrc, ranges)
-    get = T.get_connection
+    conn = _Conn(rsrc, ranges, procs)
+    get, ask = T.get_connection, T._gdte
     T.get_connection = lambda: conn
+    T._gdte = lambda creator: (gdte, "") if gdte else (None, "errAEEventNotHandled")
     try:
-        return T.mac_app_terminology("MeinMac:App", **kw), conn
+        return T.mac_app_terminology(path, **kw), conn
     finally:
-        T.get_connection = get
+        T.get_connection, T._gdte = get, ask
 
 
 def _big_app():

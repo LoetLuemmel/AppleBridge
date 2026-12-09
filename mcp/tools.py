@@ -4,6 +4,7 @@ Tool implementations for classic Mac development.
 """
 
 import base64
+import json
 import os
 import re
 import sys
@@ -32,6 +33,7 @@ import guests as guest_table  # noqa: E402  (D-028: host/guests.conf, for the `g
 import pump_probe  # noqa: E402  (is the target reading, before a no-reply send)
 import aedesc  # noqa: E402  (AEDESC: event parameters as descriptor trees, object specifiers)
 import aete  # noqa: E402  (an application's 'aete': its Apple Event vocabulary as data)
+import aete_registry  # noqa: E402  (which programs on a guest are scriptable; ranged resource reads)
 import c89_lint  # noqa: E402  (name the C99 habits MPW's 1994 compiler rejects)
 import fb_export  # noqa: E402  (host-side framebuffer capture from a local Basilisk)
 import guest_remote  # noqa: E402  (the same tools on a guest's own machine, over SSH)
@@ -975,10 +977,42 @@ narrows to one suite (name or 4-char code).""",
             "type": "object",
             "properties": {
                 "path": {"type": "string", "description": "Mac path of the application (or extension) file, e.g. 'MeinMac:THINK C:THINK Project Manager'"},
+                "creator": {"type": "string", "description": "Instead of path: the program's 4-char creator (e.g. MACS = Finder). Running -> asked with Get AETE; otherwise found in this guest's mac_app_catalog."},
+                "dynamic": {"type": "string", "enum": ["auto", "always", "never"], "description": "Ask the RUNNING program (Get AETE) - auto (default): when the file carries 'scsz' or only a creator is given; always; never (the file only)."},
                 "full": {"type": "boolean", "description": "Also descriptions and per-parameter detail. Default false."},
                 "suite": {"type": "string", "description": "Only this suite (name or 4-char code)."}
             },
-            "required": ["path"]
+            "required": []
+        }
+    },
+    {
+        "name": "mac_app_catalog",
+        "description": """Which programs on a guest are scriptable: a catalog of their Apple Event terminology.
+
+Walks a volume (LISTDIR) and looks into every application, Finder extension,
+scripting addition (osax), system extension, control panel and desk accessory
+through its resource MAP (READFILE/R, daemon 0.8d71 - a few KB per file). Each
+program found is listed with its kind - 'aete' (its own terminology), 'aeut'
+(the standard terminology of a scripting component) - its suites and counts of
+events and classes, `scsz` when it loads terminology at RUN time (its file may
+say less than the running program: ask it with mac_app_terminology
+creator=...), and `running`.
+
+Answers are cached per guest (~/.applebridge/terminology/); a file whose size
+and date are unchanged is not read again, so a second call is fast.
+refresh=true reads everything. Default root: the daemon's home volume; give
+roots (e.g. ["AppleShare:"]) for another. The System folder alone took 25 s
+(98 files, dev2019). Then mac_app_terminology(path=...) for the detail of one.""",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "roots": {"type": "array", "items": {"type": "string"}, "description": "Folders or volumes to walk, e.g. ['MeinMac:'] or ['AppleShare:Programme:']. Default: the daemon's home volume."},
+                "refresh": {"type": "boolean", "description": "Read every file again instead of the cached answers. Default false."},
+                "max_depth": {"type": "integer", "description": "Folder levels below each root. Default 8."},
+                "max_folders": {"type": "integer", "description": "Stop after listing this many folders (and say so). Default 3000."},
+                "include_unscriptable": {"type": "boolean", "description": "Also list programs without terminology. Default false."}
+            },
+            "required": []
         }
     },
     {
@@ -2653,102 +2687,167 @@ def _decode_tree_reply(stdout, stderr, status):
     return {"reply": aedesc.to_text(node), "reply_value": aedesc.to_value(node)}
 
 
-def _rsrc_range(conn, path: str, offset: int, length: int):
-    """One byte range of a resource fork (READFILE/R, daemon 0.8d71) -> (mb, bytes)
-    or None when the daemon cannot (an older one hands the verb to ToolServer)."""
-    status, stdout, _ = conn.send_command(f"READFILE/R:{offset}:{length}:{path}", timeout=60.0)
-    if status != 0 or not stdout:
-        return None
-    try:
-        mb = macbinary.decode(base64.b64decode(stdout))
-    except (ValueError, KeyError):
-        return None
-    return mb, mb["rsrc"]
-
-
 def _read_resources_ranged(conn, path: str, rtype: bytes):
-    """-> (meta, [(id, bytes)], fetched_bytes) by walking the fork in ranges, or None.
-
-    Header (16 B) -> map -> per resource its 4-byte length -> its bytes: four
-    small reads instead of the whole file (Photoshop 3.0: 4 MB, 6.8 s over
-    READFILE on dev2019, 2026-12-09). Only the FIRST resource of the type is
-    fetched; the others are listed by id.
-    """
-    got = _rsrc_range(conn, path, 0, 16)
-    if got is None:
-        return None
-    mb, head = got
-    meta = {"type": mb["type"].decode("mac_roman", errors="replace"),
-            "creator": mb["creator"].decode("mac_roman", errors="replace")}
-    fetched = len(head)
-    if len(head) < 16:
-        return meta, [], fetched, []                 # no resource fork at all
-    data_off, map_off, _data_len, map_len = (int.from_bytes(head[i:i + 4], "big")
-                                             for i in (0, 4, 8, 12))
-    got = _rsrc_range(conn, path, map_off, map_len)
-    if got is None or len(got[1]) != map_len:
-        return None
-    m = got[1]
-    fetched += len(m)
-    entries = aete.map_entries(m)
-    types = sorted((t, len(v)) for t, v in entries.items())
-    refs = entries.get(rtype.decode("mac_roman"), [])
-    if not refs:
-        return meta, [], fetched, types
-    rid, doff = refs[0]
-    at = data_off + doff
-    got = _rsrc_range(conn, path, at, 4)
-    if got is None or len(got[1]) != 4:
-        return None
-    ln = int.from_bytes(got[1], "big")
-    got = _rsrc_range(conn, path, at + 4, ln)
-    if got is None or len(got[1]) != ln:
-        return None
-    fetched += 4 + ln
-    return meta, [(rid, got[1])] + [(r, None) for r, _ in refs[1:]], fetched, types
+    """host/aete_registry.py read_resource over this connection: the resource
+    fork walked in ranges (READFILE/R, daemon 0.8d71), or None without them."""
+    return aete_registry.read_resource(
+        lambda cmd, t: conn.send_command(cmd, timeout=t), path, rtype)
 
 
-def mac_app_terminology(path: str, full: bool = False,
-                        suite: Optional[str] = None) -> Dict[str, Any]:
-    """An application's 'aete' as data (host/aete.py).
+def _send_fn(conn):
+    return lambda cmd, t: conn.send_command(cmd, timeout=t)
 
-    Read in ranges (READFILE/R, daemon 0.8d71): a few kilobytes instead of the
-    whole file. An older daemon cannot, and then READFILE carries everything -
-    fine on the emulator, slow on a SE/30. `source` in the answer says which.
+
+def _catalog_path() -> str:
+    """One catalog per guest: keyed by the control port this call reaches (D-028)."""
+    return os.path.join(os.path.expanduser("~"), ".applebridge", "terminology",
+                        f"catalog-{current_port()}.json")
+
+
+def _catalog_find(creator: str) -> Optional[str]:
+    """A path for `creator` out of this guest's catalog cache, preferring an
+    application with terminology; None when there is no catalog or no match."""
+    try:
+        with open(_catalog_path()) as fh:
+            files = json.load(fh).get("files", {})
+    except (OSError, ValueError):
+        return None
+    hits = [(p, v["entry"]) for p, v in files.items() if v["entry"].get("creator") == creator]
+    hits.sort(key=lambda pe: (pe[1].get("kind") not in ("aete", "aeut"), pe[1].get("type") != "APPL"))
+    return hits[0][0] if hits else None
+
+
+def _gdte(creator: str):
+    """Ask a RUNNING program for its terminology: Get AETE ('ascr'/'gdte').
+    -> ([aete bytes], "") or (None, why). Through mac_send_apple_event, so the
+    pump probe and the bounded wait apply."""
+    r = mac_send_apple_event(creator, "ascr", "gdte", parameters="'----':0", wait_seconds=10)
+    if not r.get("success"):
+        return None, (r.get("error") or f"status {r.get('status')}")
+    v = r.get("reply_value")
+    items = v if isinstance(v, list) else [v]
+    bufs = [bytes.fromhex(i["hex"]) for i in items
+            if isinstance(i, dict) and i.get("_type") == "aete" and "hex" in i]
+    return (bufs, "") if bufs else (None, "the reply held no 'aete'")
+
+
+def _merge_models(bufs, full):
+    """Several 'aete' descriptors (Get AETE may answer a list) -> one model."""
+    suites, complete = [], True
+    for b in bufs:
+        m = aete.model(b, full=full)
+        if m is None:
+            complete = False
+            continue
+        suites += m["suites"]
+        complete = complete and m["complete"]
+    return {"suites": suites, "complete": complete} if suites else None
+
+
+def mac_app_terminology(path: Optional[str] = None, full: bool = False,
+                        suite: Optional[str] = None, creator: Optional[str] = None,
+                        dynamic: str = "auto") -> Dict[str, Any]:
+    """An application's terminology as data (host/aete.py), from the file or
+    from the running program.
+
+    The FILE is read in ranges (READFILE/R, 0.8d71; whole-file READFILE on an
+    older daemon). The RUNNING program is asked with Get AETE when the file
+    carries 'scsz' - Inside Macintosh's mark of terminology loaded at run time -
+    or when only a creator is given: the Finder's file holds 1,828 bytes, the
+    running Finder answers 22,688 (dev2019, 2026-12-09).
     """
     try:
         conn = get_connection()
         if not conn.is_connected():
             return {"success": False, "path": path, "error": "Mac not connected"}
-        ranged = _read_resources_ranged(conn, path, b"aete")
-        if ranged is not None:
-            meta, found, fetched, types = ranged
-            out = {"path": path, **meta, "source": "READFILE/R",
-                   "bytes_fetched": fetched,
-                   "resource_types": [f"{t}({n})" for t, n in types]}
+        if dynamic not in ("auto", "always", "never"):
+            return {"success": False, "error": "dynamic is auto, always or never"}
+        if creator is not None and not (isinstance(creator, str) and 1 <= len(creator) <= 4):
+            return {"success": False, "error": "creator must be a 1-4 char code"}
+        crt = creator.ljust(4) if creator else None
+        send = _send_fn(conn)
+        live = aete_registry.running(send)
+        if not path and not crt:
+            return {"success": False, "error": "give path (the file) or creator (a program)"}
+        if not path and crt not in live:
+            path = _catalog_find(crt)
+            if not path:
+                return {"success": False, "creator": crt,
+                        "error": f"'{crt}' is not running and not in this guest's catalog: give "
+                                 "path, launch it, or run mac_app_catalog first"}
+
+        out, file_bufs, kind, has_scsz = {}, [], None, False
+        if path:
+            ranged = _read_resources_ranged(conn, path, b"aete")
+            if ranged is not None:
+                meta, found, fetched, types = ranged
+                have = {t for t, _ in types}
+                if not found and "aeut" in have:
+                    got = _read_resources_ranged(conn, path, b"aeut")
+                    if got is not None and got[1]:
+                        found, kind = got[1], "aeut"
+                        fetched += got[2]
+                out = {"path": path, **meta, "source": "READFILE/R", "bytes_fetched": fetched,
+                       "resource_types": [f"{t}({n})" for t, n in types]}
+            else:
+                status, stdout, stderr = conn.send_command("READFILE:" + path, timeout=240.0)
+                if status != 0:
+                    return {"success": False, "path": path,
+                            "error": stderr or f"READFILE failed (status {status})"}
+                mb = macbinary.decode(base64.b64decode(stdout))
+                found = [(i, aete_registry.expand(b)) for i, b in aete.extract(mb["rsrc"], b"aete")]
+                if not found:
+                    found = [(i, aete_registry.expand(b)) for i, b in aete.extract(mb["rsrc"], b"aeut")]
+                    kind = "aeut" if found else None
+                types = aete.resource_types(mb["rsrc"])
+                have = {t for t, _ in types}
+                out = {"path": path,
+                       "type": mb["type"].decode("mac_roman", errors="replace"),
+                       "creator": mb["creator"].decode("mac_roman", errors="replace"),
+                       "source": "READFILE (whole file: a daemon older than 0.8d71 reads no ranges)",
+                       "bytes_fetched": len(mb["data"]) + len(mb["rsrc"]),
+                       "resource_types": [f"{t}({n})" for t, n in types]}
+            has_scsz = "scsz" in have
+            crt = crt or out.get("creator")
+            file_bufs = [b for _i, b in found[:1] if b is not None]
+            kind = kind or ("aete" if file_bufs else None)
+            if len(found) > 1:
+                out["note"] = (f"{len(found)} '{kind}' resources; shown: id {found[0][0]}. The "
+                               "others are usually other languages.")
         else:
-            status, stdout, stderr = conn.send_command("READFILE:" + path, timeout=240.0)
-            if status != 0:
-                return {"success": False, "path": path,
-                        "error": stderr or f"READFILE failed (status {status})"}
-            mb = macbinary.decode(base64.b64decode(stdout))
-            found = aete.extract(mb["rsrc"], b"aete")
-            out = {"path": path,
-                   "type": mb["type"].decode("mac_roman", errors="replace"),
-                   "creator": mb["creator"].decode("mac_roman", errors="replace"),
-                   "source": "READFILE (whole file: a daemon older than 0.8d71 reads no ranges)",
-                   "bytes_fetched": len(mb["data"]) + len(mb["rsrc"]),
-                   "resource_types": [f"{t}({n})" for t, n in aete.resource_types(mb["rsrc"])]}
-        if not found:
+            out = {"creator": crt, "name": live.get(crt)}
+
+        bufs, source_note = file_bufs, None
+        ask = dynamic == "always" or (dynamic == "auto" and (has_scsz or not path))
+        if ask and crt in live:
+            got, why = _gdte(crt)
+            if got:
+                bufs = got
+                out["source"] = f"Get AETE (ascr/gdte) from the running {live[crt]}"
+                kind = "aete"
+                if file_bufs:
+                    out["file_aete_bytes"] = len(file_bufs[0])
+                    out["file_differs"] = file_bufs != got
+            elif path:
+                source_note = f"Get AETE was not answered ({why}); the file's terminology is shown"
+            else:
+                return {"success": False, **out, "error": f"Get AETE was not answered: {why}"}
+        elif has_scsz and dynamic != "never":
+            out["warning"] = ("the file carries 'scsz': this program loads terminology at run "
+                              "time, so the file's 'aete' may be incomplete (the Finder's file: "
+                              "1,828 bytes; the running Finder: 22,688). Launch it and ask again.")
+        if source_note:
+            out["warning"] = source_note
+
+        if not bufs:
             return {"success": True, "scriptable": False, **out,
                     "note": "no 'aete' resource: no Apple Event terminology. It may still "
                             "answer the four required events (aevt/oapp, odoc, pdoc, quit); "
                             "anything else is driven by input (mac_key, mac_menu, mac_click)."}
-        rid, buf = found[0]
-        m = aete.model(buf, full=bool(full))
+        m = _merge_models(bufs, bool(full))
         if m is None:
-            return {"success": False, **out, "aete_id": rid, "aete_bytes": len(buf),
-                    "error": "the 'aete' did not parse; guest_explore.py aete shows the raw walk"}
+            return {"success": False, **out, "aete_bytes": sum(len(b) for b in bufs),
+                    "error": "the terminology did not parse; guest_explore.py aete shows the raw walk"}
         suites = m["suites"]
         if suite:
             want = suite.strip().lower()
@@ -2760,16 +2859,88 @@ def mac_app_terminology(path: str, full: bool = False,
                                  + ", ".join(f"{x['name']} ({x['code']})" for x in m["suites"])}
         else:
             suites = [x for x in suites if x["events"] or x.get("classes") or x.get("enums")]
-        res = {"success": True, "scriptable": True, **out, "aete_id": rid,
-               "aete_bytes": len(buf), "complete": m["complete"], "suites": suites}
-        if len(found) > 1:
-            res["note"] = (f"{len(found)} 'aete' resources; shown: id {rid}. The others are "
-                           "usually other languages.")
+        res = {"success": True, "scriptable": True, **out, "kind": kind,
+               "aete_bytes": sum(len(b) for b in bufs), "complete": m["complete"],
+               "suites": suites}
+        if kind == "aeut":
+            res["note"] = ("'aeut': the STANDARD terminology a scripting component contributes "
+                           "(AppleScript's own), which every scriptable program inherits")
         if not m["complete"]:
             res["warning"] = "the parse stopped early; the vocabulary shown is partial"
         return res
     except Exception as e:                            # noqa: BLE001
         return {"success": False, "path": path, "error": str(e)}
+
+
+def _version_key(v: str):
+    """'0.8d71' -> (0, 8, 71): good enough to compare daemon builds."""
+    m = re.match(r"(\d+)\.(\d+)\D*(\d*)", v or "")
+    return tuple(int(x or 0) for x in m.groups()) if m else (0, 0, 0)
+
+
+def mac_app_catalog(roots: Optional[list] = None, refresh: bool = False,
+                    max_depth: int = 8, max_folders: int = 3000,
+                    include_unscriptable: bool = False) -> Dict[str, Any]:
+    """Which programs on this guest carry terminology (host/aete_registry.py).
+
+    Needs READFILE/R (0.8d71): without ranges a catalog would move every
+    program on the volume, and is refused instead.
+    """
+    try:
+        conn = get_connection()
+        if not conn.is_connected():
+            return {"success": False, "error": "Mac not connected"}
+        st = mac_status()
+        build = (st.get("raw") or "").split("build=")[-1].split(";")[0]
+        if _version_key(build) < (0, 8, 71):
+            return {"success": False, "build": build,
+                    "error": "the catalog needs daemon 0.8d71 (READFILE/R); this one is "
+                             f"{build or 'unknown'}. mac_app_terminology still works on one file."}
+        if not roots:
+            home = st.get("home") or ""
+            if ":" not in home:
+                return {"success": False, "error": "no roots given and the daemon reports no home volume"}
+            roots = [home.split(":", 1)[0] + ":"]
+        send = _send_fn(conn)
+        r = aete_registry.catalog(send, list(roots), cache_path=_catalog_path(),
+                                  refresh=bool(refresh), max_depth=int(max_depth),
+                                  max_folders=int(max_folders))
+        live = aete_registry.running(send)
+        rows = []
+        for p, e in sorted(r["entries"].items()):
+            scriptable = e.get("kind") in ("aete", "aeut")
+            if not (scriptable or include_unscriptable or e.get("dynamic")):
+                continue
+            row = {"path": p, "type": e.get("type"), "creator": e.get("creator"),
+                   "kind": e.get("kind")}
+            if e.get("dynamic"):
+                row["scsz"] = True
+            if scriptable:
+                row["events"] = e.get("events")
+                row["classes"] = e.get("classes")
+                row["suites"] = [f"{s['code']} {s['name']}" for s in e.get("suites", [])]
+                if not e.get("parsed", True):
+                    row["parsed"] = False
+                if e.get("compressed"):
+                    row["compressed"] = "a resource compression this host cannot undo"
+            if e.get("creator") in live:
+                row["running"] = True
+            rows.append(row)
+        counts = {"candidates": len(r["entries"]),
+                  "with_aete": sum(e.get("kind") == "aete" for e in r["entries"].values()),
+                  "with_aeut": sum(e.get("kind") == "aeut" for e in r["entries"].values()),
+                  "with_scsz": sum(bool(e.get("dynamic")) for e in r["entries"].values()),
+                  "unreadable": sum(e.get("kind") == "unreadable" for e in r["entries"].values())}
+        res = {"success": True, "roots": roots, **counts,
+               **{k: r[k] for k in ("folders_listed", "files_read", "files_reused",
+                                    "truncated", "seconds")},
+               "cache": _catalog_path(), "programs": rows}
+        if r["truncated"]:
+            res["warning"] = (f"the walk stopped at max_folders={max_folders}; "
+                              "raise it or give narrower roots")
+        return res
+    except Exception as e:                            # noqa: BLE001
+        return {"success": False, "error": str(e)}
 
 
 def mac_send_apple_event(target_creator: str, event_class: str, event_id: str,
@@ -3758,6 +3929,7 @@ TOOL_HANDLERS = {
     "mac_build": mac_build,
     "mac_send_apple_event": mac_send_apple_event,
     "mac_app_terminology": mac_app_terminology,
+    "mac_app_catalog": mac_app_catalog,
     "mac_clipboard_get": mac_clipboard_get,
     "mac_clipboard_set": mac_clipboard_set,
     "mac_put_file": mac_put_file,

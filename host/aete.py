@@ -395,6 +395,7 @@ def model(buf, full=True):
     with placeholders). Enumerations are resolved where a parameter's type
     names one. `full=False` drops descriptions and the signature detail.
     """
+    empty = None
     for align in (False, True):
         try:
             suites = _walk(buf, align)
@@ -402,8 +403,16 @@ def model(buf, full=True):
             continue
         if any(s["events"] or s["classes"] for s in suites):
             break
+        if (empty is None and suites and not any(s["cut"] for s in suites)
+                and all(s["code"].isprintable() for s in suites)):
+            empty = (align, suites)
     else:
-        return None
+        # Read whole and declaring nothing - a Required Suite with no events
+        # (Acrobat Reader 3.01, DropStuff 5.5, dev2019): a vocabulary that says
+        # "the four required events and no more". An answer, not a parse error.
+        if empty is None:
+            return None
+        align, suites = empty
 
     enums = {e["code"]: e["items"] for s in suites for e in s["enums"]}
     # The class a template points at: one the application declares
