@@ -403,7 +403,15 @@ Uses the daemon's LAUNCH verb (Process Manager LaunchApplication). Unlike
 mpw_execute via ToolServer, this actually foregrounds a GUI app.
 
 Path uses : separator and points at the application file, e.g.
-"MeinMac:MPW:FortPoC:FortPoC".""",
+"MeinMac:MPW:FortPoC:FortPoC".
+
+"Launched" only means the Process Manager accepted it. The tool then waits
+`settle_seconds` (default 3) and reads the process list: `running`, `process`
+and `front` say whether the program is still there and in front. One that
+quits on its own at once comes back success: false with `quit_after_launch`
+(Canvas 3.0's "Time Expired" did; a startup dialog still counts as running, so
+look at the screen too). A failure carries `os_error` and its name
+(-43 file not found, -1727 not an application, -108 not enough memory).""",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -414,6 +422,10 @@ Path uses : separator and points at the application file, e.g.
                 "document": {
                     "type": "string",
                     "description": "Optional Mac path of a document the app opens at launch (odoc in the launch parameters; daemon 0.8d47+). Use it for apps whose cold start is a modal file picker, e.g. a THINK C project."
+                },
+                "settle_seconds": {
+                    "type": "number",
+                    "description": "Seconds to wait before checking the program is still running (default 3; 0 = do not check)."
                 }
             },
             "required": ["path"]
@@ -1897,12 +1909,59 @@ def mac_debug(action: str, command: Optional[str] = None, trap: Optional[str] = 
     return r
 
 
-def launch_app(path: str, document: Optional[str] = None) -> Dict[str, Any]:
+# Result codes a LAUNCH reports, named (Inside Macintosh: Processes / Files). Others: mac_toolbox_lookup.
+LAUNCH_ERRORS = {
+    -35: "nsvErr: no such volume",
+    -37: "bdNamErr: bad file name",
+    -43: "fnfErr: file not found",
+    -54: "permErr: the file is open or locked",
+    -108: "memFullErr: not enough memory to launch it",
+    -120: "dirNFErr: a folder in the path does not exist",
+    -600: "procNotFound",
+    -1727: "not an application: the daemon launches only files of type APPL",
+    -609: "connectionInvalid",
+}
+
+
+def _proclist(conn):
+    """[(name, type, creator, is_front)] from the daemon's PROCLIST, or None."""
+    try:
+        status, out, _err = conn.send_command("PROCLIST", timeout=15.0)
+    except Exception:
+        return None
+    if status != 0 or not out:
+        return None
+    rows = []
+    for line in out.replace("\r", "\n").split("\n"):
+        f = line.split("\t")
+        if len(f) >= 9:
+            rows.append((f[0], f[1], f[2], f[-1].strip() == "1"))
+    return rows
+
+
+def _launch_error(stderr):
+    """'Launch failed -1727' -> (-1727, 'Launch failed -1727 (not an application: ...)')."""
+    import re
+    m = re.search(r"(-?\d+)\s*$", (stderr or "").strip())
+    if not m:
+        return None, stderr
+    code = int(m.group(1))
+    name = LAUNCH_ERRORS.get(code)
+    return code, (f"{stderr.strip()} ({name})" if name else stderr.strip())
+
+
+def launch_app(path: str, document: Optional[str] = None, settle_seconds: float = 3.0) -> Dict[str, Any]:
     """Launch a GUI app on the Mac (foreground) via the daemon's LAUNCH verb.
 
     `document` (daemon 0.8d47+) is opened by the app at launch through an
     'odoc' Apple Event in the launch parameters — the way to get past an
-    application whose cold start is a modal Standard File picker."""
+    application whose cold start is a modal Standard File picker.
+
+    "Launched" only means the Process Manager accepted it. So the tool then waits
+    `settle_seconds` and reads PROCLIST: `running` says whether the program is
+    still there, `front` which process is in front. A program that quits on its
+    own at once (Canvas 3.0's "Time Expired", 2026-12-09) returns success: false
+    with `quit_after_launch`; a startup dialog still shows as running."""
     try:
         conn = get_connection()
         if not conn.is_connected():
@@ -1911,16 +1970,49 @@ def launch_app(path: str, document: Optional[str] = None) -> Dict[str, Any]:
                 "path": path,
                 "error": "Mac not connected. Make sure the AppleBridge daemon is running and connected."
             }
+        before = _proclist(conn) if settle_seconds > 0 else None
         # The :9001 control server routes a raw 'LAUNCH:<path>' verb to the daemon.
         verb = "LAUNCH:" + path + ("\t" + document if document else "")
         status, stdout, stderr = conn.send_command(verb, timeout=15.0)
-        return {
+        out = {
             "success": status == 0,
             "status": status,
             "path": path,
             "message": stdout if stdout else None,
             "error": stderr if stderr else None,
         }
+        if status != 0:
+            code, text = _launch_error(stderr)
+            if code is not None:
+                out["os_error"] = code
+                out["error"] = text
+            return out
+        if settle_seconds > 0 and before is not None:
+            import time
+            time.sleep(settle_seconds)
+            after = _proclist(conn)
+            if after is not None:
+                old = {(r[0], r[2]) for r in before}
+                new = [r for r in after if (r[0], r[2]) not in old]
+                front = [r[0] for r in after if r[3]]
+                out["front"] = front[0] if front else None
+                leaf = path.split("\t")[0].rstrip(":").split(":")[-1]
+                named = [r for r in after if r[0] == leaf]
+                if new:
+                    out["running"] = True
+                    out["process"] = new[0][0]
+                elif named:
+                    out["running"] = True                 # was running already: brought to front
+                    out["process"] = leaf
+                    out["already_running"] = True
+                else:
+                    out["running"] = False
+                    out["success"] = False
+                    out["quit_after_launch"] = True
+                    out["error"] = (f"launched, but no new process is running {settle_seconds:g} s later: "
+                                    f"the program quit on its own (look at the screen - a dialog may have "
+                                    f"ended it) or runs under another process name")
+        return out
     except Exception as e:
         return {
             "success": False,
