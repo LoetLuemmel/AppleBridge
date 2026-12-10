@@ -426,6 +426,9 @@ class Vocabulary:
                          + " (names or 4-character codes)")
 
 
+SELECTORS = ("index", "name", "id", "every", "whose")
+
+
 def objref(ref, voc):
     """A JSON object reference -> aedesc notation (an object specifier)."""
     if isinstance(ref, str):
@@ -438,6 +441,13 @@ def objref(ref, voc):
     if "class" not in ref:
         raise ValueError("an object reference needs \"class\" (or \"property\")")
     want = _code(voc.cls(ref["class"]))
+    # One selector per reference. "every" and "whose" together sent "every record" and dropped the filter
+    # without a word (FileMaker 3, dev2019, 2026-12-10: 4 recipes back instead of 2) - refuse instead.
+    chosen = [k for k in SELECTORS if k in ref and not (k == "every" and ref[k] is False)]
+    if len(chosen) > 1:
+        raise ValueError(f"an object reference takes ONE of {', '.join(SELECTORS)}, not {' and '.join(chosen)}"
+                         + (" - a whose clause already selects every matching element: leave out every"
+                            if {"every", "whose"} <= set(chosen) else ""))
     if ref.get("every"):
         form, seld = "indx", "abso(\u00ab616C6C20\u00bb)"        # 'all ' - the form that worked in FileMaker 3
     elif "index" in ref:

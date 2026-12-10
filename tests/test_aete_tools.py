@@ -76,6 +76,31 @@ def test_every_is_abso_all():
     assert "seld:abso(«616C6C20»)" in A.objref({"class": "record", "every": True}, A.Vocabulary(FM))
 
 
+def test_every_and_whose_together_are_refused_not_reduced_to_every():
+    # dev2019, 2026-12-10: every + whose went out as "every record" - the filter was dropped without a word.
+    ref = {"class": "record", "every": True, "whose": {"element": {"class": "cell", "name": "Typ"}, "=": "Suppe"},
+           "of": LAYOUT}
+    try:
+        A.objref(ref, A.Vocabulary(FM))
+    except ValueError as e:
+        assert "every and whose" in str(e) and "leave out every" in str(e)
+    else:
+        raise AssertionError("every + whose was accepted")
+
+
+def test_any_two_selectors_are_refused():
+    try:
+        A.objref({"class": "record", "index": 1, "name": "x"}, A.Vocabulary(FM))
+    except ValueError as e:
+        assert "index and name" in str(e)
+    else:
+        raise AssertionError("index + name was accepted")
+
+
+def test_every_false_is_no_selector():
+    assert "form:indx, seld:2" in A.objref({"class": "record", "every": False, "index": 2}, A.Vocabulary(FM))
+
+
 def test_an_enumerated_value_is_sent_as_its_code():
     p = A.parameters(spec("filemaker_close"), {"direct": {"class": "database", "index": 1}, "saving": "no"}, FM)
     assert p.endswith("savo:no")                       # a bare code is an enumeration; padded to 'no  '
