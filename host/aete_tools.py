@@ -235,7 +235,8 @@ def tool_specs(program, alias=None, port=None):
         d = e.get("direct")
         if d:
             props["direct"] = _schema(d["type"], d.get("values"), enum_names, d.get("desc", ""))
-            params.append({"arg": "direct", "key": "----", "type": d["type"], "values": d.get("values")})
+            params.append({"arg": "direct", "key": "----", "type": d["type"], "values": d.get("values"),
+                           "name": "direct"})
             if not d["optional"]:
                 required.append("direct")
         for p in e.get("named", []):
@@ -243,7 +244,8 @@ def tool_specs(program, alias=None, port=None):
             if arg in props:
                 arg = f"{arg}_{slug(p['keyword'], 4)}"
             props[arg] = _schema(p["type"], p.get("values"), enum_names, p.get("desc", ""))
-            params.append({"arg": arg, "key": p["keyword"], "type": p["type"], "values": p.get("values")})
+            params.append({"arg": arg, "key": p["keyword"], "type": p["type"], "values": p.get("values"),
+                           "name": p["name"]})
             if not p["optional"]:
                 required.append(arg)
         reply = (e.get("reply") or {}).get("type")
@@ -252,10 +254,92 @@ def tool_specs(program, alias=None, port=None):
                 + (f"returns {reply}" if reply else "declares no reply: check its effect") + "]")
         specs.append({"name": name, "description": (desc + tail)[:1000],
                       "inputSchema": {"type": "object", "properties": props, "required": required},
+                      "event": e["name"], "suite": s["name"], "code": e["code"],
                       "send": {"creator": creator, "event_class": e["code"].split("/")[0],
                                "event_id": e["code"].split("/")[1], "params": params, "reply": reply,
                                "program": program["name"], "path": program["path"], "port": port}})
     return specs
+
+
+# ---- one event by its terms (mac_ae_call, phase 5 of the aete plan) -------------------------------------------
+
+# AppleScript's English for the standard events and keywords. A program's aete may name them otherwise - FileMaker 3
+# calls core/getd "get data" and count's kocl "class" (2026-12-10) - while a caller says "get" and "each". Used only
+# for a code the program actually declares.
+STANDARD_EVENTS = {"get": "core/getd", "set": "core/setd", "count": "core/cnte", "make": "core/crel",
+                   "delete": "core/delo", "exists": "core/doex", "close": "core/clos", "save": "core/save",
+                   "move": "core/move", "duplicate": "core/clon", "open": "aevt/odoc", "print": "aevt/pdoc",
+                   "quit": "aevt/quit", "run": "aevt/oapp", "do script": "misc/dosc"}
+STANDARD_KEYWORDS = {"each": "kocl", "new": "kocl", "at": "insh", "with properties": "prdt", "with data": "data",
+                     "as": "rtyp", "to": "data", "saving": "savo", "in": "kfil"}
+
+
+def event_spec(program, event):
+    """The spec of one event of `program`, named as a person would: its name ("count"), its code ("core/cnte"), or
+    the generated tool's name. -> (spec, candidates): spec None when the name is unknown or ambiguous - 'open' is in
+    the Required suite and often again in an application's own one, and guessing between them sends the wrong event."""
+    specs = tool_specs(program)
+    w = str(event).strip()
+    if "/" in w and len(w) == 9:
+        hit = [sp for sp in specs if sp["code"] == w]
+        if hit:
+            return hit[0], hit
+    for match in (lambda sp: sp["event"].lower() == w.lower(),
+                  lambda sp: slug(sp["event"]) == slug(w),
+                  lambda sp: sp["name"] == w):                # a generated tool's whole name, never a tail of it
+        hit = [sp for sp in specs if match(sp)]
+        if len(hit) == 1:
+            return hit[0], hit
+        if len(hit) > 1:
+            return None, hit
+    std = STANDARD_EVENTS.get(w.lower())
+    hit = [sp for sp in specs if std and sp["code"] == std]
+    if hit:
+        return hit[0], hit
+    return None, []
+
+
+def similar_events(program, event):
+    """Events whose name shares a word with `event` - suggestions after a miss, not candidates for a guess."""
+    words = set(slug(str(event)).split("_"))
+    return [sp for sp in tool_specs(program) if words & set(slug(sp["event"]).split("_"))
+            or str(event).lower() in sp["event"].lower()]
+
+
+def arguments(spec):
+    """What a call of this event takes, as a caller needs to see it after a refusal."""
+    req = set(spec["inputSchema"]["required"])
+    out = {}
+    for p in spec["send"]["params"]:
+        sch = spec["inputSchema"]["properties"].get(p["arg"], {})
+        row = {"type": p["type"], "required": p["arg"] in req}
+        if sch.get("enum"):
+            row["values"] = sch["enum"]
+        if sch.get("description"):
+            row["desc"] = sch["description"][:160]
+        out[p["arg"]] = row
+    return out
+
+
+def normalize_args(spec, args):
+    """Accept an argument by its argument name, its own name as the aete spells it ("with data") or its
+    4-character keyword; -> the argument names `parameters` expects."""
+    by = {}
+    for p in spec["send"]["params"]:
+        by[p["arg"]] = p["arg"]
+        by[slug(p.get("name") or p["arg"], 30)] = p["arg"]
+        by[p["key"].strip()] = p["arg"]
+        if p["key"] == "----":
+            by["direct object"] = by["direct_object"] = "direct"
+    for term, key in STANDARD_KEYWORDS.items():
+        own = next((p["arg"] for p in spec["send"]["params"] if p["key"] == key), None)
+        if own:
+            by.setdefault(term, own)
+            by.setdefault(slug(term, 30), own)
+    out = {}
+    for k, v in (args or {}).items():
+        out[by.get(k, by.get(slug(str(k), 30), by.get(str(k).strip(), k)))] = v
+    return out
 
 
 # ---- arguments -> aedesc notation ----------------------------------------------------------------------------

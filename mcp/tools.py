@@ -1054,6 +1054,32 @@ program: mac_app_enable turns its events into tools of their own.""",
         }
     },
     {
+        "name": "mac_ae_call",
+        "description": """Call any scriptable program's Apple Event by its OWN terms - no codes, no mac_app_enable.
+
+`program` is a name, creator code or path from the registry (mac_app_catalog); `event` is the
+event's name as the program's dictionary spells it ("count", "get", "make", "do script"), its
+code ("core/cnte") or a generated tool's name. `args` maps argument names to values: the
+direct object as "direct", named parameters by their name ("each", "with data") or keyword.
+Object references are JSON - {"class": "record", "index": 1, "of": {...}}, "every": true,
+"name": ..., "whose": {"element": {"class": "cell", "name": "City"}, "=": "Munich"}, or
+{"property": "name", "of": {...}} - resolved against the program's own vocabulary; enums by
+name. Types and required arguments are checked on the host before anything is sent; a
+refusal lists the event's arguments, an unknown or ambiguous event lists the events.
+dry_run=true builds the event and returns it without sending. The program must be running
+(launch_app). An event its file does not declare is looked up in what the RUNNING program
+answers to Get AETE (the Finder's real vocabulary lives there); `vocabulary` in the reply says
+which was used. For a program used again and again, mac_app_enable gives typed tools instead.""",
+        "inputSchema": {"type": "object", "properties": {
+            "program": {"type": "string", "description": "Program name, creator code or path (registry)."},
+            "event": {"type": "string", "description": "Event name (\"count\"), code (\"core/cnte\") or a generated tool's name."},
+            "args": {"type": "object", "description": "Arguments: \"direct\" plus named parameters by name or keyword."},
+            "wait_seconds": {"type": "number", "description": "Reply wait (default 30 s with a declared reply, 5 s without; at most 180)."},
+            "dry_run": {"type": "boolean", "description": "Build and return the event without sending it."},
+            "live": {"type": "string", "enum": ["auto", "always", "never"], "description": "Use the RUNNING program's own vocabulary (Get AETE): auto = when the file's lacks the event (the Finder's file has 13 events, the running Finder 34), always, or never."}
+        }, "required": ["program", "event"]}
+    },
+    {
         "name": "mac_app_enable",
         "description": """Turn one scriptable program's terminology into MCP tools of its own (phase 4 of the aete roadmap).
 
@@ -3185,26 +3211,120 @@ _GENERATED: Dict[str, Any] = {}
 TOOLS_CHANGED = False
 
 
+def _send_spec(spec, model, args, wait=None):
+    """One event of a program's vocabulary, typed JSON arguments -> sent and answered. Shared by the generated
+    tools and mac_ae_call, so both build exactly the same event."""
+    params = aete_tools.parameters(spec, args, model)
+    s = spec["send"]
+    # A declared reply is waited for; an event declaring none gets a short wait - long enough for an
+    # error reply, short enough that an event which runs a long time does not hold the daemon
+    # (KAHL/RUN, 2026-07-27).
+    secs = float(wait) if wait is not None else (30.0 if s["reply"] else 5.0)
+    result = mac_send_apple_event(s["creator"], s["event_class"], s["event_id"],
+                                  parameters=params or None, expect_reply=True, wait_seconds=secs)
+    if isinstance(result, dict):
+        result.setdefault("sent", {"event": f"{s['event_class']}/{s['event_id']}", "to": s["creator"],
+                                   "parameters": params})
+    return result
+
+
 def _generated_handler(name):
     def handler(**args):
         spec, model = _GENERATED[name]
         wait = args.pop("wait_seconds", None)
         try:
-            params = aete_tools.parameters(spec, args, model)
+            return _send_spec(spec, model, args, wait)
         except (ValueError, KeyError) as e:
             return {"success": False, "error": str(e), "tool": name}
-        s = spec["send"]
-        # A declared reply is waited for; an event declaring none gets a short wait - long enough for an
-        # error reply, short enough that an event which runs a long time does not hold the daemon
-        # (KAHL/RUN, 2026-07-27).
-        secs = float(wait) if wait is not None else (30.0 if s["reply"] else 5.0)
-        result = mac_send_apple_event(s["creator"], s["event_class"], s["event_id"],
-                                      parameters=params or None, expect_reply=True, wait_seconds=secs)
-        if isinstance(result, dict):
-            result.setdefault("sent", {"event": f"{s['event_class']}/{s['event_id']}", "to": s["creator"],
-                                       "parameters": params})
-        return result
     return handler
+
+
+# The vocabulary a RUNNING program answers to Get AETE, per (port, creator), for the server's lifetime. The Finder's
+# file declares 13 events and no classes; the running Finder (Scripting Extension) 34 and 31 (dev2019, 2026-12-09) -
+# so "count windows" is not in the registry's Finder at all (2026-12-10).
+_LIVE_MODELS: Dict[Any, Any] = {}
+
+
+def _live_program(creator: str, name: Optional[str], refresh: bool = False):
+    """-> (program dict with the live model, "") or (None, why). Asks only a program that is running."""
+    key = (current_port(), creator.ljust(4))
+    if key in _LIVE_MODELS and not refresh:
+        return _LIVE_MODELS[key], ""
+    conn = get_connection()
+    live = aete_registry.running(_send_fn(conn))
+    if creator.ljust(4) not in live:
+        return None, "it is not running (launch_app it to ask it for its full vocabulary)"
+    bufs, why = _gdte(creator.ljust(4))
+    if not bufs:
+        return None, f"Get AETE was not answered: {why}"
+    m = _merge_models(bufs, True)
+    if m is None:
+        return None, "its Get AETE answer did not parse"
+    prog = {"path": None, "name": name or live[creator.ljust(4)], "creator": creator.ljust(4), "type": "APPL",
+            "model": {**m, "align": False}}
+    _LIVE_MODELS[key] = prog
+    return prog, ""
+
+
+def mac_ae_call(program: str, event: str, args: Optional[Dict[str, Any]] = None,
+                wait_seconds: Optional[float] = None, dry_run: bool = False,
+                live: str = "auto") -> Dict[str, Any]:
+    """Phase 5 of the aete plan: any catalogued program, any of its events, by its own terms - no mac_app_enable,
+    no tool per event. Host-side lookup in the registry cache; the send is the generated tools' own. An event the
+    file's terminology lacks is looked up in what the running program answers to Get AETE (live="auto")."""
+    if live not in ("auto", "always", "never"):
+        return {"success": False, "error": "live is auto, always or never"}
+    progs = _registry()
+    prog, found = aete_tools.pick(progs, program) if progs else (None, [])
+    if prog is None and found:
+        return {"success": False, "error": f"{len(found)} programs match {program!r} - name one by creator code "
+                                           "or path", "candidates": [f"{p['name']} ({p['creator']})"
+                                                                     for p in found[:20]]}
+    vocabulary, live_why = "registry (the file's aete)", None
+    if prog is None or live == "always":
+        crt = prog["creator"] if prog else (program if len(program) <= 4 else None)
+        lp, live_why = _live_program(crt, prog and prog["name"]) if crt and live != "never" else (None, None)
+        if lp is None and prog is None:
+            return {"success": False, "error": f"{program!r} is not in this guest's registry"
+                                               + (f" and {live_why}" if live_why else "")
+                                               + " - mac_app_catalog, or a running program's creator code"}
+        if lp is not None:
+            prog, vocabulary = lp, "live Get AETE from the running program"
+    spec, cands = aete_tools.event_spec(prog, event)
+    if spec is None and not cands and live == "auto" and prog.get("path"):
+        lp, live_why = _live_program(prog["creator"], prog["name"])
+        if lp is not None:
+            prog, vocabulary = lp, "live Get AETE from the running program (the file's aete lacks the event)"
+            spec, cands = aete_tools.event_spec(prog, event)
+    head = {"program": prog["name"], "creator": prog["creator"], "vocabulary": vocabulary}
+    if spec is None:
+        row = lambda c: {"event": c["event"], "code": c["code"], "suite": c["suite"]}   # noqa: E731
+        if cands:
+            return {"success": False, **head, "error": f"event {event!r} is ambiguous - name it by code",
+                    "candidates": [row(c) for c in cands]}
+        near = aete_tools.similar_events(prog, event)
+        return {"success": False, **head, "error": f"event {event!r} is not in its vocabulary"
+                                                   + (f"; the running program was not asked: {live_why}"
+                                                      if live_why else ""),
+                **({"similar": [row(c) for c in near]} if near else {}),
+                "events": [row(c) for c in aete_tools.tool_specs(prog)][:60]}
+    if args is not None and not isinstance(args, dict):
+        return {"success": False, **head, "error": "args is a JSON object: {argument: value}"}
+    a = aete_tools.normalize_args(spec, args)
+    info = {**head, "event": spec["event"], "code": spec["code"], "suite": spec["suite"],
+            "reply": spec["send"]["reply"]}
+    try:
+        if dry_run:
+            return {"success": True, **info, "arguments": aete_tools.arguments(spec),
+                    "parameters": aete_tools.parameters(spec, a, prog["model"])}
+        result = _send_spec(spec, prog["model"], a, wait_seconds)
+    except (ValueError, KeyError) as e:
+        return {"success": False, **info, "error": str(e), "arguments": aete_tools.arguments(spec)}
+    if isinstance(result, dict):
+        result["term"] = spec["event"]                 # `event` in the reply is the code it went out as
+        result["vocabulary"] = vocabulary
+        result.setdefault("program", prog["name"])
+    return result
 
 
 # Enabled programs outlive the server: mac_app_enable writes them here and run() in mcp/server.py registers
@@ -4568,6 +4688,7 @@ TOOL_HANDLERS = {
     "mac_app_terminology": mac_app_terminology,
     "mac_app_catalog": mac_app_catalog,
     "mac_aete_query": mac_aete_query,
+    "mac_ae_call": mac_ae_call,
     "mac_app_enable": mac_app_enable,
     "mac_clipboard_get": mac_clipboard_get,
     "mac_clipboard_set": mac_clipboard_set,
