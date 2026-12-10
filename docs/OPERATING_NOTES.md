@@ -3215,3 +3215,28 @@ Measured on dev2019. The tool reads a file's `'aete'` and returns its events (ea
   differed from the pinned fixture in 5 bytes at 70..117, all in the fork header's reserved area, which the system
   writes. Identify a program version by `rsrc_patch.content_sha256` (type, id, attributes, name, data), not by the
   raw fork.
+
+## 2026-12-10 — Real hardware: what Basilisk let through
+
+* **No `TAS` on an SE or a Mac II.** Their hardware has no read-modify-write cycle (THINK Reference, "About
+  Compatibility"); Basilisk executes it without complaint. ABCore's crash handler took its busy flag with `TAS`, so
+  on the real SE/30 the `TAS` faulted, the fault entered the same handler, and so on: frozen, no dialog, on every
+  fault. Use `TST.B` + `ST` (an exception handler is not interrupted by itself; the window between them is harmless).
+  `tests/test_crash_report.py` refuses a `TAS` anywhere in ABCore.
+* **A frozen machine with no dialog after a fault is a loop, not a crash.** The baseline answers it: the same fault
+  with your code out of the path. On the SE/30 that gave the bomb box ("Division durch 0 (4)") while every run through
+  ABCore froze - which pointed at ABCore's hand-off, not at the fault.
+* **System 7.5's Process Manager calls the handler it replaced.** It keeps what it found in vectors 2-5 as its
+  "previous" handlers and, with its flag at -$50A of its globals (`$B7C`) set, hands faults on to them. A handler that
+  was there first and later takes the Process Manager's stubs as its own original builds a loop. Read the table
+  (globals - $5C2) before arming on a new machine.
+* **On System 7.5 a program's fault ends in the bomb box, with Restart only.** Nothing runs between the fault and the
+  restart, so anything that must reach the host has to survive a warm restart: ABCore's slots sit above a lowered
+  `BufPtr` for that. The system heap is no such place - the early boot reuses it before the INITs run, even when the
+  block lands at the same address every boot (SE/30: nothing kept).
+* **At INIT time the stack is not under `BufPtr`.** mbp2013: SP $5CF8B16, `ApplLimit` $5CF2B1A, `BufPtr` $7BEC800. A
+  check written for "the stack is at the top" refused the reservation on every boot; measure (write the values into
+  a buffer you can read later) before reasoning about boot-time memory.
+* **Each real-hardware try costs a person at the machine.** Read the resident code back (`mac_mem_read` with
+  `disassemble`) before the next crash: it showed the fixed handler resident and the hand-off computing the right
+  original, which ruled out a stale build and pointed at the system's side.
