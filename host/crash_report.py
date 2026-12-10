@@ -87,7 +87,7 @@ def decode(rec):
     for k in range(min(struct.unpack(">H", rec[956:958])[0], 8)):
         a6, ret = struct.unpack(">II", rec[892 + 8 * k:900 + 8 * k])
         chain.append({"a6": a6, "return": ret})
-    return {"seq": seq, "ticks": ticks, "vector": vec, "exception": VECTORS.get(vec, "vector %d" % vec),
+    return {"seq": seq, "ticks": ticks, "salvaged": bool(copied & 0x80), "vector": vec, "exception": VECTORS.get(vec, "vector %d" % vec),
             "cpu": CPUS.get(cpu, str(cpu)), "program": name, "a5": a5, "pc": pc, "sr": sr, "mode32": mode32,
             "registers": regs, "frame": frame, "stack_after_frame": stack[flen:flen + 64].hex() if flen else None,
             "addr_mask": mask, "code_at": ((pc & mask) & ~1) - 32 if copied & 1 else None, "code": rec[316:380] if copied & 1 else None,

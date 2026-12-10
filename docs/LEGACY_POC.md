@@ -59,7 +59,7 @@ m68k_disasm.py · code_map.py · core_records.py · crash_report.py · behaviour
 | 32 | 4 | crash slots base |
 | 36 | 4 | A5 filter (0 = every process) |
 | 40 | 4 | VBR at install |
-| 44 | 4 | flags: bit 0 virtual memory on, bit 1 32-bit addressing, bit 2 vectors hooked |
+| 44 | 4 | flags: bit 0 virtual memory on, bit 1 32-bit addressing, bit 2 vectors hooked, bit 3 crash slots above BufPtr (they outlive a warm restart) |
 | 48 | 4 | the trap slot table (trap, bit, kind, stub, real address) |
 | 52 | 4 | top of RAM, the larger of Gestalt's physical and logical size (layout 3) |
 | 56 | 4 | vector table: the handler's address, then the originals of vectors 2–7, then the originals as the INIT found them |
@@ -124,8 +124,9 @@ armed — never line-A or line-F. One handler serves all six: the frame's format
 and so the original to go on to; on a 68000 nothing is hooked. With virtual memory on, vector 2 belongs to the VM and
 is left alone. The handler calls no trap, copies memory only inside [$400, top of RAM), and enters the original
 handler with the frame and every register as the exception left them, so the system's own bomb or "unexpectedly quit"
-still happens. A fault inside the handler gives up that one record (busy byte) and still goes on. Two 1 KB slots,
-odd crash numbers in the second:
+still happens. A fault inside the handler gives up that one record (busy byte, set with `TST.B`/`ST`: SE and Mac II
+hardware has no read-modify-write cycle, so a `TAS` there faults and re-enters the handler for ever). Two 1 KB slots,
+odd crash numbers in the second, above a lowered `BufPtr` so that they outlive a warm restart (below):
 
 | Offset | Size | Field |
 |---|---|---|
@@ -134,7 +135,7 @@ odd crash numbers in the second:
 | 8 | 4 | Ticks |
 | 12 | 2 | the frame's format word (format, vector offset) |
 | 14 | 1 | CPU (`CPUFlag`: 0 = 68000 … 4 = 68040) |
-| 15 | 1 | copied: bit 0 code, bit 1 jump table |
+| 15 | 1 | copied: bit 0 code, bit 1 jump table; bit 7 kept from before this boot (salvaged) |
 | 16 | 60 | D0–D7, A0–A6 as the program had them |
 | 76 | 4 | the stack pointer at the exception (= the frame; A7 = it + the frame's length) |
 | 80 | 2 + 4 | SR, PC from the frame |
@@ -159,6 +160,22 @@ called at every stage, disarms the capture and gives every vector the INIT's boo
 restarts hung mbp2013 (2026-12-10): once in the shutdown, the handler chaining to Process Manager code that was being
 torn down, and once at the first extension of the next boot, because a warm restart keeps RAM and a vector still
 pointed into the previous boot's system heap.
+
+**The Process Manager calls ABCore back.** System 7.5's Process Manager keeps what it found in vectors 2–5 — ABCore,
+hooked at boot — as its "previous" handlers, and with its flag at −$50A of its globals set it hands every fault on to
+them. Once `CORE:ARM` has made the Process Manager's stubs ABCore's original, the two called each other for ever:
+the real SE/30 froze without a dialog on every fault, armed or not, while the same fault with ABCore out of the path
+gave the bomb box (2026-12-10). So a call back for the same frame (the same stack pointer, within a tick) goes on to
+the INIT's boot-time original, where the Process Manager's "previous" would have gone without ABCore.
+
+**Salvage.** On System 7.5 an application's fault ends in the bomb box, whose only way on is Restart: the daemon never
+runs between the record and the restart. The slots therefore lie above `BufPtr`: the INIT lowers it by 64 KB and puts
+them at the bottom of what it took (not when the stack lies there or the boot heap reaches it; then they stay in the
+system heap and flag bit 3 is clear). A warm restart keeps RAM and computes the same `BufPtr`, and the INIT keeps a
+slot that holds a record not kept before, marks it (+15 bit 7) and lets the crash number go on from it; the daemon
+then saves it to disk as usual. Slots in the system heap do not survive this: the early boot reuses that memory
+before the INIT runs (SE/30, the same address every boot, nothing kept). At INIT time the stack and the boot heap lie
+far below `BufPtr` (mbp2013: SP $5CF8B16, `ApplLimit` $5CF2B1A, `BufPtr` $7BEC800).
 
 The daemon, which survives an application's crash, polls the crash sequence number once a second and copies every
 new record to `Preferences:AppleBridge Crashes:Crash <seq> <ticks>` (1 KB, type `'ABcx'`), so it outlives a restart.
@@ -190,13 +207,19 @@ under `se30_payload` by their resource hashes, and a daemon of 0.8d82 or later. 
 3. **Look.** `CORE`: version 4, the flags (virtual memory? 24-bit?), `hooked=`. With VM on, vector 2 stays the VM's
    and a bus error is not captured, so the report says so rather than guess.
 4. **Crash.** Arm the capture, then FaultLab key 4 (bus error), key 3 (address error), key 1 (zero divide), one per
-   launch. After each one, `mac_crash_report(action="read", app=...)` before anything else.
+   launch. Each ends in the bomb box (System 7.5); after its Restart, `mac_crash_report(action="read", app=...)`
+   reads the record from the slots above `BufPtr` (`salvaged: true`). Flag bit 3 clear means no salvage area: the
+   record is then lost at the restart.
 5. **Leave.** Disarm; ABCore may stay installed (it ships disarmed) or be removed.
 
 **Recovery card.** The machine is real: no hang watchdog, no image to edit. If a boot hangs at ABCore's icon, hold
 **Shift** from the chime on (extensions off) and drag ABCore out of the Extensions folder. If a crash leaves a bomb
 box, its Restart button (or the programmer's switch) is the way out. A person stands by for both; the analysis
 itself is the tools' alone. The host side reads 24-bit records with the high byte masked, as the INIT does.
+
+**What the real machine added** (2026-12-10, evidence in `docs/evidence/p7_se30_run.md`): two faults the emulator
+cannot show — `TAS` and the Process Manager's call back, both above — and the bomb box that makes the salvage
+necessary. The records of all three faults are in `tests/fixtures/crash_se30_*.rec`.
 
 ## Safety rules
 

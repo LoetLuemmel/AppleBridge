@@ -89,11 +89,50 @@ def test_handler_chains_through_the_format_word():
 def test_handler_record_offsets_match_the_decoder():
     cr = block("Crash", "Chain")
     assert "BTST    #3,6(A0)" in cr                                # mask bit 11
-    assert "TAS     60(A0)" in cr and "LEA     64(SP),A3" in cr
+    assert "TST.B   60(A0)" in cr and "ST      60(A0)" in cr and "LEA     64(SP),A3" in cr
     for off in ("+76", "+80", "+82", "+86", "+88", "+92", "+124", "+316", "+380", "+892", "+956"):
         assert off in cr, off
     assert "MOVE.L  56(SP),D0" in cr                               # A6 as the program had it
     assert not re.search(r"DC\.W\s+t[A-Z]", cr)                    # no trap inside the handler
+
+
+def test_a_call_back_for_the_same_frame_goes_to_the_boot_original():
+    # System 7.5's Process Manager keeps this handler as its "previous" one and calls it back; Chain must not
+    # send the same fault round again (the real SE/30 froze on every fault, 2026-12-10).
+    entry = block("Crash", "Take")
+    assert entry.index("CMPA.L  (A0),SP") < entry.index("BTST    #3,6(A0)")   # before anything is recorded
+    assert "SUB.L   4(A0),D0" in entry and "BLS     Again" in entry           # same SP and within a tick
+    ch = block("Chain", "* Again")
+    assert "MOVE.L  SP,(A0)" in ch and "ADDQ.L  #8,(A0)" in ch and "MOVE.L  Ticks,4(A0)" in ch
+    ag = block("Again", "* D0 = address")
+    assert "CLR.L   (A0)" in ag and "LEA     InitOrig-8(PC),A0" in ag
+    assert "\nChainSP     DC.L    0" in INIT and "\nChainTk     DC.L    0" in INIT
+    assert INIT.index("\nChainTk") < INIT.index("\nVecTab")        # VecTab + 52 stays the daemon's AETab
+
+
+def test_the_boot_keeps_a_record_from_before_the_restart():
+    # System 7.5's bomb box offers only Restart: the record must outlive it (the real SE/30, 2026-12-10).
+    sv = block("Salv", "NoData")
+    area = INIT[INIT.index("* Salvage. On System 7.5"):INIT.index("\nSalv ")]
+    assert "MOVE.L  D0,BufPtr" in area and "SUB.L   #kSalvGap,D0" in area   # above a lowered BufPtr, not in the heap
+    assert "CMP.L   HeapEnd,D1" in area and "MOVE.L  D1,ApplLimit" in area  # the boot heap stays below it
+    assert "MOVE.L  SP,D1\n        CMP.L   D0,D1\n        BHS.S   NoData" in area  # and the stack is not in it
+    assert "CMPI.L  #'CRSH',(A0)" in sv and "BSET    #7,15(A0)" in sv
+    assert "BTST    #7,15(A0)" in sv                          # kept once only
+    assert "MOVE.L  D0,28(A1)" in sv                          # the sequence number goes on from the highest kept
+    rec = bytearray(1024)
+    rec[:4] = b"CRSH"; rec[4:8] = (7).to_bytes(4, "big"); rec[12:14] = (0x0014).to_bytes(2, "big")
+    rec[15] = 0x80
+    assert C.decode(bytes(rec))["salvaged"] is True
+
+
+def test_no_tas_anywhere_in_abcore():
+    # THINK Reference, "About Compatibility": SE and Mac II hardware has no read-modify-write cycle. A TAS in
+    # the crash handler faulted and re-entered the handler for ever: the real SE/30 froze on every fault while
+    # Basilisk ran it fine (2026-12-10).
+    for line in INIT.splitlines():
+        code = line.split(";")[0]
+        assert not re.match(r"^\S*\s+TAS(\.B)?\s", code), line
 
 
 def test_shutdown_procedure_restores_the_boot_originals():
@@ -195,6 +234,39 @@ def test_24bit_record_masks_the_flag_byte():
     assert flagged["where"]["offset"] == plain["where"]["offset"]
     assert [c["in"] for c in flagged["callers"]] == [c["in"] for c in plain["callers"]]
     assert "$C0" in flagged["pc"]
+
+
+
+def _se30_raw(name):
+    return open(os.path.join(HERE, "fixtures", "crash_se30_%s.rec" % name), "rb").read()
+
+
+def _se30(name):
+    return C.decode(_se30_raw(name))
+
+
+def test_real_se30_bus_error_long_frame():
+    # The real SE/30 (68030, System 7.5), FaultLab key 4, read after the bomb box's Restart (2026-12-10).
+    d = _se30("bus_error")
+    assert d["exception"] == "bus error" and d["cpu"] == "68030" and d["salvaged"] and d["mode32"]
+    assert d["frame"]["format"] == 0xB and d["frame"]["length"] == 92
+    assert d["frame"]["fault_address"] == 0x50FFF000
+
+
+def test_real_se30_address_error_and_zero_divide():
+    a = _se30("address_error")
+    assert a["exception"] == "address error" and a["frame"]["format"] == 0xB and a["registers"]["A0"] == 0x1001
+    z = _se30("zero_divide")
+    assert z["exception"] == "zero divide" and z["frame"]["format"] == 2
+
+
+def test_real_se30_records_locate_in_faultlab():
+    cmap = code_map.CodeMap.from_file(FAULTLAB)
+    for name, off, text in (("bus_error", 0x108, "move.w $50fff000"), ("address_error", 0xFC, "jmp (a0)"),
+                            ("zero_divide", 0xD8, "divs.w")):
+        w = C.report(_se30_raw(name), cmap)["where"]
+        assert (w["segment"], w["offset"]) == (4, off), name
+        assert any(c["here"] and text in c["text"] for c in w["code"]), name
 
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

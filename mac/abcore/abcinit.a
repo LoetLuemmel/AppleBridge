@@ -25,7 +25,7 @@
 * exception left them, so the system's own error handling still happens. One handler serves all six
 * vectors: the frame's format word (68010 and up) carries the vector offset that picks the original.
 * It calls no trap; it copies memory only inside [$400, RAM top); a fault inside it gives up that one
-* record (busy byte +60) and still chains. The daemon re-points a vector that something later took
+* record (busy byte +60, set with TST/ST - never TAS, which SE and Mac II hardware cannot run) and still chains. The daemon re-points a vector that something later took
 * over when bit 11 is armed (CORE:ARM).
 *
 * RECORDER (Common). Every call of a patched trap goes stub -> Common -> the real trap, with the stack
@@ -58,6 +58,9 @@ tGetOSTrap      EQU     $A346
 tSetOSTrap      EQU     $A247
 KeyMap7         EQU     $17B            ; KeyMap+7: bit 0 Shift (key $38), bit 3 Control ($3B)
 CPUFlag         EQU     $12F            ; 0 = 68000
+BufPtr          EQU     $10C            ; top of the memory the system manages
+ApplLimit       EQU     $130            ; the current heap's limit
+HeapEnd         EQU     $114            ; the current heap's end
 MMU32Bit        EQU     $CB2            ; nonzero = 32-bit addressing now
 Ticks           EQU     $16A
 CurrentA5       EQU     $904
@@ -68,6 +71,7 @@ kRingN          EQU     256             ; trace entries of 32 bytes
 kSlotLen        EQU     1024
 kSlots          EQU     2
 kDataLen        EQU     kRingN*32+kSlots*kSlotLen
+kSalvGap        EQU     $10000          ; taken off BufPtr; the slots lie at its bottom
 kSlotSize       EQU     12              ; slot: trap.w bit.w kind.w stuboff.w real.l
 kNTraps         EQU     11
 kKindOS         EQU     0               ; kind bits
@@ -108,11 +112,60 @@ AbcInit         PROC    EXPORT
         DC.W    tNewPtrSysClear
         LEA     kStubLen(A2),A1          ; reload: a trap need not keep A1
         MOVE.L  A0,D0
-        BEQ.S   NoData                   ; no data block: ring 0, the recorder records nothing
+        BEQ     NoData                   ; no data block: ring 0, the recorder records nothing
         MOVE.L  A0,12(A1)                ; ring base
         MOVE.L  #kRingN,16(A1)           ; ring entries
         ADD.L   #kRingN*32,D0
-        MOVE.L  D0,32(A1)                ; crash slots base
+        MOVE.L  D0,32(A1)                ; crash slots base (in the heap, until the salvage area below is had)
+
+* Salvage. On System 7.5 an application's fault ends in the bomb box, whose only way on is Restart: the
+* daemon never runs between the record and the restart (the real SE/30, 2026-12-10). Slots in the system heap
+* do not outlive that (the early boot reuses the heap before this INIT runs), so the slots move above BufPtr:
+* this INIT lowers BufPtr by kSalvGap and puts them at the bottom of what it took, and a warm restart, which
+* keeps RAM and computes the same BufPtr, finds them there again. At INIT time the stack and the boot heap lie
+* far below BufPtr (mbp2013: SP $5CF8B16, ApplLimit $5CF2B1A, BufPtr $7BEC800). A slot
+* is kept when it holds a record ('CRSH', sequence 1..$FFFF) not already kept once (+15 bit 7), which it then
+* gets; the crash sequence number goes on from the highest kept and the daemon saves those to disk as usual.
+* Not when the stack lies in that area or the boot heap already reaches it (its limit is brought down below
+* it otherwise): the slots then stay in the heap.
+        MOVE.L  BufPtr,D0
+        SUB.L   #kSalvGap,D0
+        ANDI.W  #$FFF0,D0                ; D0 = the new BufPtr = the slots
+        MOVE.L  SP,D1
+        CMP.L   D0,D1
+        BHS.S   NoData                   ; the stack lies in that area
+        MOVE.L  D0,D1
+        SUB.L   #$2000,D1                ; the boot heap ends at least 8 KB below the slots
+        CMP.L   ApplLimit,D1
+        BHS.S   LimOK
+        CMP.L   HeapEnd,D1
+        BLS.S   NoData                   ; it already reaches that far
+        MOVE.L  D1,ApplLimit
+LimOK   MOVE.L  D0,BufPtr
+        MOVEA.L D0,A0
+        MOVE.L  A0,32(A1)                ; crash slots base
+        BSET    #3,47(A1)                ; flags bit 3: the slots outlive a warm restart
+        MOVEQ   #0,D0                    ; the highest sequence number kept
+        MOVEQ   #kSlots-1,D2
+Salv    CMPI.L  #'CRSH',(A0)
+        BNE.S   SlClr
+        BTST    #7,15(A0)
+        BNE.S   SlClr                    ; kept at an earlier boot already
+        MOVE.L  4(A0),D1
+        BEQ.S   SlClr
+        CMPI.L  #$FFFF,D1
+        BHI.S   SlClr
+        BSET    #7,15(A0)                ; +15 bit 7: a record from before this boot
+        CMP.L   D0,D1
+        BLS.S   SlKeep
+        MOVE.L  D1,D0
+SlKeep  ADDA.W  #kSlotLen,A0
+        BRA.S   SlNext
+SlClr   MOVE.W  #kSlotLen/4-1,D1
+SlClrL  CLR.L   (A0)+
+        DBRA    D1,SlClrL
+SlNext  DBRA    D2,Salv
+        MOVE.L  D0,28(A1)                ; the crash sequence number goes on from there
 NoData
         TST.B   CPUFlag
         BEQ.S   NoVBR
@@ -385,6 +438,8 @@ StNewCWin   MOVE.L  A0,-(SP)
 * ---- exception capture (P4) ---------------------------------------------------------------
 * VecTab: +0 the handler's address, +4.. the original handlers of vectors 2..7, so the original of the
 * vector at offset V (8..28) is at VecTab + V - 4.
+ChainSP     DC.L    0                    ; frame - 4 when Chain handed on: a call back with this SP is the same fault
+ChainTk     DC.L    0                    ; and Ticks then
 VecTab      DC.L    0
             DC.L    0,0,0,0,0,0
 InitOrig    DC.L    0,0,0,0,0,0          ; vectors 2..7 as the INIT found them (VecTab + 28)
@@ -452,14 +507,25 @@ SpDone
 * Crash: entered from vectors 2-7 in supervisor mode with SR at (SP), PC at 2(SP), the format word at 6(SP).
 Crash
         MOVE.L  A0,-(SP)                 ; the frame at 4(SP)
+        LEA     ChainSP(PC),A0
+        CMPA.L  (A0),SP                  ; the handler Chain went to has called back here, same frame?
+        BNE.S   Fresh
+        MOVE.L  D0,-(SP)
+        MOVE.L  Ticks,D0
+        SUB.L   4(A0),D0                 ; and within a tick of it: a later fault at the same depth is new
+        CMPI.L  #1,D0
+        MOVEM.L (SP)+,D0                 ; MOVEM leaves the condition codes alone
+        BLS     Again
+Fresh
         LEA     Hdr(PC),A0
         BTST    #3,6(A0)                 ; mask bit 11 (the high byte of the mask word holds bits 8-15)
         BEQ     Chain
-        TAS     60(A0)                   ; busy?
-        BEQ.S   Take
+        TST.B   60(A0)                   ; busy? Not TAS: the SE and Mac II hardware has no read-modify-write
+        BEQ.S   Take                     ; cycle, so TAS faults there and re-enters this handler for ever
         CLR.B   60(A0)                   ; a fault inside the recorder: lose this record, keep the next
-        BRA     Chain
+        BRA     Chain                    ; (froze the real SE/30 on all three faults, 2026-12-10)
 Take
+        ST      60(A0)
         MOVEM.L D0-D7/A0-A6,-(SP)        ; 60 bytes: the program's A0 at 60(SP), the frame at 64(SP)
         LEA     Hdr(PC),A1
         LEA     64(SP),A3                ; A3 = the exception frame
@@ -562,10 +628,33 @@ Chain                                    ; [program's A0][frame]
         AND.W   #$0FFF,D0                ; vector offset, 8 .. 28
         LEA     VecTab-4(PC),A0
         MOVE.L  0(A0,D0.W),4(SP)         ; room = the original handler
+        LEA     ChainSP(PC),A0
+        MOVE.L  SP,(A0)
+        ADDQ.L  #8,(A0)                  ; = frame - 4: SP as Crash sees it after its first push
+        MOVE.L  Ticks,4(A0)              ; ChainTk
         MOVE.L  (SP)+,D0                 ; [orig][A0][frame]
         MOVEA.L 4(SP),A0
         MOVE.L  (SP)+,(SP)               ; [orig][frame]
         RTS                              ; into the original, frame and registers as the exception left them
+
+* Again: the original Chain went to handed the same frame back. System 7.5's Process Manager installs its
+* stubs over vectors 2-5 after the INITs and keeps what it found - this handler - as its "previous" one,
+* which it calls when its flag at -$50A(PM globals) is set. With CORE:ARM having made those stubs the
+* original, the two called each other for ever: the real SE/30 froze on every fault, without a dialog
+* (2026-12-10). So the second pass goes to what the INIT found at boot, where the Process Manager's
+* "previous" would have gone without ABCore.
+Again                                    ; [program's A0][frame], A0 = ChainSP
+        CLR.L   (A0)
+        SUBQ.L  #4,SP                    ; [room][A0][frame]
+        MOVE.L  D0,-(SP)                 ; [D0][room][A0][frame]
+        MOVE.W  18(SP),D0
+        AND.W   #$0FFF,D0
+        LEA     InitOrig-8(PC),A0
+        MOVE.L  0(A0,D0.W),4(SP)         ; room = the boot-time original
+        MOVE.L  (SP)+,D0
+        MOVEA.L 4(SP),A0
+        MOVE.L  (SP)+,(SP)
+        RTS
 
 * D0 = address, D3 = length -> Z set when [D0, D0+D3) lies in [$400, RAM top). In 24-bit mode D0 is
 * masked to 24 bits first. A1 = the control block. Clobbers D4.
