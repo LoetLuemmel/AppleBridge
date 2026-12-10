@@ -163,6 +163,41 @@ def test_daemon_error_frame_is_not_a_fallback():
     assert srv.shot_v2 is None and srv.connected is True
 
 
+def _padded_image2(rows, enc, gen, rb, payload):
+    hdr = f"IMAGE2:{W}:{H}:8:{rb}:256:0:0:{W}:{H}:{enc}:{gen}:{len(payload)}\r".encode()
+    return hdr + CLUT + payload
+
+
+def test_a_full_frame_from_a_card_that_pads_its_rows_decodes():
+    # The G4 Quicksilver at 1920x1080x8 (2026-12-04): rowBytes 2048 for 1920
+    # pixels. The daemon sends a plain full frame (enc 0/1/3) at the IMAGE width
+    # and a delta (enc 2) at rowBytes; the host decoded the full frame at
+    # rowBytes and every capture failed "PackBits stream ended 128 bytes early".
+    pad = 4
+    rb = W + pad
+    a = _frame_rows(0)
+    padded = [r + bytes(pad) for r in a]
+    for enc, payload in ((1, _pack_rows(a)), (0, b"".join(a)),
+                         (3, _pack_rows([a[0]] + [bytes(p ^ q for p, q in zip(a[y], a[y - 1]))
+                                                   for y in range(1, H)]))):
+        srv = _server([_padded_image2(a, enc, 1, rb, payload)])
+        s = srv.request_screenshot()
+        assert s is not None, f"enc {enc}: decode failed"
+        assert s["row_bytes"] == rb and s["pixels"] == b"".join(padded), f"enc {enc}"
+        assert srv.shot_prev["pixels"] == b"".join(padded)
+
+    # ... and the next delta (rowBytes-wide XOR rows) lands on that base.
+    b = list(a); b[2] = bytes([0xCC] * W)
+    xor = bytes(p ^ q for p, q in zip(b[2] + bytes(pad), a[2] + bytes(pad)))
+    delta = struct.pack(">HH", 2, 1) + _pack_rows([xor])
+    srv = _server([_padded_image2(a, 1, 1, rb, _pack_rows(a)),
+                   _padded_image2(b, 2, 2, rb, delta)])
+    srv.request_screenshot()
+    s2 = srv.request_screenshot()
+    assert s2 is not None and s2["enc"] == 2
+    assert s2["pixels"] == b"".join(r + bytes(pad) for r in b)
+
+
 def test_new_link_forgets_the_base():
     a = _frame_rows(0)
     srv = _server([_image2(a, 1, 1), _image2(a, 1, 1)])
