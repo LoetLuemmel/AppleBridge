@@ -37,6 +37,7 @@ import aete_registry  # noqa: E402  (which programs on a guest are scriptable; r
 import aete_tools  # noqa: E402  (the registry as questions; a program's events as generated tools)
 import aete_graph  # noqa: E402  (the knowledge graph across programs: concept, path, handoffs)
 import osax_gen  # noqa: E402  (a Scripting Addition from a specification)
+import app_analyzer  # noqa: E402  (what a program without a dictionary can still be made to do)
 import c89_lint  # noqa: E402  (name the C99 habits MPW's 1994 compiler rejects)
 import fb_export  # noqa: E402  (host-side framebuffer capture from a local Basilisk)
 import guest_remote  # noqa: E402  (the same tools on a guest's own machine, over SSH)
@@ -545,10 +546,22 @@ Give EITHER `key` OR (`title` and `item`).""",
 
 Orchestrates the proven pieces: MSINSTALL (adopt the boot INIT's global patch, found by heap scan) -> MSDRIVE (arm the patch to return the target on the next MenuSelect) -> host cliclick a menu-bar title (so the front app calls MenuSelect; the patch returns the item with NO tracking loop, no journal, no window reorder, so no host crash) -> MSREAD (confirm the interception fired).
 
-Requirements & limits: the `ABMenuInit` boot extension must be installed and the guest rebooted (a trap patch is global ONLY when installed at startup; an app-installed one is process-local). `menu_id`/`item` are NUMERIC -- the target app's real menu id + 1-based item; resolving a foreign app's menu BY NAME needs reading its menu list and is not wired here. The host trigger uses `cliclick` + `osascript` with BasiliskII visible locally; on real hardware (a `hw` row) the trigger is the daemon's synthetic menu-bar click instead.""",
+Requirements & limits: the `ABMenuInit` boot extension must be installed and the guest rebooted (a trap patch is global ONLY when installed at startup; an app-installed one is process-local). Give `menu_id`/`item` (the target app's real menu id + 1-based item), or BY NAME: `program` + `name` (+ `title` when the name is ambiguous) - resolved from the program's own MENU resources (mac_app_analyze); a menu the program fills at run time (Font, Window) is not in the file. The host trigger uses `cliclick` + `osascript` with BasiliskII visible locally; on real hardware (a `hw` row) the trigger is the daemon's synthetic menu-bar click instead.""",
         "inputSchema": {
             "type": "object",
             "properties": {
+                "program": {
+                    "type": "string",
+                    "description": "By name: the front program (path, creator code or file name) whose MENU resources resolve title/name to menu_id/item."
+                },
+                "title": {
+                    "type": "string",
+                    "description": "By name: the menu's title (optional unless the item name is ambiguous; 'apple' for the Apple menu)."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "By name: the item's text; case and a trailing ellipsis are ignored."
+                },
                 "menu_id": {
                     "type": "integer",
                     "description": "The front app's real menu ID (numeric) to dispatch."
@@ -567,7 +580,7 @@ Requirements & limits: the `ABMenuInit` boot extension must be installed and the
                     "description": "How MenuSelect is provoked: host = cliclick on this Mac's emulator window (local Basilisk); synthetic = the daemon's CLICK in the menu bar (real hardware: no host pointer, and the armed patch needs none). A guest marked hw in guests.conf gets synthetic automatically."
                 }
             },
-            "required": ["menu_id", "item"]
+            "required": []
         }
     },
     {
@@ -1062,6 +1075,26 @@ vocabulary (Get AETE, kept by mac_ae_call) replaces its file's. Next step: mac_a
             },
             "required": ["question"]
         }
+    },
+    {
+        "name": "mac_app_analyze",
+        "description": """What a program WITHOUT a dictionary can still be made to do (2,159 of 2,514
+applications on dev2019 have no 'aete': SimpleText, ResEdit, Photoshop 2.5/3.0, Note Pad...).
+Reads, without running it: SIZE (does it receive Apple Events at all?), 'aedt' (MacApp's
+event -> command table: events it handles undeclared), MENU/MBAR (every command a user can
+choose, with menu id, item number and Command key). probe=true (program RUNNING) sends a
+nonsense control event, then only events that cannot act without a direct object (get, set,
+count, exists, do script...) and reports which it handles though it declares none - never
+open/quit/close/save/print/create/delete: Note Pad quit after an odoc. A control event that
+times out stops the probe (busy, or deaf whatever SIZE says - ResEdit). Then call a menu
+command by name with mac_menu_front(program, title, name), or its Command key with mac_menu.
+Compressed menus need Unicorn (the MCP server has it).""",
+        "inputSchema": {"type": "object", "properties": {
+            "program": {"type": "string", "description": "Path, creator code or file name (catalog lookup; the startup volume's copy first)."},
+            "probe": {"type": "boolean", "description": "Probe the RUNNING program for handled events (default false)."},
+            "menus": {"type": "boolean", "description": "Include the menus (default true)."},
+            "refresh": {"type": "boolean", "description": "Read the file again instead of the cached analysis."}
+        }, "required": ["program"]}
     },
     {
         "name": "mac_osax_build",
@@ -2614,7 +2647,8 @@ def mac_menu(key: str = None, modifiers=None, title: str = None,
                    {"menu_key": key, "modifiers": names or ["command"]})
 
 
-def mac_menu_front(menu_id: int, item: int, menu_x: int = 45, trigger: str = "host") -> Dict[str, Any]:
+def mac_menu_front(menu_id: int = None, item: int = None, menu_x: int = 45, trigger: str = "host",
+                   program: str = None, title: str = None, name: str = None) -> Dict[str, Any]:
     """Drive the FRONT app's menu via the Route B global MenuSelect trap patch.
 
     This is the one path that reaches a *foreign* front application's shortcut-less
@@ -2640,18 +2674,70 @@ def mac_menu_front(menu_id: int, item: int, menu_x: int = 45, trigger: str = "ho
     import subprocess
     import time
 
+    resolved = None
+    if menu_id is None and name is not None:
+        if not program:
+            return {"success": False, "error": "by name needs program= (whose MENU resources to read)"}
+        a, err = _analysis(program)
+        if err:
+            return err
+        hits = app_analyzer.find_items(a["menus"], title, name)
+        if not hits:
+            return {"success": False, "error": f"no item {name!r}" + (f" in a menu {title!r}" if title else "")
+                    + f" of {a['path']}", "menus": [m["title"] for m in a["menus"]],
+                    "hint": "a menu filled at run time (Font, Window) is not in the file: give menu_id/item"}
+        if len(hits) > 1:
+            return {"success": False, "error": f"{name!r} is ambiguous - name the menu (title=)",
+                    "candidates": [{"title": m["title"], "menu_id": m["id"], "item": i["item"]} for m, i in hits]}
+        m, i = hits[0]
+        menu_id, item = m["id"], i["item"]
+        resolved = {"program": a["path"], "title": m["title"], "name": i["name"], "menu_id": m["id"],
+                    "item": i["item"], **({"key": i["key"]} if i.get("key") else {})}
+        # A menu command goes to whatever is in front: dev2019, 2026-12-10, a Cmd-N meant for SimpleText opened
+        # ResEdit's New dialog because launch_app could not bring SimpleText forward past ResEdit's modal.
+        rows = _proclist(get_connection())
+        front = next((r for r in rows if r[3]), None) if rows else None
+        if front and a.get("creator") and front[2] != a["creator"]:
+            return {"success": False, "resolved": resolved, "front": front[0],
+                    "error": f"{front[0]!r} is in front, not {a['path'].rsplit(':', 1)[-1]!r}: the command would "
+                             "go to it. Bring the program forward first (launch_app; a modal dialog in front "
+                             "keeps it from coming forward)"}
+        if i.get("key"):
+            k = mac_menu(key=i["key"].lower())
+            return {"success": bool(k.get("success")), "route": "command key (no patch needed)",
+                    "resolved": resolved, "front": front[0] if front else None,
+                    **({"error": k.get("error")} if k.get("error") else {})}
     try:
         mid, it = int(menu_id), int(item)
     except (TypeError, ValueError):
-        return {"success": False, "error": "menu_id and item must be integers"}
+        return {"success": False, "error": "menu_id and item must be integers (or program= + name=)"}
 
     adopt = _inject("MSINSTALL", {"step": "adopt"})
-    before = _parse_msread((_inject("MSREAD", {}).get("message")) or "")
+    first = (_inject("MSREAD", {}).get("message")) or ""
+    if "not installed" in first:
+        # MSDRIVE does not refuse without the patch, so the trigger would press a menu title for nothing
+        # (dev2019, 2026-12-10: the File menu of whatever was front opened and closed, no command)
+        out = {"success": False, "error": "Route B is not installed on this guest (MSREAD: not installed) - "
+               "install the ABMenuInit boot extension and restart", "menu_id": mid, "item": it,
+               "adopt": adopt.get("message")}
+        if resolved:
+            out["resolved"] = resolved
+            if resolved.get("key"):
+                out["instead"] = {"tool": "mac_menu", "args": {"key": resolved["key"].lower()},
+                                  "why": "this item has a Command key: no patch needed, the program frontmost"}
+        return out
+    before = _parse_msread(first)
     arm = _inject(f"MSDRIVE:{mid}:{it}", {"menu_id": mid, "item": it})
     if not arm.get("success"):
-        return {"success": False, "error": "MSDRIVE failed (patch not installed? "
-                "run the ABMenuInit boot INIT + reboot)",
-                "menu_id": mid, "item": it, "arm": arm.get("message")}
+        out = {"success": False, "error": "MSDRIVE failed (patch not installed? "
+               "run the ABMenuInit boot INIT + reboot)",
+               "menu_id": mid, "item": it, "arm": arm.get("message")}
+        if resolved:
+            out["resolved"] = resolved
+            if resolved.get("key"):
+                out["instead"] = {"tool": "mac_menu", "args": {"key": resolved["key"].lower()},
+                                  "why": "this item has a Command key: no patch needed, the program frontmost"}
+        return out
 
     trigger_error = None
     if trigger == "synthetic":
@@ -3433,6 +3519,76 @@ def restore_enabled() -> list:
             lines.append(f"{row!r}: {e}")
     TOOLS_CHANGED = False                              # these are part of the first tools/list, not a change
     return lines
+
+
+_ANALYSES: Dict[str, Dict[str, Any]] = {}
+
+
+def _find_program(program: str):
+    """A program by path, creator code or file name, out of this guest's catalog. -> (path, others) or
+    (None, candidates). A name matches many copies (SimpleText lives in 30 folders on dev2019): the startup
+    volume's shortest path wins - the one the Finder would most likely launch."""
+    if ":" in program:
+        return program, []
+    try:
+        with open(_catalog_path()) as f:
+            files = json.load(f).get("files", {})
+    except (OSError, ValueError):
+        return None, []
+    apps = [(p, v["entry"]) for p, v in files.items() if v.get("entry", {}).get("type") == "APPL"]
+    hits = [p for p, e in apps if e.get("creator") == program] if len(program) == 4 else []
+    if not hits:
+        hits = [p for p, _e in apps if p.rsplit(":", 1)[-1].lower() == program.lower()]
+    if not hits:
+        return None, sorted(p for p, _e in apps if program.lower() in p.rsplit(":", 1)[-1].lower())[:20]
+    hits.sort(key=lambda p: (not p.startswith("MeinMac:"), p.count(":"), len(p)))
+    return hits[0], hits[1:]
+
+
+def _analysis(program: str, refresh: bool = False):
+    path, others = _find_program(program)
+    if path is None:
+        return None, {"success": False, "error": f"no application {program!r} in this guest's catalog "
+                      "(mac_app_catalog builds it) - or give the full path", "similar": others}
+    key = f"{current_port()}|{path}"
+    if refresh or key not in _ANALYSES:
+        conn = get_connection()
+        if not conn.is_connected():
+            return None, {"success": False, "error": "Mac not connected"}
+        a = app_analyzer.analyze(lambda c, t: conn.send_command(c, timeout=t), path)
+        if "error" in a:
+            return None, {"success": False, "path": path, "error": a["error"]}
+        a["other_copies"] = len(others)
+        _ANALYSES[key] = a
+    return _ANALYSES[key], None
+
+
+def mac_app_analyze(program: str, probe: bool = False, menus: bool = True,
+                    refresh: bool = False) -> Dict[str, Any]:
+    """Phase 8 of the aete plan: the layers below a dictionary for one program - SIZE, aedt, MENU/MBAR,
+    optionally a probe of the running program for events it handles without declaring them."""
+    a, err = _analysis(program, refresh)
+    if err:
+        return err
+    res = {"success": True, **{k: v for k, v in a.items() if k not in ("menus", "menu_commands")}}
+    res["menu_commands_count"] = len(a["menu_commands"])
+    if menus:
+        res["menus"] = [{"id": m["id"], "title": m["title"], **({"in_menu_bar": True} if m.get("in_menu_bar")
+                         else {}), **({"runtime": m["runtime"]} if m.get("runtime") else {}),
+                         "items": [i["name"] + (f"  [cmd-{i['key']}]" if i.get("key") else "")
+                                   + (f"  [submenu {i['submenu']}]" if i.get("submenu") else "")
+                                   for i in m["items"]]} for m in a["menus"]]
+    if probe:
+        creator = a.get("creator")
+        declared = (a.get("dictionary") or {}).get("declared_events") or ()
+
+        def send(cls, eid):
+            return mac_send_apple_event(creator, cls, eid, wait_seconds=8).get("status")
+        res["probe"] = app_analyzer.probe_events(send, declared)
+    res["how_to_call"] = ("a menu command by name: mac_menu_front(program=..., title=..., name=...) - Route B, "
+                          "every item; a Command key: mac_menu(key=...) with the program frontmost. Events "
+                          "it handles: mac_send_apple_event / mac_ae_call by code")
+    return res
 
 
 OSAX_DIR = "MeinMac:AppleBridge Osax:"
@@ -4824,6 +4980,7 @@ TOOL_HANDLERS = {
     "mac_aete_query": mac_aete_query,
     "mac_ae_call": mac_ae_call,
     "mac_osax_build": mac_osax_build,
+    "mac_app_analyze": mac_app_analyze,
     "mac_app_enable": mac_app_enable,
     "mac_clipboard_get": mac_clipboard_get,
     "mac_clipboard_set": mac_clipboard_set,
