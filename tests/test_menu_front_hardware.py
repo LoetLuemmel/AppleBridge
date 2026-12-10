@@ -59,6 +59,31 @@ def test_a_remote_emulator_row_is_still_refused():
     assert not sent
 
 
+def test_a_finder_fmnu_id_is_refused_with_the_run_time_id():
+    """SE/30, 2026-12-10: (1251, 1) fired and the Finder ignored it; (256, 1) opened About This Macintosh."""
+    saved = tools._proclist, tools.get_connection
+    tools._proclist = lambda c: [("Finder", "FNDR", "MACS", True), ("AppleBridge", "APPL", "ABrg", False)]
+    tools.get_connection = lambda: None
+    try:
+        r, sent = _run(_Row(hardware=True), menu_id=1251, item=1)
+    finally:
+        tools._proclist, tools.get_connection = saved
+    assert not r["success"] and "256" in r["error"], r
+    assert not any(v.startswith("MSDRIVE") for v in sent)
+
+
+def test_a_high_id_in_another_program_still_fires():
+    saved = tools._proclist, tools.get_connection
+    tools._proclist = lambda c: [("TBGui", "APPL", "TBgi", True)]
+    tools.get_connection = lambda: None
+    try:
+        r, sent = _run(_Row(hardware=True), menu_id=1251, item=1)
+    finally:
+        tools._proclist, tools.get_connection = saved
+    assert "MSDRIVE:1251:1" in sent, r
+
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):
