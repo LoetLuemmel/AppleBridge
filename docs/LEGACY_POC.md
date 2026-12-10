@@ -87,6 +87,13 @@ Event Manager, the Process Manager and the System, none chaining back), so they 
 re-heading them from the daemon cannot work, because the Process Manager makes an application's trap patch private to
 that application and undoes direct table writes at the next switch (measured 2026-12-10).
 
+**Cost and company.** Measured on mbp2013 with `mac/abcore/trapbench.c` (300,000 `GetResource('CODE', 1)`, a call
+of 2.3 µs; 40.8 ticks without ABCore): disarmed +0.07 µs a call, armed with the A5 filter on another program
++0.12 µs, armed recording every call +0.4 µs — far below a percent of a program's time. MenuSelect and GetNewDialog
+are patched again by Route B (`ABMenuInit`) and the dialog patch (`AppleBridgeDlgINIT`), which load after ABCore and
+chain to it: with all three installed, a real menu choice and a Route B-driven dialog walk both still worked while
+ABCore recorded them.
+
 **The Apple Event Manager hook (layout 4, daemon 0.8d82, D-038).** Not the trap table but the AE Manager's
 dispatcher CODE, which every process shares: arming bit 5 makes the daemon write `JMP <ABCore's Pack8 stub>; NOP`
 over the dispatcher's first 8 bytes - only when they are exactly `cmpi.b #lim,d0; bcc.w out`, otherwise bit 5 stays
@@ -237,6 +244,10 @@ necessary. The records of all three faults are in `tests/fixtures/crash_se30_*.r
 resource fork; their sources are kept outside this repository on purpose. `LostSqrt` calls `sqrt` without its prototype (the WurzelRegler fault of D-030);
 `FaultLab` raises one fault class per key (1 zero divide, 2 illegal instruction, 3 odd jump address, 4 bus error —
 real hardware only, 5 an overrun into a function pointer, so the crash is not where the bug is).
+
+* On Basilisk II LostSqrt's wild write leaves guest RAM and kills the emulator process itself (host SIGSEGV), so
+  only cxmon or real hardware sees the fault; FaultLab's key 4 may kill the emulator too.
+* Deploy a fixture with `mac_put_file` (MacBinary), never over the copy a test is running.
 
 ## Patching (D-036)
 
