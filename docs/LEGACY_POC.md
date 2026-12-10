@@ -12,7 +12,7 @@ AETE shows an agent what a program **declares**; instrumentation below the Toolb
 | Demonstrator | Criterion |
 |---|---|
 | Semantic Discovery | a program is opened up and driven automatically, and its declared vocabulary is compared with what it actually does at run time |
-| Binary Engineering | a fault in a program without source is located and fixed — on our own lost-source fixtures only (D-036) |
+| Binary Engineering | a fault in a program without source is located and fixed — any program, patched only as a copy (D-036); demonstrated on our own lost-source fixtures |
 | Native Diagnostics | a crash on a real SE/30 is analysed with no human at a debugger |
 
 ## Where things run
@@ -103,11 +103,18 @@ and copies the record to `Preferences:AppleBridge Crashes:`.
 
 ## Fixtures (D-036)
 
-`mac/legacy_poc/` holds the binaries (MacBinary) and `manifest.json` with their SHA-256; their sources are kept outside
-this repository on purpose. `LostSqrt` calls `sqrt` without its prototype (the WurzelRegler fault of D-030);
+`mac/legacy_poc/` holds the demonstration binaries (MacBinary), pinned in `manifest.json` by the SHA-256 of their
+resource fork; their sources are kept outside this repository on purpose. `LostSqrt` calls `sqrt` without its prototype (the WurzelRegler fault of D-030);
 `FaultLab` raises one fault class per key (1 zero divide, 2 illegal instruction, 3 odd jump address, 4 bus error —
-real hardware only, 5 an overrun into a function pointer, so the crash is not where the bug is). Only binaries listed
-there may be patched, and only as copies.
+real hardware only, 5 an overrun into a function pointer, so the crash is not where the bug is).
+
+## Patching (D-036)
+
+Any program may be patched, under three rules: only a **copy** is written, never the original; every patch is
+**recorded** in `manifest.json` under `patches` (the original's SHA-256, the patch as offset/old bytes/new bytes per
+resource, the result's SHA-256, guest, date); and it runs on an **emulator** guest before real hardware. The manifest
+is a record, not a list of what may be patched: `rsrc_patch.py` refuses a patch whose old bytes do not match the file
+(wrong version), not a file it has not seen before.
 
 What the fixtures do **without** the recorder, measured on `mbp2013` (2026-12-10), sets the baseline the layer has to
 beat. FaultLab keys 1, 2, 3 and 5 each end the program silently: no alert, no error code, and the daemon keeps

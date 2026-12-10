@@ -1,10 +1,14 @@
-# Legacy PoC fixtures (D-036)
+# Legacy PoC fixtures and patch record (D-036)
 
-Programs built on purpose for the legacy-engineering proof of concept (`docs/LEGACY_POC.md`). Their **sources are not
-in this repository**: the demonstrating agent gets only the binary. `manifest.json` pins each one by the SHA-256 of its
-resource fork; the binary tools refuse any program not listed there, and patch only copies.
+**Fixtures:** programs built on purpose for the legacy-engineering proof of concept (`docs/LEGACY_POC.md`). Their
+**sources are not in this repository**: the demonstrating agent gets only the binary. `manifest.json` pins each one by
+the SHA-256 of its resource fork.
 
-Deploy one to a guest with `mac_put_file` (MacBinary), never over the copy a test is running.
+**Patch record:** any program may be patched — only ever a copy, the original never touched, emulator first. Every
+patch is recorded under `patches` in `manifest.json`: the original's SHA-256, the patch, the result's SHA-256, guest
+and date. The record says what was done; it does not limit what may be done.
+
+Deploy a fixture to a guest with `mac_put_file` (MacBinary), never over the copy a test is running.
 
 | Fixture | What goes wrong |
 |---|---|

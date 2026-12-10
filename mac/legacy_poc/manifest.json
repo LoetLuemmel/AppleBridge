@@ -1,5 +1,5 @@
 {
- "note": "D-036: only binaries listed here may be patched, and only as copies. Sources are kept outside this repository on purpose. The pin is sha256_rsrc_fork (the code lives in CODE resources); the MacBinary hash changes with the header's dates.",
+ "note": "D-036: any program may be patched, only ever as a copy; every patch is recorded under 'patches' (original sha256, patch, result sha256, guest, date). 'fixtures' are the demonstration programs, their sources kept outside this repository. The pin is sha256_rsrc_fork (the code lives in CODE resources); the MacBinary hash changes with the header's dates.",
  "fixtures": {
   "LostSqrt": {
    "file": "bin/LostSqrt.bin",
@@ -29,5 +29,6 @@
    "rsrc_fork_bytes": 2632,
    "sha256_rsrc_fork": "5ac20d14a476a35d73fd29f59990d0380336924bcf15c9db5fde6db86f566678"
   }
- }
+ },
+ "patches": []
 }
