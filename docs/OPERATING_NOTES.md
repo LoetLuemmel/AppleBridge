@@ -3293,3 +3293,12 @@ CORE caller got it.
   else's frame) is still drained and the HELLO resent, as before.
 * Symptom to recognise: an "Invalid command format" for a verb the daemon knows, right after a command that timed
   out with "nothing arrived after … link looks aligned" in the host log.
+
+## 2026-12-10 — `MacConnection.connect()` cost 6 s per command and stalled the port for everyone
+
+Every `connect()` + `send_command()` from a script took 6.1 s, on any guest and any verb, while the server itself
+answered a raw PING in 0.06 s. `connect()` kept a socket open that nothing ever wrote to (`send_command` opens a
+fresh one per command); the control port serves one client at a time, accepted the idle socket first and waited
+out its 6 s read timeout before it read the real command. Other sessions on the same port waited too. Since
+2026-12-10 `connect()` only checks that the port accepts and closes at once. Symptom to recognise: a whole-second
+constant on top of every scripted command, independent of the guest.

@@ -50,21 +50,25 @@ class MacConnection:
         self.last_shotinfo: Optional[str] = None
 
     def connect(self) -> bool:
-        """Connect to MacintoshBridgeHost server."""
-        if self.connected and self.socket:
-            return True
+        """Check that the control server accepts connections; hold nothing open.
 
+        send_command opens a fresh socket per command, so a socket kept here
+        would never carry a byte. It used to be kept anyway, and the control
+        port serves one client at a time: it accepted that idle socket first
+        and sat in its 6 s read timeout before the real command was even read.
+        Every connect() + send_command therefore cost 6.1 s, and stalled every
+        other session on the same port for as long (measured 2026-12-10).
+        """
         try:
-            self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            self.socket.connect((self.host, self.port))
-            self.connected = True
-            print(f"AppleBridge: Connected to MacintoshBridgeHost at {self.host}:{self.port}", file=sys.stderr)
-            return True
-        except Exception as e:
+            with socket.create_connection((self.host, self.port), timeout=2.0):
+                pass
+        except OSError as e:
             print(f"AppleBridge: Failed to connect to MacintoshBridgeHost: {e}", file=sys.stderr)
-            self.socket = None
             self.connected = False
             return False
+        self.connected = True
+        print(f"AppleBridge: Connected to MacintoshBridgeHost at {self.host}:{self.port}", file=sys.stderr)
+        return True
 
     def is_connected(self) -> bool:
         """Return True if the host control server (:9001) is accepting connections.
