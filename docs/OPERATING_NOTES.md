@@ -3117,3 +3117,28 @@ Measured on dev2019. The tool reads a file's `'aete'` and returns its events (ea
   with an empty `STATUS:0` - the verb went to ToolServer (2026-12-10). MACSTATUS now carries
   `hostfeat=` (the verbs this host server routes), and the tools check it as well as the daemon build.
   After updating a guest's daemon, restart that guest's agent too (`launchctl kickstart -k`).
+
+## 2026-12-10 — Programs that answer no event, and a Command key that went to the wrong program
+
+* **An osax loads at startup.** A freshly installed Scripting Addition answers `-1708` until the
+  guest restarts; after the restart the same event, sent to the Finder, is served by it (dev2019,
+  *Screen Info*). An osax the system has loaded is busy: replacing it needs a new name or a restart.
+* **MPW's error files hold warnings too.** "File was not needed for link: MacRuntime.o" (Error 52)
+  stands in `link.err` for a body that does no 32-bit division; `mac_osax_build`'s first check called
+  that a failure. Read `###` lines as errors only when they do not say `Warning`.
+* **A Command key goes to whatever is in front.** `launch_app` on an already running SimpleText could
+  not bring it forward past ResEdit's modal Open dialog, and the Cmd-N meant for SimpleText opened
+  ResEdit's New dialog. Check the front process (`PROCLIST`, `launch_app`'s `front`) before any key or
+  menu command; `mac_menu_front` by name now refuses while another program is in front.
+* **SIZE's `isHighLevelEventAware` is a promise, not a measurement.** ResEdit 2.1.1 sets it and
+  answered no event at all, not even one nobody handles (`-1712`): its Open dialog is modal and it
+  puts it up again whenever no file is open. Send a nonsense control event first; a timeout on it
+  means "busy or deaf", not "handler slow".
+* **Probing for handlers acts.** `aevt/oapp` to a running SimpleText opened a new window; Note Pad
+  handled `aevt/odoc` without a file list (`-1701`) and then QUIT, so every later probe read `-600`;
+  `ascr/gdte` is answered by AppleScript's system handler for every program (`-192`: no aete). The
+  probe list in `host/app_analyzer.py` is what survived.
+* **A compressed MENU read without Unicorn is garbage, not an error.** Under `/usr/bin/python3` five of
+  SimpleText's eight menus stayed compressed and one parsed as menu id -22369. The MCP server runs
+  `uv run --with unicorn`; run a spike script the same way. `mac_app_analyze` lists what it could not
+  decode (`undecoded`).
