@@ -3240,3 +3240,25 @@ Measured on dev2019. The tool reads a file's `'aete'` and returns its events (ea
 * **Each real-hardware try costs a person at the machine.** Read the resident code back (`mac_mem_read` with
   `disassemble`) before the next crash: it showed the fixed handler resident and the hand-off computing the right
   original, which ruled out a stale build and pointed at the system's side.
+
+## 2026-12-10 — Route B and the Finder: the menu ID in the bar is not the resource ID
+
+Route B fired the Finder's About (1251, 1) and Show Clipboard (1253, 9) on the SE/30 with every counter right, and
+the Finder did nothing (defect 11, since 2026-12-05). The ABCore trace and a read of the Finder's own code settled it:
+
+* The Finder (7.x) builds its menus from `fmnu` resources 1251.., but **puts them in the bar as 256 + position**:
+  Apple 256, Ablage 257, Bearbeiten 258, Inhalt 259, Etikett 260, Spezial 261. The order follows the bar, not the
+  resource IDs (fmnu 1255 is Spezial, 1256 Etikett).
+* After `MenuSelect` (CODE 19 +$344, System 7.5 DE) it looks the full result up in a run-time table of
+  `$1C`-byte entries (command 4CC at +6, menu result at +$12). A result it does not find is dropped without a beep.
+  Read off the live partition with `mac_mem_read`: `abou` (256,1), `clos` (257,4), `shcl` (258,9), `cemp` (261,2),
+  `rest` (261,7), `shut` (261,8).
+* With the run-time IDs it acts: (256,1) opened About This Macintosh, (258,9) the clipboard, (257,4) closed each,
+  on the real SE/30 without a pointer; the trace showed the Finder's `NewCWindow`/`DisposeWindow` after each.
+* `mac_menu_front` now refuses an ID ≥ 1000 while the Finder is in front, with the run-time ID in the message.
+* The "two `MenuSelect` calls per trigger": the injected call never reaches ABCore (Route B's patch sits above it
+  and answers without chaining); the call ABCore records comes after the command ran, a second, real one at the
+  same point.
+
+Lesson: a counter that says "delivered" is not a command that ran. The July proof counted; this one looked at the
+screen and the trace.

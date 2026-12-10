@@ -2776,6 +2776,9 @@ def mac_menu(key: str = None, modifiers=None, title: str = None,
                    {"menu_key": key, "modifiers": names or ["command"]})
 
 
+_FINDER_FMNU_MIN = 1000      # Finder 7.x fmnu ids start at 1251; its menus are in the bar as 256..
+
+
 def mac_menu_front(menu_id: int = None, item: int = None, menu_x: int = 45, trigger: str = "host",
                    program: str = None, title: str = None, name: str = None) -> Dict[str, Any]:
     """Drive the FRONT app's menu via the Route B global MenuSelect trap patch.
@@ -2840,6 +2843,19 @@ def mac_menu_front(menu_id: int = None, item: int = None, menu_x: int = 45, trig
         mid, it = int(menu_id), int(item)
     except (TypeError, ValueError):
         return {"success": False, "error": "menu_id and item must be integers (or program= + name=)"}
+
+    if mid >= _FINDER_FMNU_MIN:
+        # The Finder (7.x) builds its menus from 'fmnu' resources (1251..) but puts them in the bar under run-time
+        # IDs 256 + position (Apple 256, File 257, Edit 258, ...) and looks its commands up by THAT result. An
+        # fmnu id is fired, received and silently ignored (SE/30, 2026-12-05 and 2026-12-10, defect 11).
+        rows = _proclist(get_connection())
+        front = next((r for r in rows if r[3]), None) if rows else None
+        if front and front[2] == "MACS":
+            return {"success": False, "menu_id": mid, "item": it, "front": front[0],
+                    "error": f"{mid} looks like a Finder 'fmnu' resource id; the Finder in front dispatches only "
+                             "its run-time menu ids, 256 + the menu's position in the bar (Apple 256, File 257, "
+                             "Edit 258, ...): e.g. About = (256, 1)",
+                    "doc": "docs/OPERATING_NOTES.md, 2026-12-10 Route B and the Finder"}
 
     adopt = _inject("MSINSTALL", {"step": "adopt"})
     first = (_inject("MSREAD", {}).get("message")) or ""
