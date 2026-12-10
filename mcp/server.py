@@ -13,6 +13,7 @@ import json
 import sys
 from typing import Any, Dict, Optional
 
+from . import tools as _tools
 from .tools import TOOLS, call_tool
 from .mac_connection import get_connection, MacConnection
 
@@ -51,7 +52,8 @@ class MCPServer:
         return self._make_response(req_id, {
             "protocolVersion": "2024-11-05",
             "capabilities": {
-                "tools": {}
+                # mac_app_enable adds tools at runtime and says so (notifications/tools/list_changed)
+                "tools": {"listChanged": True}
             },
             "serverInfo": {
                 "name": "applebridge",
@@ -146,7 +148,12 @@ class MCPServer:
             try:
                 request = json.loads(line)
                 response = self.handle_request(request)
-                print(json.dumps(response), flush=True)
+                if "id" in request:                  # a notification gets no response
+                    print(json.dumps(response), flush=True)
+                if _tools.TOOLS_CHANGED:
+                    _tools.TOOLS_CHANGED = False
+                    print(json.dumps({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}),
+                          flush=True)
             except json.JSONDecodeError as e:
                 error_response = self._make_error(None, -32700, f"Parse error: {e}")
                 print(json.dumps(error_response), flush=True)
