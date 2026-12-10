@@ -263,6 +263,14 @@ def test_one_event_in_two_suites_is_not_ambiguous():
          "direct": {"type": "alis", "optional": False, "desc": ""}, "named": []}]})
     sp, cands = A.event_spec(dict(_toast("Finder", "MeinMac:Finder"), model=m), "open")
     assert sp is not None and sp["code"] == "aevt/odoc" and len(cands) == 2
+    # the fuller entry is the Standard Suite's, whose direct object is 'obj ': a path still becomes a file
+    m["suites"][-2]["events"][0]["direct"]["type"] = "obj "
+    m["suites"][-2]["events"][0]["named"] = [{"keyword": "usin", "name": "using", "type": "obj ",
+                                              "optional": True, "desc": ""}]
+    sp, _ = A.event_spec(dict(_toast("Finder", "MeinMac:Finder"), model=m), "open")
+    p = A.parameters(sp, {"direct": "MeinMac:AppleBridge:"}, m)
+    assert p == "'----':file(\"MeinMac:AppleBridge:\")", p
+    aedesc.encode_params(aedesc.parse(p))
 
 
 if __name__ == "__main__":

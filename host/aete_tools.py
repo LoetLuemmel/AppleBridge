@@ -559,7 +559,9 @@ def value(v, ptype, values, voc):
         return _code(code)
     if ptype == "type":
         return f"type({_code(voc.cls(v))})"
-    if ptype.strip() in FILE_TYPES and is_path(v):
+    if (ptype.strip() in FILE_TYPES or ptype == "obj ") and is_path(v):
+        # an object reference given as a full path is a file too: the Finder's own "open" (Standard Suite) takes
+        # 'obj ', and a bare path is no notation at all - it went out as '----':MeinMac:AppleBridge: (2026-12-10)
         # The daemon resolves the path (0.8d77): System 7.6.1's AEM has no TEXT -> alias coercion. An FSSpec,
         # which the AEM coerces to an alias when the program asks for one (Toast's compare, 2026-12-10), and
         # which may name a file that does not exist yet (a save destination).
