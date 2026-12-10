@@ -3142,3 +3142,20 @@ Measured on dev2019. The tool reads a file's `'aete'` and returns its events (ea
   SimpleText's eight menus stayed compressed and one parsed as menu id -22369. The MCP server runs
   `uv run --with unicorn`; run a spike script the same way. `mac_app_analyze` lists what it could not
   decode (`undecoded`).
+
+## 2026-12-10 — file parameters by path (0.8d77)
+
+* **System 7.6.1's Apple Event Manager has no TEXT → alias coercion.** `alis("MeinMac:X")`
+  answers -1700 and nothing is sent; AppleScript only seems to coerce because it does so in
+  its own handlers. A file parameter is therefore built ON THE GUEST: the AEDESC node `'F'`
+  (`file("…")` → FSSpec, `alias("…")` → `NewAliasMinimal`). `mac_ae_call` turns a full
+  path into `file("…")` for an `alis`/`fss `/`file` parameter; the AEM coerces the FSSpec
+  to an alias for the program. Measured with Toast 4.1.3's compare on files two folders
+  deep: `true`/`false` as expected.
+* **A missing FILE is sent; a missing FOLDER is not.** The FSSpec of a file that does not
+  exist is valid (a save destination), so the program answers `-43` itself; an unresolvable
+  folder or volume stops in the daemon ("a file parameter's path does not resolve").
+* **A program's result dialog swallows the reply and the next event.** With Toast's
+  `user interaction` back on `allowed`, compare timed out behind its "Compare Results"
+  dialog, and a quit sent next was lost. The real mouse missed the OK button twice; a
+  synthetic Return closed it (a modal dialog reads keys from the event queue).

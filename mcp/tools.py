@@ -1129,8 +1129,13 @@ direct object as "direct", named parameters by their name ("each", "with data") 
 Object references are JSON - {"class": "record", "index": 1, "of": {...}}, "every": true,
 "name": ..., "whose": {"element": {"class": "cell", "name": "City"}, "=": "Munich"}, or
 {"property": "name", "of": {...}} - ONE selector per reference (a whose already means every
-matching one) - resolved against the program's own vocabulary; enums by name. Types and required arguments are checked on the host before anything is sent; a
-refusal lists the event's arguments, an unknown or ambiguous event lists the events.
+matching one) - resolved against the program's own vocabulary; enums by name (for `set`, by
+the property's own type). A FILE argument (alias, FSSpec) is a full Mac path, "MeinMac:Folder:Name";
+the guest resolves it (daemon 0.8d77) - or notation file("...")/alias("..."). run, open, print and
+quit work for every program, declared or not; open/print take a path or a list of paths. Types
+and required arguments are checked on the host before anything is sent; a refusal lists the
+event's arguments, an unknown or ambiguous event lists the events. Versions sharing one creator
+(Toast 3 and 4) are told apart by the one that is running.
 dry_run=true builds the event and returns it without sending. The program must be running
 (launch_app). An event its file does not declare is looked up in what the RUNNING program
 answers to Get AETE (the Finder's real vocabulary lives there); `vocabulary` in the reply says
@@ -3417,9 +3422,20 @@ def mac_ae_call(program: str, event: str, args: Optional[Dict[str, Any]] = None,
     progs = _registry()
     prog, found = aete_tools.pick(progs, program) if progs else (None, [])
     if prog is None and found:
-        return {"success": False, "error": f"{len(found)} programs match {program!r} - name one by creator code "
-                                           "or path", "candidates": [f"{p['name']} ({p['creator']})"
-                                                                     for p in found[:20]]}
+        creators = {p["creator"] for p in found}
+        if len(creators) == 1:
+            # Three Toasts share 'CDr3' (2026-12-10): the creator cannot tell them apart, the RUNNING one can.
+            rows = _proclist(get_connection()) or []
+            running = {r[0] for r in rows if r[2] == next(iter(creators))}
+            hit = [p for p in found if p["name"] in running]
+            if len(hit) == 1:
+                prog = hit[0]
+        if prog is None:
+            how = "path" if len(creators) == 1 else "creator code or path"
+            return {"success": False, "error": f"{len(found)} programs match {program!r} - name one by {how}"
+                                               + (" (they share one creator; launch the one you mean and "
+                                                  "the running one is chosen)" if len(creators) == 1 else ""),
+                    "candidates": [f"{p['name']} ({p['creator']}) {p['path']}" for p in found[:20]]}
     vocabulary, live_why = "registry (the file's aete)", None
     if prog is not None and prog.get("live"):
         vocabulary = f"live Get AETE from the running program (kept {prog['live']})"

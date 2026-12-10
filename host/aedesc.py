@@ -25,6 +25,11 @@ The notation, one event's parameters:
                              {left, top, right, bottom}, NOT QuickDraw's: qdrt([110,90,210,490])
                              arrived as top 90, left 110 - measured 2026-12-08)
     TYPE(«0001FF»)           raw bytes of that type, hex ($0001FF$ also accepted)
+    file("Vol:Folder:Name")  an FSSpec ('fss ') of that full path, made ON THE GUEST
+    alias("Vol:Folder:Name") an alias ('alis') of that existing file (daemon 0.8d77)
+                             System 7.6.1's AEM has no TEXT->alias coercion: alis("path")
+                             answers -1700, and an FSSpec built here would need the
+                             folder's dirID (Toast's compare, dev2019, 2026-12-10)
 
 Codes shorter than 4 characters are padded with spaces (obj -> 'obj '); a code with
 spaces or punctuation can be quoted: 'c@#!'.
@@ -49,6 +54,9 @@ class ParseError(ValueError):
 
 # ---- the tree: tuples ----------------------------------------------------------
 #   ("D", type, bytes) | ("L", [nodes]) | ("R", type, [(key, node)]) | ("C", type, node)
+#   | ("F", type, path bytes)  - a file the daemon resolves (0.8d77)
+
+FILE_FORMS = {"file": b"fss ", "alias": b"alis"}
 
 def _code(s):
     b = s.encode("mac_roman")
@@ -182,6 +190,17 @@ class _P:
             p = self.pairs("}")
             self.eat("}")
             return ("R", _code(name), p)
+        if nxt == "(" and name in FILE_FORMS:
+            self.i += 1
+            if self.peek() != '"':
+                self.err(f'{name}("...") takes a full Mac path in quotes')
+            path = self.string()[2]
+            self.eat(")")
+            if b":" not in path or path.startswith(b":"):
+                raise ParseError(f"{name}() needs a FULL path (Volume:Folder:Name), not {path.decode('mac_roman')!r}")
+            if len(path) > 255:
+                raise ParseError(f"{name}() path is longer than 255 bytes")
+            return ("F", FILE_FORMS[name], path)
         if nxt == "(":
             self.i += 1
             t = _code(name)
@@ -237,6 +256,8 @@ def _enc(node, out):
     elif k == "C":
         out += b"C" + node[1]
         _enc(node[2], out)
+    elif k == "F":
+        out += b"F" + node[1] + struct.pack(">I", len(node[2])) + node[2]
     else:
         raise ValueError(f"bad node {node!r}")
 
@@ -282,6 +303,10 @@ def decode(data):
         if tag == b"C":                               # only in requests; kept for tests
             t = take(4)
             return ("C", t, node(depth + 1))
+        if tag == b"F":                               # only in requests; kept for tests
+            t = take(4)
+            n = struct.unpack(">I", take(4))[0]
+            return ("F", t, take(n))
         raise ValueError(f"unknown node tag {tag!r} at {pos[0] - 1}")
 
     n = node()

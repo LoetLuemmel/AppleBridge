@@ -336,7 +336,37 @@ def event_spec(program, event):
     hit = [sp for sp in specs if std and sp["code"] == std]
     if hit:
         return hit[0], hit
+    req = required_spec(program, std or w)
+    if req is not None:
+        return req, [req]
     return None, []
+
+
+# Every System 7 program that takes high-level events must handle these four (IM IAC 4-11); an aete need not
+# list them - Netscape 3.04's does not, and quit was refused although Netscape quit at once (2026-12-10).
+REQUIRED_SUITE = {"name": "Required Suite", "code": "reqd", "events": [
+    {"name": "run", "code": "aevt/oapp", "direct": None, "named": [], "reply": None,
+     "desc": "Open the application (the Finder's double-click)."},
+    {"name": "open", "code": "aevt/odoc", "named": [], "reply": None,
+     "direct": {"type": "alis", "optional": False, "desc": "the file(s) to open: a full Mac path or a list of them"},
+     "desc": "Open documents."},
+    {"name": "print", "code": "aevt/pdoc", "named": [], "reply": None,
+     "direct": {"type": "alis", "optional": False, "desc": "the file(s) to print: a full Mac path or a list of them"},
+     "desc": "Print documents."},
+    {"name": "quit", "code": "aevt/quit", "direct": None, "named": [], "reply": None,
+     "desc": "Quit the application."}]}
+
+
+def required_spec(program, code):
+    """The spec of a Required-suite event (`code` 'aevt/quit' or its name) for a program whose aete does not
+    declare it, or None."""
+    names = {e["name"]: e["code"] for e in REQUIRED_SUITE["events"]}
+    code = names.get(str(code).strip().lower(), str(code).strip())
+    if code not in names.values():
+        return None
+    shell = {"model": {"suites": [REQUIRED_SUITE]}, "creator": program["creator"], "name": program["name"],
+             "path": program.get("path")}
+    return next(sp for sp in tool_specs(shell) if sp["code"] == code)
 
 
 def similar_events(program, event):
@@ -400,11 +430,24 @@ class Vocabulary:
     def __init__(self, model):
         self.classes = dict(STANDARD_CLASSES)
         self.props = dict(STANDARD_PROPS)
+        self.prop_types = {}                              # property code -> its declared type
         for _s, c in _classes(model):
             self.classes[c["name"].lower()] = c["code"]
             for pr in c["properties"]:
                 self.props.setdefault(pr["name"].lower(), pr["code"])
-        self.enum_codes = {v["name"].lower(): v["code"] for vals in _enums(model).values() for v in vals}
+                self.prop_types.setdefault(pr["code"].ljust(4), pr.get("type", ""))
+        self.enums = _enums(model)
+        self.enum_codes = {v["name"].lower(): v["code"] for vals in self.enums.values() for v in vals}
+
+    def prop_values(self, what):
+        """The enumerated values a property declares (its type is an enumeration), or None."""
+        try:
+            code = self.prop(what).ljust(4)
+        except ValueError:
+            return None, None
+        t = self.prop_types.get(code, "")
+        vals = self.enums.get(t) or self.enums.get(t.ljust(4)) or self.enums.get(t.strip())
+        return t, ([v["code"] for v in vals] if vals else None)
 
     def cls(self, what):
         return self._resolve("class", str(what), self.classes)
@@ -489,6 +532,16 @@ def whose(test, voc):
     return f"cmpd{{relo:enum({_code(COMPARE[op])}), obj1:{lhs}, obj2:{rhs}}}"
 
 
+FILE_TYPES = {"alis", "fss", "file"}                     # alias, FSSpec, AppleScript's file specification
+_NOTATION_STARTS = ("file(", "alias(", "alis(", "fss", "'", "obj{")
+
+
+def is_path(v):
+    """A full Mac path ("Vol:Folder:Name") as a caller writes it - not notation."""
+    return (isinstance(v, str) and ":" in v and not v.startswith(":")
+            and not v.lstrip().startswith(_NOTATION_STARTS) and "\u00ab" not in v)
+
+
 def value(v, ptype, values, voc):
     """One argument -> notation, by its declared type."""
     if isinstance(v, list):
@@ -502,6 +555,11 @@ def value(v, ptype, values, voc):
         return _code(code)
     if ptype == "type":
         return f"type({_code(voc.cls(v))})"
+    if ptype.strip() in FILE_TYPES and is_path(v):
+        # The daemon resolves the path (0.8d77): System 7.6.1's AEM has no TEXT -> alias coercion. An FSSpec,
+        # which the AEM coerces to an alias when the program asks for one (Toast's compare, 2026-12-10), and
+        # which may name a file that does not exist yet (a save destination).
+        return f"file({_quote(v)})"
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, int):
@@ -523,9 +581,20 @@ def parameters(spec, args, model):
     extra = set(args) - known
     if extra:
         raise ValueError(f"unknown argument(s): {', '.join(sorted(extra))}")
+    target = args.get("direct")
     for p in spec["send"]["params"]:
         if p["arg"] in args and args[p["arg"]] is not None:
-            parts.append(f"{_code(p['key'])}:{value(args[p['arg']], p['type'], p.get('values'), voc)}")
+            ptype, values = p["type"], p.get("values")
+            if (spec["code"] == "core/setd" and p["key"] == "data" and isinstance(target, dict)
+                    and "property" in target and ptype.strip() in ("****", "")):
+                # set's data is typed '****'; the property says what it takes. Toast's "user interaction" is an
+                # enumeration: "not allowed" sent as text was no value it knows (2026-12-10).
+                ptype2, values2 = voc.prop_values(target["property"])
+                if values2:
+                    ptype, values = ptype2, values2
+                elif ptype2 and ptype2.strip() in FILE_TYPES:
+                    ptype = ptype2
+            parts.append(f"{_code(p['key'])}:{value(args[p['arg']], ptype, values, voc)}")
     missing = [r for r in spec["inputSchema"]["required"] if r not in args]
     if missing:
         raise ValueError(f"missing required argument(s): {', '.join(missing)}")
