@@ -179,6 +179,25 @@ only.
 | `CRASH` | crash count, the last read and the last saved, armed, the vectors that lead to the handler |
 | `CRASH:READ[:CLEAR\|:<seq>]` | the same, then the newest record (or number `<seq>`, while a slot holds it) as 16 lines of 128 hex digits; CLEAR marks it read |
 
+## The SE/30 run (P7)
+
+The SE/30 runs only what mbp2013 ran: `mac/legacy_poc/bin/ABCore.bin` and `FaultLab.bin`, pinned in the manifest
+under `se30_payload` by their resource hashes, and a daemon of 0.8d82 or later. The order of the steps:
+1. **Check.** `mac_status(guest="se30")` and the daemon version; if it is older, `mac_update_daemon` with the 0.8d82
+   binary (its SIZE is carried over on a small Mac).
+2. **Install.** `mac_put_file` ABCore into the Extensions folder (German System 7.5: `Systemordner:Systemerweiterungen:`),
+   FaultLab into a scratch folder; restart.
+3. **Look.** `CORE`: version 4, the flags (virtual memory? 24-bit?), `hooked=`. With VM on, vector 2 stays the VM's
+   and a bus error is not captured, so the report says so rather than guess.
+4. **Crash.** Arm the capture, then FaultLab key 4 (bus error), key 3 (address error), key 1 (zero divide), one per
+   launch. After each one, `mac_crash_report(action="read", app=...)` before anything else.
+5. **Leave.** Disarm; ABCore may stay installed (it ships disarmed) or be removed.
+
+**Recovery card.** The machine is real: no hang watchdog, no image to edit. If a boot hangs at ABCore's icon, hold
+**Shift** from the chime on (extensions off) and drag ABCore out of the Extensions folder. If a crash leaves a bomb
+box, its Restart button (or the programmer's switch) is the way out. A person stands by for both; the analysis
+itself is the tools' alone. The host side reads 24-bit records with the high byte masked, as the INIT does.
+
 ## Safety rules
 
 * Shipped disarmed; Shift or Control held at boot skips the install.

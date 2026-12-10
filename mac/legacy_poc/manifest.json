@@ -89,5 +89,24 @@
    ],
    "why": "sqrt(2.0) called without hidden double-result pointer (missing math.h prototype): push &tmp so sqrt writes its 12-byte result into the frame instead of 0x40004000; drop the int->extended conversion of d0"
   }
- ]
+ ],
+ "se30_payload": {
+  "note": "P7: what the SE/30 gets, byte-identical to what mbp2013 ran in the dress rehearsal (2026-12-10).",
+  "ABCore": {
+   "file": "bin/ABCore.bin",
+   "type": "INIT",
+   "creator": "ABcr",
+   "layout": 4,
+   "rsrc_fork_bytes": 1931,
+   "sha256_resources": "8cef38d34779223f99c6193d4d88719d69b3b162916d0ef3e06a098f23102449",
+   "sha256_macbinary": "419ac0be80165c613243adc909bb25da5f8729a793e8b0c61e115db306e4662c",
+   "built_from": "mac/abcore/abcinit.a at PR #357 (MPW Asm -model far, Link -rt INIT=0, mbp2013)"
+  },
+  "FaultLab": {
+   "file": "bin/FaultLab.bin",
+   "sha256_resources": "5475ac25a3be442523ef1133732092145d858ca2cd7b14dbe67f1ef80cb365be"
+  },
+  "daemon": "0.8d82 or later (CRASH verbs need 0.8d81)",
+  "rehearsal_mbp2013": "2026-12-10, these bytes: CORE version 4, armed crash capture; FaultLab key 1 -> zero divide at CODE 4 +$D8 divs.w; key 2 -> illegal instruction at CODE 4 +$EA; disarmed. Basilisk raises no address/bus error: keys 3/4 are what the SE/30 adds."
+ }
 }

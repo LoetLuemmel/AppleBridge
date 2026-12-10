@@ -71,6 +71,10 @@ def decode(rec):
     regs = dict(zip(REGS, struct.unpack(">15I", rec[16:76])))
     ssp, sr, pc = struct.unpack(">IHI", rec[76:86])
     mode32 = rec[86] != 0
+    # 24-bit mode (an SE/30 ROM, System 7 with 32-bit addressing off): the high byte of an address may carry the
+    # Memory Manager's handle flags; the CPU ignores it and so must every comparison here. The INIT masks the same
+    # way before it copies (InRange).
+    mask = 0xFFFFFFFF if mode32 else 0x00FFFFFF
     a5 = struct.unpack(">I", rec[88:92])[0]
     nlen = min(rec[92], 31)
     name = rec[93:93 + nlen].decode("mac_roman", "replace")
@@ -86,7 +90,7 @@ def decode(rec):
     return {"seq": seq, "ticks": ticks, "vector": vec, "exception": VECTORS.get(vec, "vector %d" % vec),
             "cpu": CPUS.get(cpu, str(cpu)), "program": name, "a5": a5, "pc": pc, "sr": sr, "mode32": mode32,
             "registers": regs, "frame": frame, "stack_after_frame": stack[flen:flen + 64].hex() if flen else None,
-            "code_at": (pc & ~1) - 32 if copied & 1 else None, "code": rec[316:380] if copied & 1 else None,
+            "addr_mask": mask, "code_at": ((pc & mask) & ~1) - 32 if copied & 1 else None, "code": rec[316:380] if copied & 1 else None,
             "jump_table": rec[380:892] if copied & 2 else None, "a6_chain": chain}
 
 
@@ -99,7 +103,7 @@ def fault_pc(d):
     return d["pc"]
 
 
-def segment_bases(cmap, jt_bytes):
+def segment_bases(cmap, jt_bytes, mask=0xFFFFFFFF):
     """{segment: address of its first code byte past the header} from the record's jump-table copy"""
     bases = {}
     if not jt_bytes:
@@ -110,7 +114,7 @@ def segment_bases(cmap, jt_bytes):
             continue
         lseg, jmp, addr = struct.unpack(">HHI", jt_bytes[at:at + 8])
         if jmp == 0x4EF9 and lseg == seg and seg not in bases:
-            bases[seg] = addr - so
+            bases[seg] = (addr & mask) - so
     return bases
 
 
@@ -126,7 +130,8 @@ def match_code(cmap, code, code_at):
     return hits
 
 
-def where(cmap, bases, addr):
+def where(cmap, bases, addr, mask=0xFFFFFFFF):
+    addr &= mask
     for sid, base in bases.items():
         s = cmap.segments.get(sid)
         if s and base <= addr < base + len(s.code):
@@ -148,22 +153,24 @@ def report(rec, cmap=None, traps=None):
     out["fault_pc"] = "$%X" % fault_pc(d)
     if d["code"]:
         # disassemble forward from the PC (the bytes before it may start mid-instruction)
-        off = (d["pc"] & ~1) - d["code_at"]
-        ins = M.disassemble(d["code"][off:], d["pc"] & ~1, traps=traps) if 0 <= off < 64 else []
+        pc = d["pc"] & d["addr_mask"]
+        off = (pc & ~1) - d["code_at"]
+        ins = M.disassemble(d["code"][off:], pc & ~1, traps=traps) if 0 <= off < 64 else []
         out["at_pc"] = [str(i) for i in ins[:8]]
     if cmap is None:
         return out
-    bases = segment_bases(cmap, d["jump_table"])
+    m = d["addr_mask"]
+    bases = segment_bases(cmap, d["jump_table"], m)
     for sid, base in match_code(cmap, d["code"], d["code_at"]).items():
         if sid in bases and bases[sid] != base:
             out.setdefault("warnings", []).append(
                 "CODE %d: jump table says $%X, code bytes say $%X" % (sid, bases[sid], base))
         bases.setdefault(sid, base)
     out["segments"] = {sid: "$%X" % b for sid, b in sorted(bases.items())}
-    out["where"] = where(cmap, bases, fault_pc(d))
+    out["where"] = where(cmap, bases, fault_pc(d), m)
     callers = []
     for fr in d["a6_chain"]:
-        w = where(cmap, bases, fr["return"])
+        w = where(cmap, bases, fr["return"], m)
         callers.append({"a6": "$%X" % fr["a6"], "return": "$%X" % fr["return"],
                         "in": None if w is None else {k: w[k] for k in ("segment", "offset", "routine", "name")}})
     out["callers"] = callers
