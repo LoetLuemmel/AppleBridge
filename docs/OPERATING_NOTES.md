@@ -3198,3 +3198,16 @@ Measured on dev2019. The tool reads a file's `'aete'` and returns its events (ea
 * **Basilisk II raises no address error and no bus error.** A `jmp` to an odd address runs on from the even one
   below; a read of an unmapped address returns something. Those two exception classes can only be tested on real
   hardware.
+
+## 2026-12-10 — ABCore's `dropped` is not a loss counter; a restart needs eyes
+
+* **`dropped` in the CORE / TRACE header counts every wrap of the ring, read or not.** The INIT has no read pointer,
+  so after 256 entries every new one "drops" an older one, including entries long since read. A real loss shows as a
+  gap in the sequence numbers between two reads (a call the A5 filter rejects takes no number). Read fast, at
+  0.15 s, while unfiltered: a program's launch plus the Finder's traffic fills the ring within a second.
+* **`mac_reboot` waits for the daemon, not for the desktop.** On mbp2013 the AppleShare login dialog stays up after
+  a restart and nothing in the reply says so. Run `host/guest_boot.py` for the guest right after every restart; it
+  looks at the screen and answers the dialog.
+* **An observation needs the program NOT running.** What a program installs, it installs at launch: a program
+  already running loads no CODE under a new A5, and `mac_app_analyze(observe_seconds=)` refuses rather than report
+  an empty picture.

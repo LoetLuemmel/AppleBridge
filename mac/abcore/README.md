@@ -55,6 +55,14 @@ error, so keys 3 and 4 show their real class only on real hardware; key 5 ends F
 A Shutdown Manager procedure disarms the capture and puts every vector back as the INIT found it: without it a
 restart with the capture armed hung the guest, once in the shutdown and once at the first extension of the next boot.
 
+## Observing Apple Events (layout 4)
+
+Pack8's trap entry belongs to the Apple Event Manager after boot, so bit 5 does not patch the trap table: the daemon
+writes a `JMP` to ABCore's Pack8 stub over the first 8 bytes of the AE Manager's dispatcher, which every process
+shares, and only if those bytes are the `cmpi.b #lim,d0; bcc.w` it knows (another AE Manager: refused, `aehook=0`).
+Clearing bit 5 and every shutdown put the bytes back. `mac_app_analyze(program, observe_seconds=N)` uses it to
+launch a program and compare what it declares with what it installs and receives (docs/LEGACY_POC.md, D-038).
+
 ## Skipping it at boot
 
 Hold **Shift** (all extensions are skipped, System 7's own rule) or **Control** (only ABCore is skipped) while the

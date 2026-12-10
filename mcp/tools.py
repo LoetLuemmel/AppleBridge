@@ -1088,12 +1088,18 @@ count, exists, do script...) and reports which it handles though it declares non
 open/quit/close/save/print/create/delete: Note Pad quit after an odoc. A control event that
 times out stops the probe (busy, or deaf whatever SIZE says - ResEdit). Then call a menu
 command by name with mac_menu_front(program, title, name), or its Command key with mac_menu.
-Compressed menus need Unicorn (the MCP server has it).""",
+Compressed menus need Unicorn (the MCP server has it).
+observe_seconds=N (program NOT running; daemon 0.8d82, ABCore layout 4) launches it under the
+ABCore recorder with the Apple Event Manager hook and joins what the files declare with what it
+DID: handlers installed (declared, undeclared, declared-but-never), events received and sent,
+menus/dialogs/code loaded, windows. No probe event is sent. Act on it meanwhile (mac_menu_front,
+mac_send_apple_event) to see more; it is left running.""",
         "inputSchema": {"type": "object", "properties": {
             "program": {"type": "string", "description": "Path, creator code or file name (catalog lookup; the startup volume's copy first)."},
             "probe": {"type": "boolean", "description": "Probe the RUNNING program for handled events (default false)."},
             "menus": {"type": "boolean", "description": "Include the menus (default true)."},
-            "refresh": {"type": "boolean", "description": "Read the file again instead of the cached analysis."}
+            "refresh": {"type": "boolean", "description": "Read the file again instead of the cached analysis."},
+            "observe_seconds": {"type": "number", "description": "Launch it and observe for N seconds (declared vs observed; 0 = no)."}
         }, "required": ["program"]}
     },
     {
@@ -1392,8 +1398,8 @@ Actions:
   A5 off its entries (every entry carries it) - not from mac_mem_read("CurrentA5"), which,
   read by the daemon, is always the daemon's own A5.
 - read: entries after `from_seq` (default 0), at most `max` (default 64, max 128), oldest
-  first, decoded; `next_from` continues. A full ring overwrites its oldest entries and
-  counts them in `dropped`.""",
+  first, decoded; `next_from` continues. A full ring overwrites its oldest entries; `dropped`
+  counts every overwrite, read or not - a LOST entry shows as a gap in `seq`.""",
         "inputSchema": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["status", "arm", "disarm", "filter", "read"], "description": "Default status."},
             "traps": {"type": "array", "items": {"type": "string"}, "description": "For arm: trap names, or [\"all\"]."},
@@ -3679,10 +3685,81 @@ def _analysis(program: str, refresh: bool = False):
     return _ANALYSES[key], None
 
 
+_OBSERVE_BUILD = (0, 8, 82)
+_OBSERVE_TRAPS = ["GetResource", "Pack8", "MenuSelect", "GetNewDialog", "NewWindow", "NewCWindow", "DisposeWindow",
+                  "ExitToShell"]
+
+
+def _observe(path: str, seconds: float) -> Dict[str, Any]:
+    """Launch `path` with ABCore recording (the AE Manager hook included) and return its own trace entries.
+    The recorder's previous mask and filter are put back afterwards. Legacy PoC P5, D-038."""
+    import time
+    import core_records as CR
+    conn = get_connection()
+    build = _daemon_build()
+    if _version_key(build) < _OBSERVE_BUILD:
+        return {"error": f"observe needs daemon 0.8d82 (the AE Manager hook); this one is {build or 'unknown'}"}
+    if not _host_has("trace"):
+        return {"error": f"TRACE: {_OLD_HOST}"}
+    core = CR.parse_kv(_core_cmd(conn, "CORE").splitlines()[0])
+    if core.get("version", 0) < 4:
+        return {"error": f"the installed ABCore is layout {core.get('version')}; observing needs layout 4 "
+                         "(mac/abcore, reboot after installing)"}
+    prior_mask, prior_filter, seq = core.get("armed", 0), core.get("a5filter", 0), core.get("seq", 0)
+    own = int.from_bytes(_memread(conn, 0x904, 4)[1], "big")
+    entries, a5, notes = [], None, []
+    try:
+        _core_cmd(conn, "TRACE:FILTER:0")
+        _core_cmd(conn, "CORE:ARM:%X" % (CR.mask_for(_OBSERVE_TRAPS) | (prior_mask & 0x800)))
+        now = CR.parse_kv(_core_cmd(conn, "CORE").splitlines()[0])
+        if not now.get("aehook"):
+            notes.append("the AE Manager hook was refused (an AE Manager whose dispatcher does not begin "
+                         "cmpi.b/bcc.w): Apple Events are not observed, the rest is")
+        status, _, stderr = conn.send_command("LAUNCH:" + path, timeout=20.0)
+        if status != 0:
+            return {"error": f"launch of {path} failed: {stderr.strip() or status}"}
+        end = time.time() + max(2.0, float(seconds))
+        while True:
+            time.sleep(0.15 if a5 is None else 0.7)    # unfiltered until the program's A5 is known: read fast
+            while True:
+                _, got = CR.parse_trace(_core_cmd(conn, "TRACE:READ:%X:80" % seq))
+                if not got:
+                    break
+                entries += got
+                seq = got[-1]["seq"]
+                if len(got) < 80:
+                    break
+            if a5 is None:
+                for e in entries:
+                    v = int(e["a5"][1:], 16)
+                    if e["trap"] == "GetResource" and (e.get("detail") or "").startswith("CODE") and v not in (own, 0):
+                        a5 = v
+                        _core_cmd(conn, "TRACE:FILTER:%X" % a5)      # from here on only the program
+                        break
+            if time.time() >= end:
+                break
+    finally:
+        _core_cmd(conn, "TRACE:FILTER:%X" % prior_filter)
+        _core_cmd(conn, "CORE:ARM:%X" % prior_mask if prior_mask else "CORE:DISARM")
+    if a5 is None:
+        return {"error": f"{path} launched, but loaded no CODE under a new A5: it was probably running already "
+                         "(quit it first - what it installs, it installs at launch)", "entries_seen": len(entries)}
+    mine = [e for e in entries if int(e["a5"][1:], 16) == a5]
+    # ABCore's 'dropped' counts every wrap of the ring, read or not; a call the filter rejects takes no number.
+    # So a LOST entry is a gap in the sequence numbers read.
+    lost = sum(b["seq"] - a["seq"] - 1 for a, b in zip(entries, entries[1:]) if b["seq"] > a["seq"] + 1)
+    if entries and entries[0]["seq"] > core.get("seq", 0) + 1:
+        lost += entries[0]["seq"] - core.get("seq", 0) - 1
+    if lost:
+        notes.append(f"{lost} trace entries were overwritten before they were read: the picture is incomplete")
+    return {"a5": "$%X" % a5, "seconds": seconds, "entries": mine, "notes": notes}
+
+
 def mac_app_analyze(program: str, probe: bool = False, menus: bool = True,
-                    refresh: bool = False) -> Dict[str, Any]:
+                    refresh: bool = False, observe_seconds: float = 0) -> Dict[str, Any]:
     """Phase 8 of the aete plan: the layers below a dictionary for one program - SIZE, aedt, MENU/MBAR,
-    optionally a probe of the running program for events it handles without declaring them."""
+    optionally a probe of the running program for events it handles without declaring them, and (legacy PoC P5)
+    an observation: the program launched under ABCore, its declared behaviour joined with what it did."""
     a, err = _analysis(program, refresh)
     if err:
         return err
@@ -3701,6 +3778,19 @@ def mac_app_analyze(program: str, probe: bool = False, menus: bool = True,
         def send(cls, eid):
             return mac_send_apple_event(creator, cls, eid, wait_seconds=8).get("status")
         res["probe"] = app_analyzer.probe_events(send, declared)
+    if observe_seconds:
+        import behaviour_diff
+        try:
+            o = _observe(a["path"], observe_seconds)
+        except RuntimeError as e:
+            o = {"error": str(e)}
+        if "error" in o:
+            res["observed"] = {"error": o["error"]}
+        else:
+            d = behaviour_diff.diff(a, o["entries"])
+            res["observed"] = {"a5": o["a5"], "seconds": o["seconds"], "entries": len(o["entries"]), **d,
+                               **({"notes": o["notes"]} if o["notes"] else {}),
+                               "still_running": "the program was left running: quit it before observing again"}
     res["how_to_call"] = ("a menu command by name: mac_menu_front(program=..., title=..., name=...) - Route B, "
                           "every item; a Command key: mac_menu(key=...) with the program frontmost. Events "
                           "it handles: mac_send_apple_event / mac_ae_call by code")

@@ -54,7 +54,7 @@ m68k_disasm.py · code_map.py · core_records.py · crash_report.py · behaviour
 | 12 | 4 | ring base |
 | 16 | 4 | ring entries |
 | 20 | 4 | ring head |
-| 24 | 4 | dropped entries |
+| 24 | 4 | overwritten entries: every wrap of the ring counts, read or not (a lost entry is a gap in the sequence numbers) |
 | 28 | 4 | crash sequence number |
 | 32 | 4 | crash slots base |
 | 36 | 4 | A5 filter (0 = every process) |
@@ -76,7 +76,7 @@ m68k_disasm.py · code_map.py · core_records.py · crash_report.py · behaviour
 | 6 | 2 | the caller's D0, low word (the Pack8 selector names the Apple Event call; SysError's error) |
 | 8 | 4 | CurrentA5 (which program) |
 | 12 | 4 | return address (for an OS trap: inside the dispatcher) |
-| 16 | 12 | three arguments: the first three stack longs; GetResource the type and the id; an OS trap D0, A0, D1 |
+| 16 | 12 | three arguments: the first three stack longs; GetResource the type and the id; an OS trap D0, A0, D1; Pack8 (layout 4) the LAST three parameter longs, which for AEInstallEventHandler / AERemoveEventHandler are handler, event ID, event class and for AECreateAppleEvent target, ID, class; AEProcessAppleEvent the EventRecord, its message (class) and its where (ID) |
 | 28 | 4 | sequence number (1, 2, …; 0 = an empty slot) |
 
 Mask bits, one per trap (`CORE:ARM`): 0 NewWindow, 1 DisposeWindow, 2 GetNewDialog, 3 GetResource (only DLOG, ALRT,
@@ -85,8 +85,37 @@ exception capture (below). NewHandle and
 NewPtr record only while an A5 filter is set. Pack8, ExitToShell and SysError are replaced after boot (by the Apple
 Event Manager, the Process Manager and the System, none chaining back), so they record only calls made before that;
 re-heading them from the daemon cannot work, because the Process Manager makes an application's trap patch private to
-that application and undoes direct table writes at the next switch (measured 2026-12-10). Recording other programs'
-Apple Event calls needs a hook in place before the Process Manager's baseline - an open design point for P5.
+that application and undoes direct table writes at the next switch (measured 2026-12-10).
+
+**The Apple Event Manager hook (layout 4, daemon 0.8d82, D-038).** Not the trap table but the AE Manager's
+dispatcher CODE, which every process shares: arming bit 5 makes the daemon write `JMP <ABCore's Pack8 stub>; NOP`
+over the dispatcher's first 8 bytes - only when they are exactly `cmpi.b #lim,d0; bcc.w out`, otherwise bit 5 stays
+clear and `aehook=0` says so - and point the Pack8 slot at a trampoline that does those two instructions and goes on.
+Clearing bit 5 (`CORE:ARM` without it, `CORE:DISARM`) and the shutdown procedure put the 8 bytes back. `CORE` reports
+`aehook=<dispatcher address>` while hooked. Measured on mbp2013 (System 7.6.1): SimpleText, Script Editor and Note
+Pad recorded from their launch, ToolServer receiving the daemon's `misc/dosc`; three armed warm restarts clean.
+
+## Declared vs observed (P5)
+
+`mac_app_analyze(program, observe_seconds=N)` launches a program that is not running, records from its first
+instruction (GetResource, Pack8, MenuSelect, GetNewDialog, the windows, ExitToShell), finds its A5 from its first
+CODE load, filters to it, and after N seconds puts the previous mask and filter back. `host/behaviour_diff.py` joins
+the entries with the file's model (SIZE, `aete`, `aedt`, MENU): handlers declared and installed, declared and never
+installed, installed and declared nowhere, the required four, wildcard handlers and what they cover, events
+received, created and sent, menus, dialogs and code loaded, windows. A lost entry is a gap in the sequence numbers
+(the block's overwrite counter counts every wrap, read or not). No probe event is sent: the program shows its
+handlers by installing them.
+
+Measured on mbp2013 (2026-12-10), each program launched under the recorder:
+
+| Program | Files say | Observed |
+|---|---|---|
+| SimpleText | SIZE aware, no `aete`, no `aedt` | the four required handlers, nothing more; `oapp` received; one window (D-032's probe result, without a probe) |
+| Script Editor | `aedt`: the four required + `ascr/recd`, `ToyS/rec0`, `log1`, `log0` | one `****/****` handler covering all eight, plus `ascr/gdut` and `low /evnt` declared nowhere; sends `ascr/gdut` itself |
+| Note Pad | no `aete`, no `aedt` | the four required plus 13 Core Suite handlers declared nowhere: `clon clos cnte crel delo doex dsiz getd gtei move qobj save setd` |
+
+The probe of D-032 found none of Note Pad's thirteen: it sends only events that cannot act, and `clos`/`save`
+can.
 
 ## Crash record
 

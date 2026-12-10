@@ -36,7 +36,8 @@ def test_slot_table_is_the_decoders():
     assert [(int(w, 16), int(bit)) for w, bit, _ in slots] == [(w, i) for i, (w, _) in enumerate(C.TRAPS)]
     kinds = {C.TRAPS[int(bit)][1]: int(k) for _, bit, k in slots}
     assert kinds["GetResource"] == 4 and kinds["NewHandle"] == 3 and kinds["NewPtr"] == 3
-    assert all(k == 0 for n, k in kinds.items() if n not in ("GetResource", "NewHandle", "NewPtr"))
+    assert kinds["Pack8"] == 8                         # kKindAE: the last three parameter longs (P5)
+    assert all(k == 0 for n, k in kinds.items() if n not in ("GetResource", "NewHandle", "NewPtr", "Pack8"))
     assert "kKindLate" not in INIT          # re-heading from an application cannot be global (2026-12-10)
     assert re.search(r"^SlNewCWin\s+DC\.W.*\n\s+DC\.L\s+0\s*\n\s+DC\.W\s+0\b", INIT, re.M)   # 0-terminated
     assert re.search(rf"kNTraps\s+EQU\s+{len(slots)}\b", INIT)
