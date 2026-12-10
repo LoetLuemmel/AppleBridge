@@ -51,3 +51,29 @@ Traps met while building it:
   refuses every Apple Event; Escape, a terminating button (`@*HT`) or TIMEOUT end it.
 - A source file FoxPro shows in its editor (it opens one at a program error) cannot be
   replaced by WRITEFILE; close the window (Cmd-W) first, and verify the upload succeeded.
+
+## The catalog into FileMaker (`fm_merge.prg`)
+
+Hands the event catalog from FoxPro to FileMaker Pro 3.0, where it becomes a database of its own
+(`MeinMac:FileMaker 3.0:AETE Katalog`, 5,781 events of 321 programs, dev2019, 2026-12-10). Steps:
+
+1. FoxPro, by Do Script - the join, programs with a dictionary only:
+
+       SELECT p.name AS program, p.type AS ptype, p.creator, e.suitename, e.event, e.code, e.direct,
+         e.reply, e.named FROM progs p, events e WHERE p.prog_id = e.prog_id AND p.kind = "aete"
+         ORDER BY 1, 5 INTO TABLE "MeinMac:Microsoft FoxPro:AETEDEMO.DBF"
+
+2. `COMPILE` then `DO "MeinMac:Microsoft FoxPro:fm_merge.prg"` - writes `AETE.mer` into the
+   FileMaker folder. FoxPro must be the FRONT program: in the background it barely runs.
+3. `SetFile -t TEXT -c FMP3` on `AETE.mer`; in FileMaker Cmd-O, Format **Serienbrief** (real mouse:
+   the popup is a tracking loop), open, name the converted file. Then everything else is Apple
+   Events (`mac_ae_call` count/get/whose/create/set/sort/delete).
+
+Why a merge file, measured:
+- FileMaker 3 (German) has **no dBASE import** - the Format popup offers Tab, Komma, SYLK, DIF, WKS,
+  BASIC, Serienbrief and DAM. An odoc'd file it does not know is always read as text: garbage.
+- The merge separator of the German version is **`;`**; with `,` every line lands in ONE field.
+- The field-name line must be **unquoted**, or the names come out as `_"Programm"`.
+- No Apple Event of FileMaker 3 creates a database or defines a field, so step 3 needs the mouse.
+- FoxPro runs the **cached** compiled program after the .prg changed: `COMPILE` first.
+- `count` with a `whose` clause returns ALL records in FileMaker 3; get the filtered list instead.

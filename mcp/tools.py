@@ -1128,8 +1128,8 @@ code ("core/cnte") or a generated tool's name. `args` maps argument names to val
 direct object as "direct", named parameters by their name ("each", "with data") or keyword.
 Object references are JSON - {"class": "record", "index": 1, "of": {...}}, "every": true,
 "name": ..., "whose": {"element": {"class": "cell", "name": "City"}, "=": "Munich"}, or
-{"property": "name", "of": {...}} - resolved against the program's own vocabulary; enums by
-name. Types and required arguments are checked on the host before anything is sent; a
+{"property": "name", "of": {...}} - ONE selector per reference (a whose already means every
+matching one) - resolved against the program's own vocabulary; enums by name. Types and required arguments are checked on the host before anything is sent; a
 refusal lists the event's arguments, an unknown or ambiguous event lists the events.
 dry_run=true builds the event and returns it without sending. The program must be running
 (launch_app). An event its file does not declare is looked up in what the RUNNING program
