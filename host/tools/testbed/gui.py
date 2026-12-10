@@ -18,6 +18,8 @@ import base64
 import hashlib
 import json
 import os
+import socket
+import struct
 import subprocess
 import sys
 import time
@@ -30,6 +32,34 @@ APPLE = (20, 10)        # the Apple menu title, guest coordinates
 ITEM1 = (60, 30)        # its first item
 DESK = (1000, 720)      # an empty desktop corner (the boot shepherd uses the same point)
 CENTRE = [490, 130, 210, 170]   # right half of the About window: clear of the Verbose console (x < 486)
+SMALL_W = 1024          # below this the corner and the centre above are off screen (SE/30: 512x342, 2026-12-10)
+
+
+def screen_size(tools):
+    """(width, height) from a full capture's PNG header, or None."""
+    s = tools.mac_screenshot()
+    if not s.get("success"):
+        return None
+    png = base64.b64decode(s["image"])
+    return struct.unpack(">II", png[16:24]) if png[12:16] == b"IHDR" else None
+
+
+def small_screen_points(w, h):
+    """An empty desktop spot and a centre region for a small screen, where the Verbose console spans the width:
+    the console is hidden for the check (MONITOR:0), so the centre is the About window's own middle."""
+    return (w // 2 + 40, h - 12), [w // 4, h // 4, w // 2, h // 3]
+
+
+def raw_verb(port, cmd, timeout=15):
+    with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s:
+        s.sendall((cmd + "\n\n").encode("mac_roman"))
+        b = b""
+        while True:
+            d = s.recv(65536)
+            if not d:
+                break
+            b += d
+    return b.decode("mac_roman", "replace")
 
 C2_CONTAINER = "basilisk-odroid-c2"
 
@@ -207,8 +237,10 @@ def run(guest, outdir, label=None, home=None, about=True, app=True, sc_flags="",
     sys.path.insert(0, REPO)
     from mcp import tools
 
+    box = list(CENTRE)
+
     def centre():
-        s = tools.mac_screenshot(CENTRE)
+        s = tools.mac_screenshot(box)
         return hashlib.sha1(s.get("image", "").encode()).hexdigest() if s.get("success") else None
 
     label = label or guest
@@ -228,7 +260,14 @@ def run(guest, outdir, label=None, home=None, about=True, app=True, sc_flags="",
         res["app"] = checks
     if not about:
         return finish(res, outdir)
-    tools.mac_click(*DESK)
+    desk, region, hid = DESK, CENTRE, False
+    size = screen_size(tools)
+    if size and size[0] < SMALL_W:
+        desk, region = small_screen_points(*size)
+        hid = raw_verb(g.ctrl_port, "MONITOR:0").startswith("STATUS:0")
+        res["screen"] = f"{size[0]}x{size[1]}"
+    box[:] = region
+    tools.mac_click(*desk)
     time.sleep(1.0)
     before = centre()
     t0 = time.monotonic()
@@ -239,6 +278,7 @@ def run(guest, outdir, label=None, home=None, about=True, app=True, sc_flags="",
     res["menu_s"] = round(time.monotonic() - t0, 2)
     res["opened"] = bool(ok and before and after and before != after)
     if res["opened"]:
+        os.makedirs(outdir, exist_ok=True)
         s = tools.mac_screenshot()
         if s.get("success"):
             path = os.path.join(outdir, f"{label}-about.png")
@@ -247,6 +287,8 @@ def run(guest, outdir, label=None, home=None, about=True, app=True, sc_flags="",
         tools.mac_key(key="w", modifiers=["command"])
         time.sleep(1.5)
         res["closed"] = centre() == before
+    if hid:
+        raw_verb(g.ctrl_port, "MONITOR:1")
     return finish(res, outdir)
 
 

@@ -183,5 +183,18 @@ class Files(unittest.TestCase):
         self.assertEqual({k for k, _ in grade.ROWS}, set(grade.RULES))
 
 
+class SmallScreen(unittest.TestCase):
+    """The About check clicked (1000, 720) to bring the Finder front; on the SE/30's 512x342 screen that point
+    does not exist, so the About box never opened (2026-12-10). A small screen gets its own points, on screen."""
+
+    def test_small_screen_points_lie_on_the_screen(self):
+        import gui
+        for w, h in ((512, 342), (640, 480), (640, 400)):
+            (x, y), (rx, ry, rw, rh) = gui.small_screen_points(w, h)
+            self.assertTrue(0 <= x < w and 0 <= y < h)
+            self.assertTrue(rx >= 0 and ry >= 0 and rx + rw <= w and ry + rh <= h)
+        self.assertGreaterEqual(1152, gui.SMALL_W)   # the Duo/Basilisk size keeps the fixed corner
+
+
 if __name__ == "__main__":
     unittest.main()
