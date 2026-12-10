@@ -167,6 +167,35 @@ def test_mac_crash_report_refuses_old_daemon_and_host():
     assert not run(g, action="status")["success"] and not g.sent
 
 
+
+def test_24bit_record_masks_the_flag_byte():
+    """An SE/30 in 24-bit mode: the PC, the jump-table addresses and the return addresses may carry handle flags in
+    the high byte. The same real record, with MMU32Bit = 0 and $C0 flags on every code address, must locate the same."""
+    import code_map
+    head, rec = C.parse_reply(open(os.path.join(ROOT, "tests/fixtures/crash_zero_divide_mbp2013.txt")).read())
+    rec = bytearray(rec)
+    cm = code_map.CodeMap.from_file(os.path.join(ROOT, "mac/legacy_poc/bin/FaultLab.bin"))
+    plain = C.report(bytes(rec), cm)
+    d = C.decode(bytes(rec))
+    if not d["mode32"]:
+        return
+    rec[86] = 0
+    flag = lambda v: (v & 0x00FFFFFF) | 0xC0000000
+    struct.pack_into(">I", rec, 82, flag(d["pc"]))
+    jt = bytearray(rec[380:892])
+    for k in range(0, len(jt) - 7, 8):
+        if jt[k + 2:k + 4] == b"\x4e\xf9":
+            struct.pack_into(">I", jt, k + 4, flag(struct.unpack(">I", jt[k + 4:k + 8])[0]))
+    rec[380:892] = jt
+    for k in range(struct.unpack(">H", rec[956:958])[0]):
+        r = struct.unpack(">I", rec[896 + 8 * k:900 + 8 * k])[0]
+        struct.pack_into(">I", rec, 896 + 8 * k, flag(r))
+    flagged = C.report(bytes(rec), cm)
+    assert flagged["mode32"] is False and flagged["where"]["segment"] == plain["where"]["segment"] == 4
+    assert flagged["where"]["offset"] == plain["where"]["offset"]
+    assert [c["in"] for c in flagged["callers"]] == [c["in"] for c in plain["callers"]]
+    assert "$C0" in flagged["pc"]
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
