@@ -7282,6 +7282,16 @@ msinstall_reply:
         return ok;
     }
 
+    /* MEMREAD: verb: read-only RAM/ROM for the host's disassembler (legacy PoC P1). */
+    if (strncmp(request, PROTO_MEMREAD, strlen(PROTO_MEMREAD)) == 0) {
+        Boolean ok;
+        SetActivity("MEMREAD");
+        ok = MemReadVerb(conn, request, requestLen);
+        gLastTX = TickCount();
+        gTXCount++;
+        return ok;
+    }
+
     /* SETCLOCK: verb: set (or with no number, read) the Mac's clock (0.8d75). */
     if (strncmp(request, PROTO_SETCLOCK, strlen(PROTO_SETCLOCK)) == 0) {
         Boolean ok;

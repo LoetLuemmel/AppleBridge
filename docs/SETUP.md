@@ -7,7 +7,7 @@ it, the source-build route, and the reference.
 
 AppleBridge connects Claude Code to a classic Mac System 7.6.1 environment via four layers:
 
-1. **MCP layer** — Claude Code ↔ `mcp/server.py` (stdio), which exposes the 47 MCP tools.
+1. **MCP layer** — Claude Code ↔ `mcp/server.py` (stdio), which exposes the 48 MCP tools.
 2. **Control layer** — `mcp/server.py` ↔ `host_server.py` over `localhost:9001`.
 3. **Bridge layer** — the Mac daemon ↔ `host_server.py` over `:9000`. The architecture is **NAT-reversed**: the emulator sits behind Basilisk II's MACNAT, so the **daemon dials OUT** to the host; the host never connects in.
 4. **Apple Events layer** — the daemon ↔ ToolServer / MPW Shell.
@@ -368,4 +368,4 @@ caveats for real hardware are in [SERIAL_TRANSPORT.md](SERIAL_TRANSPORT.md).
 ---
 
 **Last Updated:** August 1, 2026
-**Target:** AppleBridge 0.8d77 (protocol v0.2), Python host via launchd, 47 MCP tools
+**Target:** AppleBridge 0.8d78 (protocol v0.2), Python host via launchd, 48 MCP tools
