@@ -386,3 +386,33 @@ Format — every entry carries all five fields, checked by
 - **Why not the alternatives:** Rust would add a toolchain to every host install (D-018's installer is stdlib Python), a build step to CI, and a second language for one module whose bugs so far were format questions (flag counts, compressed aetes, inherited elements), not speed or memory.
 - **Cost:** none measured. A parser crash is a Python exception, caught and reported per file (`parsed: false`).
 - **Revisit if:** parsing shows up in a profile of a catalog or query (more than a tenth of the time), or a consumer outside this repo needs the parser as a library in a language other than Python.
+
+## D-035 — the 68k layer records; it never stops the machine
+
+- **Date:** 2026-12-10
+- **Status:** active
+- **Decision:** The assembler layer of the legacy-engineering proof of concept (`docs/LEGACY_POC.md`) is a **passive recorder** inside the guest: a boot extension (ABCore) that keeps a bounded ring of chosen trap calls and, on a CPU exception, saves registers, the exception frame and the code around the PC before passing the exception on to the system's own handler. It never halts the CPU, never waits for a host, and ships disarmed. Halting debugging stays where D-030 put it: cxmon in a debug emulator, which is also the reference the recorder is checked against.
+- **Evidence:** D-030 (MacsBug, SADE and THINK C's debugger stop the daemon with the machine); the daemon rule "nothing may hold the daemon deaf"; real hardware (the SE/30) has no cxmon and no clone to fall back to (D-014). The WurzelRegler fault (D-030) was found by a halting debugger only because it ran in an emulator.
+- **Why not the alternatives:** a breakpoint engine in the guest stops the daemon that would report the stop; a MacsBug dcmd needs a human at the keyboard; QEMU's gdb stub (D-030) does not run on the real machines the demonstrator is about.
+- **Cost:** the recorder sees what it was armed for and what the fault left behind, not a live session: no stepping, no inspecting a variable at a chosen moment. A fault that takes the whole system down before the daemon reads the record loses it (D-035's falsifier below).
+- **Revisit if:** a fault cannot be located from trace plus crash record alone (then log-only tracepoints: a trap word swapped for a recording TRAP that resumes); or a crash takes the daemon with it in more than one of five runs (then a record area that survives a warm restart).
+
+## D-036 — binary patches only for our own lost-source fixtures (scopes D-032)
+
+- **Date:** 2026-12-10
+- **Status:** active
+- **Decision:** D-032 stands for every program we did not build. The legacy proof of concept may patch a binary only if its SHA-256 is listed in `mac/legacy_poc/manifest.json` — programs built here on purpose, whose sources are kept outside this repository so the demonstrating agent really has only the binary — and only a **copy** of it; the original stays untouched. The patch tool refuses everything else.
+- **Evidence:** the second demonstrator in the planning article ("Was wäre das Mehr", applebridge/product-planning, 2026-12-08) asks for a fault located and fixed in a program without source; Pit chose our own lost-source program as the target (2026-12-10). D-032's reasons (per version, copyright, crash risk) do not apply to a program we built for the purpose and test in the emulator first.
+- **Why not the alternatives:** a real third-party program would prove more and also re-open every reason in D-032; locating without patching would leave the demonstrator's second half undone.
+- **Cost:** the proof is weaker than on a foreign program: the fault class is one we chose. The fixture's sources must stay out of the agent's reach for the demonstration to mean anything.
+- **Revisit if:** a foreign program's fault matters to someone and its owner agrees — then D-032 is revisited for that program, not widened in general.
+
+## D-037 — the host disassembles 68k code itself, in Python
+
+- **Date:** 2026-12-10
+- **Status:** active
+- **Decision:** The host gets a table-driven 68000/68020/68030 disassembler (`host/m68k_disasm.py`), stdlib only, naming A-line traps from `host/mon_traps.json`. capstone is used only as an optional oracle in tests, skipped when absent; cxmon's `d68` output on the fixtures is the golden reference.
+- **Evidence:** the crash report and the binary demonstrator need disassembly of code read from a guest that has no cxmon (the SE/30); host tools are stdlib Python (D-007, D-034). An earlier spike crashed the guest on hand-computed PC-relative displacements that an independent disassembler (capstone) then caught (`kCPTemplate` in `mac/src/main.c`).
+- **Why not the alternatives:** capstone as a hard dependency adds a compiled package to every host install (D-018); cxmon's disassembler exists only inside the debug emulator.
+- **Cost:** a disassembler of our own can be wrong where nobody looks; the golden tests cover what the fixtures and the daemon contain, not every instruction.
+- **Revisit if:** golden mismatches exceed one in 200 instructions, or the 020/030 coverage costs more to maintain than an optional capstone dependency.
