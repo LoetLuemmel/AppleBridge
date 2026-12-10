@@ -3275,3 +3275,21 @@ screen and the trace.
   (Show Clipboard, Close Window by name) and by resolution on mbp2013's Finder 7.6.1, which gave the SE/30's IDs.
 * **`mac_reboot` waits per guest:** `boot=<seconds>` on a row of `host/guests.conf` (30..1800). An MCP server started
   before the option existed rejects the whole table, so add it only after every session's MCP server has restarted.
+
+## 2026-12-10 — Two raw verbs in one buffer: "Invalid command format" right after a reboot
+
+Seen three times on the SE/30 within seconds of a reboot: the HELLO negotiated v2, a `STAT` timed out after 4 s, the
+resync waited its 0.4 s quiet window, saw nothing and called the link aligned, and the next `CORE` came back
+`STATUS:-1 Invalid command format` (daemon `err=1`, `lasterr=badreq`). The daemon, busy chain-launching ToolServer,
+had not read the `STAT` yet. Raw verbs travel without a terminator and the daemon takes one request per `recv`, so
+`STAT` and `CORE` arrived as one buffer, `STATCORE`: one unknown verb, one error reply for two requests, and the
+CORE caller got it.
+
+* **"Nothing arrived" was read as "nothing is coming".** The drain now waits up to `RESYNC_FIRST_BYTE` (8 s) for
+  the first byte of a late reply before anything new is sent; the quiet window and the 3 s budget start with that
+  byte. If none comes, the link is dropped and the daemon redials with a clean stream: a new request would merge
+  with the unread one.
+* **A silent HELLO is no longer resent;** the host keeps reading with the longer bound. A stale reply (somebody
+  else's frame) is still drained and the HELLO resent, as before.
+* Symptom to recognise: an "Invalid command format" for a verb the daemon knows, right after a command that timed
+  out with "nothing arrived after … link looks aligned" in the host log.

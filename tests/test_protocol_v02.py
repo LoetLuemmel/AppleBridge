@@ -408,11 +408,33 @@ def test_a_stale_pong_is_not_a_version_verdict():
     assert srv.connected is True
 
 
+class LateAnswer(SequencedDaemon):
+    """The answer to the ONE HELLO arrives after the first bounded read gave up."""
+    def __init__(self, frame, timeouts=1):
+        super().__init__([frame])
+        self.timeouts = timeouts
+
+    def recv(self, n):
+        if self.blocking and self.timeouts > 0:
+            self.timeouts -= 1
+            raise socket.timeout()
+        if not self.blocking and self.timeouts > 0:
+            raise BlockingIOError()
+        return super().recv(n)
+
+
 def test_silence_then_an_answer_is_the_answer():
-    srv = _server_with_sequence([TIMEOUT, _status_frame(0, V2_STDOUT)])
+    # Silence means "not yet", so the host keeps reading and sends nothing: a
+    # second HELLO would share the daemon's buffer with an unread first one and
+    # the daemon would see one malformed request (SE/30, 2026-12-10).
+    srv = host_server.AppleBridgeServer()
+    srv.client_socket = LateAnswer(_status_frame(0, V2_STDOUT))
+    srv.connected = True
     srv.negotiate_version()
     assert srv.peer_version == 2
     assert srv.connected is True
+    assert srv.client_socket.sent == b"HELLO:2:\n", "silence must not trigger a resend"
+    assert srv.desynced is None, "the late answer was read whole; the link is aligned"
 
 
 def test_two_stale_frames_drop_the_link_rather_than_guess():
