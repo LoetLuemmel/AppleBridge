@@ -1,0 +1,146 @@
+# cxmon d68 of FaultLab (mac/legacy_poc/bin/FaultLab.bin), captured 2026-12-10 in a mac_debug session on dev2019's disk copy.
+# Segment bases in that boot: CODE 1 code at $7AE0B2C, CODE 4 code at $7AE0E80 (resource + 4-byte near header).
+0000000007ae11c2: 4e56 ffe8         	link.w	a6,#$ffe8
+0000000007ae11c6: 2f07              	move.l	d7,-(a7)
+0000000007ae11c8: 486d fe76         	pea	($fffffe76,a5)
+0000000007ae11cc: a86e              	InitGraf
+0000000007ae11ce: a8fe              	InitFonts
+0000000007ae11d0: a912              	InitWindows
+0000000007ae11d2: a930              	InitMenus
+0000000007ae11d4: a9cc              	TEInit
+0000000007ae11d6: 42a7              	clr.l	-(a7)
+0000000007ae11d8: a97b              	InitDialogs
+0000000007ae11da: a850              	InitCursor
+0000000007ae11dc: 2f3c 0000 ffff    	move.l	#$0000ffff,-(a7)
+0000000007ae11e2: 201f              	move.l	(a7)+,d0
+0000000007ae11e4: a032              	FlushEvents
+0000000007ae11e6: 4eba fece         	jsr	($07ae10b6,pc)
+0000000007ae11ea: 486e fff8         	pea	($fffffff8,a6)
+0000000007ae11ee: 2f3c 003c 003c    	move.l	#$003c003c,-(a7)
+0000000007ae11f4: 2f3c 0140 01cc    	move.l	#$014001cc,-(a7)
+0000000007ae11fa: a8a7              	SetRect
+0000000007ae11fc: 42a7              	clr.l	-(a7)
+0000000007ae11fe: 42a7              	clr.l	-(a7)
+0000000007ae1200: 486e fff8         	pea	($fffffff8,a6)
+0000000007ae1204: 486d fff6         	pea	($fffffff6,a5)
+0000000007ae1208: 4878 0100         	pea	MonkeyLives
+0000000007ae120c: 4878 ffff         	pea	$ffffffffffffffff
+0000000007ae1210: 1f3c 0001         	move.b	#$01,-(a7)
+0000000007ae1214: 42a7              	clr.l	-(a7)
+0000000007ae1216: a913              	NewWindow
+0000000007ae1218: 2b5f fe7a         	move.l	(a7)+,($fffffe7a,a5)
+0000000007ae121c: 2f2d fe7a         	move.l	($fffffe7a,a5),-(a7)
+0000000007ae1220: a873              	SetPort
+0000000007ae1222: 6000 009c         	bra	$07ae12c0
+0000000007ae1226: 4227              	clr.b	-(a7)
+0000000007ae1228: 3f3c ffff         	move.w	#$ffff,-(a7)
+0000000007ae122c: 486e ffe8         	pea	($ffffffe8,a6)
+0000000007ae1230: 4878 0006         	pea	$00000006
+0000000007ae1234: 42a7              	clr.l	-(a7)
+0000000007ae1236: a860              	WaitNextEvent
+0000000007ae1238: 4a1f              	tst.b	(a7)+
+0000000007ae123a: 6700 0080         	beq	$07ae12bc
+0000000007ae123e: 302e ffe8         	move.w	($ffffffe8,a6),d0
+0000000007ae1242: 0c40 0008         	cmpi.w	#$0008,d0
+0000000007ae1246: 6278              	bhi.s	$07ae12c0
+0000000007ae1248: 43fa 008c         	lea	($07ae12d6,pc),a1
+0000000007ae124c: d040              	add.w	d0,d0
+0000000007ae124e: d2f1 0000         	adda.w	($00000000,a1,d0.w),a1
+0000000007ae1252: 4ed1              	jmp	(a1)
+0000000007ae1254: 486e ffe8         	pea	($ffffffe8,a6)
+0000000007ae1258: 4eba feb0         	jsr	($07ae110a,pc)
+0000000007ae125c: 588f              	addq.l	#4,a7
+0000000007ae125e: 6060              	bra.s	$07ae12c0
+0000000007ae1260: 7eff              	moveq	#$ffffffff,d7
+0000000007ae1262: ce2e ffed         	and.b	($ffffffed,a6),d7
+0000000007ae1266: 082e 0000 fff6    	btst	#$00,($fffffff6,a6)
+0000000007ae126c: 6712              	beq.s	$07ae1280
+0000000007ae126e: 42a7              	clr.l	-(a7)
+0000000007ae1270: 1007              	move.b	d7,d0
+0000000007ae1272: 4880              	ext.w	d0
+0000000007ae1274: 3f00              	move.w	d0,-(a7)
+0000000007ae1276: a93e              	MenuKey
+0000000007ae1278: 4eba fde0         	jsr	($07ae105a,pc)
+0000000007ae127c: 588f              	addq.l	#4,a7
+0000000007ae127e: 6040              	bra.s	$07ae12c0
+0000000007ae1280: 1f07              	move.b	d7,-(a7)
+0000000007ae1282: 4eba fcbc         	jsr	($07ae0f40,pc)
+0000000007ae1286: 548f              	addq.l	#2,a7
+0000000007ae1288: 6036              	bra.s	$07ae12c0
+0000000007ae128a: 2f2e ffea         	move.l	($ffffffea,a6),-(a7)
+0000000007ae128e: a922              	BeginUpDate
+0000000007ae1290: 202e ffea         	move.l	($ffffffea,a6),d0
+0000000007ae1294: b0ad fe7a         	cmp.l	($fffffe7a,a5),d0
+0000000007ae1298: 661a              	bne.s	$07ae12b4
+0000000007ae129a: 2f2d fe7a         	move.l	($fffffe7a,a5),-(a7)
+0000000007ae129e: a873              	SetPort
+0000000007ae12a0: 206d fe7a         	movea.l	($fffffe7a,a5),a0
+0000000007ae12a4: 4868 0010         	pea	($0010,a0)
+0000000007ae12a8: a8a3              	EraseRect
+0000000007ae12aa: 2f2d fe7a         	move.l	($fffffe7a,a5),-(a7)
+0000000007ae12ae: 4eba fbfc         	jsr	($07ae0eac,pc)
+0000000007ae12b2: 588f              	addq.l	#4,a7
+0000000007ae12b4: 2f2e ffea         	move.l	($ffffffea,a6),-(a7)
+0000000007ae12b8: a923              	EndUpDate
+0000000007ae12ba: 6004              	bra.s	$07ae12c0
+0000000007ae12bc: 4eba fce4         	jsr	($07ae0fa2,pc)
+0000000007ae12c0: 4a2d fe7e         	tst.b	($fffffe7e,a5)
+0000000007ae12c4: 6700 ff60         	beq	$07ae1226
+0000000007ae12c8: 2f2d fe7a         	move.l	($fffffe7a,a5),-(a7)
+0000000007ae12cc: a914              	DisposeWindow
+0000000007ae12ce: 7000              	moveq	#$00,d0
+0000000007ae12d0: 2e1f              	move.l	(a7)+,d7
+0000000007ae12d2: 4e5e              	unlk	a6
+0000000007ae12d4: 4e75              	rts
+0000000007ae12d6: ffea              	?
+0000000007ae105a: 4e56 ff00         	link.w	a6,#$ff00
+0000000007ae105e: 48e7 0300         	movem.l	d6-d7,-(a7)
+0000000007ae1062: 2e2e 0008         	move.l	($0008,a6),d7
+0000000007ae1066: 7010              	moveq	#$10,d0
+0000000007ae1068: e0a7              	asr.l	d0,d7
+0000000007ae106a: 3c2e 000a         	move.w	($000a,a6),d6
+0000000007ae106e: 0c47 0080         	cmpi.w	#$0080,d7
+0000000007ae1072: 6624              	bne.s	$07ae1098
+0000000007ae1074: 0c46 0001         	cmpi.w	#$0001,d6
+0000000007ae1078: 6606              	bne.s	$07ae1080
+0000000007ae107a: 4eba ff36         	jsr	($07ae0fb2,pc)
+0000000007ae107e: 602a              	bra.s	$07ae10aa
+0000000007ae1080: 2f2d fe8a         	move.l	($fffffe8a,a5),-(a7)
+0000000007ae1084: 3f06              	move.w	d6,-(a7)
+0000000007ae1086: 486e ff00         	pea	($ffffff00,a6)
+0000000007ae108a: a946              	GetMenuItemText
+0000000007ae108c: 4267              	clr.w	-(a7)
+0000000007ae108e: 486e ff00         	pea	($ffffff00,a6)
+0000000007ae1092: a9b6              	OpenDeskAcc
+0000000007ae1094: 548f              	addq.l	#2,a7
+0000000007ae1096: 6012              	bra.s	$07ae10aa
+0000000007ae1098: 0c47 0081         	cmpi.w	#$0081,d7
+0000000007ae109c: 660c              	bne.s	$07ae10aa
+0000000007ae109e: 0c46 0001         	cmpi.w	#$0001,d6
+0000000007ae10a2: 6606              	bne.s	$07ae10aa
+0000000007ae10a4: 1b7c 0001 fe7e    	move.b	#$01,($fffffe7e,a5)
+0000000007ae10aa: 4267              	clr.w	-(a7)
+0000000007ae10ac: a938              	HiliteMenu
+0000000007ae10ae: 4cdf 00c0         	movem.l	(a7)+,d6-d7
+0000000007ae10b2: 4e5e              	unlk	a6
+0000000007ae10b4: 4e75              	rts
+0000000007ae10b6: 42a7              	clr.l	-(a7)
+0000000007ae0b34: 4278 0a4a         	clr.w	FPState
+0000000007ae0b38: 9dce              	suba.l	a6,a6
+0000000007ae0b3a: 4eba 0034         	jsr	($07ae0b70,pc)
+0000000007ae0b3e: 4eba 0024         	jsr	($07ae0b64,pc)
+0000000007ae0b42: 4267              	clr.w	-(a7)
+0000000007ae0b44: 4879 0000 ffff    	pea	$0000ffff
+0000000007ae0b4a: 486f 0004         	pea	($0004,a7)
+0000000007ae0b4e: 4857              	pea	(a7)
+0000000007ae0b50: 4878 0001         	pea	$00000001
+0000000007ae0b54: 223a ffd6         	move.l	($07ae0b2c,pc),d1
+0000000007ae0b58: 4eb5 1000         	jsr	($00000000,a5,d1.w)
+0000000007ae0b5c: 206d 006c         	movea.l	($006c,a5),a0
+0000000007ae0b60: 4e90              	jsr	(a0)
+0000000007ae0b62: a9f4              	ExitToShell
+0000000007ae0b64: 223a ffca         	move.l	($07ae0b30,pc),d1
+0000000007ae0b68: 6704              	beq.s	$07ae0b6e
+0000000007ae0b6a: 4eb5 1000         	jsr	($00000000,a5,d1.w)
+0000000007ae0b6e: 4e75              	rts
+0000000007ae0b70: 598f              	subq.l	#4,a7

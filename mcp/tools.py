@@ -1340,6 +1340,30 @@ connected means the shutdown was cancelled (a program refused to quit).""",
         }, "required": []}
     },
     {
+        "name": "mac_mem_read",
+        "description": """Read the classic Mac's memory, read-only (daemon 0.8d78, legacy PoC P1, docs/LEGACY_POC.md).
+
+For code and data that are in no file: a jump table after its segments loaded, a
+stack, a handle's block, the ROM. `address` is a number, a hex string ("$904",
+"0x1A2B00") or a low-memory global by name - CurrentA5, CurApName, MemTop,
+ROMBase, BufPtr, ApplZone, SysZone, TheZone, Ticks, CurStackBase, ExpandMem -
+which reads the global itself (deref=true reads where it points). Up to 16 KB
+per call (4 KB per bridge round trip). disassemble=true adds 68k disassembly
+(host/m68k_disasm.py) with the read address as base.
+
+Only RAM (Gestalt's RAM size; MemTop is not the top of RAM under System 7) and the ROM are read; any other address is refused by the
+daemon before it is touched - on a real 68030 a read of an empty slot is a bus
+error. A 24-bit master pointer (high byte = flags) must be stripped first:
+strip24=true does that. Nothing is written and nothing stops the machine (D-035).""",
+        "inputSchema": {"type": "object", "properties": {
+            "address": {"description": "Number, hex string ($/0x) or a low-memory global's name.", "type": ["integer", "string"]},
+            "length": {"type": "integer", "description": "Bytes to read, 1..16384. Default 64."},
+            "deref": {"type": "boolean", "description": "Read the 4-byte pointer at `address` and then read where it points. Default false."},
+            "strip24": {"type": "boolean", "description": "Mask the address (after deref) to 24 bits. Default false."},
+            "disassemble": {"type": "boolean", "description": "Add 68k disassembly of the bytes. Default false."}
+        }, "required": ["address"]}
+    },
+    {
         "name": "mac_set_clock",
         "description": """Set the classic Mac's clock to this host's time (daemon 0.8d75).
 
@@ -4711,6 +4735,86 @@ def mac_shutdown(wait_seconds: float = 60.0) -> Dict[str, Any]:
             "next": "mac_screenshot to see what holds it"}
 
 
+_MEMREAD_BUILD = (0, 8, 78)
+_LOWMEM = {"currenta5": 0x904, "curapname": 0x910, "memtop": 0x108, "rombase": 0x2AE, "bufptr": 0x10C,
+           "applzone": 0x2AA, "syszone": 0x2A6, "thezone": 0x118, "ticks": 0x16A, "curstackbase": 0x908,
+           "expandmem": 0x2B6}
+
+
+def _mem_address(a) -> int:
+    if isinstance(a, int):
+        return a
+    t = str(a).strip()
+    if t.lower() in _LOWMEM:
+        return _LOWMEM[t.lower()]
+    if t.startswith("$"):
+        return int(t[1:], 16)
+    return int(t, 0) if t.lower().startswith("0x") else int(t, 16)
+
+
+def _memread(conn, addr: int, n: int):
+    """one MEMREAD round trip -> (header dict, bytes) or raises RuntimeError with the daemon's reason"""
+    status, stdout, stderr = conn.send_command("MEMREAD:%X:%X" % (addr, n), timeout=20.0)
+    if status != 0:
+        raise RuntimeError(stderr.strip() or f"MEMREAD answered {status}")
+    lines = (stdout or "").replace("\r", "\n").split("\n")
+    head = dict(kv.split("=", 1) for kv in lines[0].split(";") if "=" in kv) if lines else {}
+    if "addr" not in head or len(lines) < 2:
+        raise RuntimeError(f"no MEMREAD reply (a daemon without the verb hands it to ToolServer): {stdout[:80]!r}")
+    data = bytes.fromhex(lines[1].strip())
+    if len(data) != n:
+        raise RuntimeError(f"asked {n} bytes, got {len(data)}")
+    return head, data
+
+
+def mac_mem_read(address, length: int = 64, deref: bool = False, strip24: bool = False,
+                 disassemble: bool = False) -> Dict[str, Any]:
+    """Read guest RAM/ROM over MEMREAD (0.8d78)."""
+    try:
+        conn = get_connection()
+        if not conn.is_connected():
+            return {"success": False, "error": "Mac not connected"}
+        build = _daemon_build()
+        if _version_key(build) < _MEMREAD_BUILD:
+            return {"success": False, "build": build,
+                    "error": f"MEMREAD needs daemon 0.8d78; this one is {build or 'unknown'} (mac_update_daemon)."}
+        if not _host_has("memread"):
+            return {"success": False, "build": build, "error": f"MEMREAD: {_OLD_HOST}"}
+        try:
+            addr = _mem_address(address)
+        except ValueError:
+            return {"success": False, "error": f"not an address or a known low-memory global: {address!r}",
+                    "globals": sorted(_LOWMEM)}
+        n = int(length or 64)
+        if not 1 <= n <= 16384:
+            return {"success": False, "error": "length must be 1..16384"}
+        result: Dict[str, Any] = {"success": True, "requested": address}
+        if deref:
+            _, p = _memread(conn, addr, 4)
+            result["pointer_at"] = "$%X" % addr
+            addr = int.from_bytes(p, "big")
+        if strip24:
+            addr &= 0x00FFFFFF
+        out, head, a = b"", {}, addr
+        while len(out) < n:
+            k = min(4096, n - len(out))
+            head, chunk = _memread(conn, a, k)
+            out += chunk
+            a += k
+        result.update({"address": "$%X" % addr, "length": len(out), "hex": out.hex(),
+                       "mmu": head.get("mmu"), "ramtop": "$" + head.get("ramtop", "?"), "rom": head.get("rom")})
+        if len(out) <= 64:
+            result["ascii"] = "".join(chr(c) if 32 <= c < 127 else "." for c in out)
+        if disassemble:
+            import m68k_disasm
+            result["disassembly"] = [repr(i) for i in m68k_disasm.disassemble(out, addr)]
+        return result
+    except RuntimeError as e:
+        return {"success": False, "error": str(e)}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
 MAC_EPOCH_OFFSET = 2082844800          # seconds from 1904-01-01 to 1970-01-01
 _CLOCK_BUILD = (0, 8, 75)
 
@@ -5007,6 +5111,7 @@ TOOL_HANDLERS = {
     "mac_verbose_log": mac_verbose_log,
     "mac_reboot": mac_reboot,
     "mac_set_clock": mac_set_clock,
+    "mac_mem_read": mac_mem_read,
     "mac_shutdown": mac_shutdown,
     "mac_update_daemon": mac_update_daemon,
     "mac_generate_compilable": mac_generate_compilable,

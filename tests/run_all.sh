@@ -23,7 +23,7 @@ files=(test_macbinary.py test_screenshot_decode.py test_screenshot_v2.py test_en
        test_command_timeout.py test_decider_coverage.py
        test_build_file_list.py test_make_test_guest.py test_write_file.py
        test_build_verification.py test_session_brief.py test_notes.py test_notes_field.py test_dlgpatch_contract.py test_rsrc_extract.py test_kit_icon.py test_ledger_diff.py test_counter_probe_contract.py test_notes_remote.py
-       test_update_check.py test_pict_encode.py test_mpw_diagnostics.py test_lint_arm.py test_bench_score.py test_guests.py test_mcp_guest_param.py test_server_log_scope.py test_mon_session.py test_c2_watch.py test_testbed_grade.py test_aete_tools.py test_pict_decode.py test_clipboard_types.py test_set_clock.py test_listdir_console_columns.py test_ae_call.py test_aete_graph.py test_osax_gen.py test_app_analyzer.py)
+       test_update_check.py test_pict_encode.py test_mpw_diagnostics.py test_lint_arm.py test_bench_score.py test_guests.py test_mcp_guest_param.py test_server_log_scope.py test_mon_session.py test_c2_watch.py test_testbed_grade.py test_aete_tools.py test_pict_decode.py test_clipboard_types.py test_set_clock.py test_listdir_console_columns.py test_ae_call.py test_aete_graph.py test_osax_gen.py test_app_analyzer.py test_m68k_disasm.py test_mem_read.py)
 
 # test_host_ip_config.py was written with the R1/R2 repair and never added
 # here, so CI ran none of its 23 ratchets — including "no host-address literal

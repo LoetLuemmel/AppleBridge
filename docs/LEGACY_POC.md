@@ -84,7 +84,7 @@ and copies the record to `Preferences:AppleBridge Crashes:`.
 
 | Verb | Answer |
 |---|---|
-| `MEMREAD:<addr>:<len>` | hex of up to 4096 bytes of RAM (below `MemTop`) or ROM; I/O space refused; off unless enabled in the prefs |
+| `MEMREAD:<addr>:<len>` | hex of up to 4096 bytes of RAM (up to Gestalt's RAM size: `MemTop` is not the top of RAM under System 7) or ROM; anything else refused before it is touched. No prefs switch: whoever reaches the bridge can already run any ToolServer command, so a read-only view adds no exposure |
 | `CORE` | presence, version, mask, counters, flags |
 | `CORE ARM <mask>` / `CORE DISARM` | set or clear patch bits |
 | `TRACE READ <from> <max>` | records after a sequence number |

@@ -14,7 +14,7 @@ That makes it two things at once:
 - **A low-level remote-control plane for classic Mac OS.** No AI required: the bridge is a
   host server and a guest daemon speaking a plain TCP (or serial) protocol, and anything — a
   script, a CI job, `nc` on a command line — can control, monitor and manage System 7 with it.
-- **A full AI development environment.** 47 MCP tools expose the whole surface to Claude Code
+- **A full AI development environment.** 48 MCP tools expose the whole surface to Claude Code
   out of the box, but you can throw whatever model you want at the problem — frontier models
   already know MPW, THINK C and Inside Macintosh — so software can be written, compiled,
   linked, run and debugged on the Mac in natural language.
@@ -71,7 +71,7 @@ But back to MPW. It's syntax is based on Unix like commands and here the three S
 In total over 6 months of time I established AppleBridge in a bootstrap way. AppleBridge did some heritage from [ClaudeBridge](https://td5.390er.de/claudebridge/) .
 You can already see the REZ part in it and here the programming did really start.
 
-Step-by-step I established 47 MCP tools, that allow Claude Code to access the Macintosh System and almost all toggles of MPW, Think C or even Microsoft FoxPro and yes, you name it!\
+Step-by-step I established 48 MCP tools, that allow Claude Code to access the Macintosh System and almost all toggles of MPW, Think C or even Microsoft FoxPro and yes, you name it!\
 You can become creative yourself and build your own Macintosh software dream. Boundless, if there wouldn't be system limits like memsize or CPU speed.
 
 What doesn't work? - Initially I planned implementing a browser with TLS support, simply looking at modern https:// web pages.\
@@ -150,7 +150,7 @@ sequenceDiagram
 
 ### The four layers
 
-1. **MCP** — Claude Code ↔ `mcp/server.py` over stdio. **Optional**: it adds the 47 tools
+1. **MCP** — Claude Code ↔ `mcp/server.py` over stdio. **Optional**: it adds the 48 tools
    and natural language, and nothing below it depends on it.
 2. **Control** — `mcp/server.py` (or any socket client) ↔ `host_server.py` on `localhost:9001`.
 3. **Bridge** — the guest daemon ↔ `host_server.py` on `:9000`. **The daemon dials OUT**, so
@@ -437,7 +437,7 @@ printf 'LISTDIR:<volume>:AppleBridge:\n\n' | nc localhost 9001
 `<volume>` is your guest's own boot volume — `DISKINFO` above prints it, which is why
 it comes first. It is not the same on two machines.
 
-What MCP adds is the **47 tools** below, and natural language on top of them.
+What MCP adds is the **48 tools** below, and natural language on top of them.
 
 **There is nothing to configure.** `.mcp.json` is committed at the root of this
 repository, Claude Code reads it when it starts in the project directory, and it
@@ -513,7 +513,7 @@ AppleBridge.”** The `mac_status` response should show `host_server_running`,
 
 ## Available MCP Tools
 
-**47 tools**, in two groups. The split matters more than the list: the *command*
+**48 tools**, in two groups. The split matters more than the list: the *command*
 tier needs MPW/ToolServer on the guest, everything else does not — so a guest
 with no compiler is still fully driveable.
 
@@ -526,6 +526,7 @@ with no compiler is still fully driveable.
 | **Network discovery** | `mac_appletalk_browse` |
 | **Toolbox reference** (no guest needed) | `mac_toolbox_lookup`, `mac_toolbox_search` — THINK C 7 headers, THINK Reference and Inside Macintosh through the Mac68k Reference API |
 | **Debug** (experimental; local x86_64 host, debug emulator build) | `mac_debug` — break in, break points (by address or trap name), registers, memory and 68K disassembly through cxmon inside Basilisk II, on a clone of the guest's disk — setup in [docs/MAC_DEBUG.md](docs/MAC_DEBUG.md) |
+| **68k layer** (any guest, real hardware included; daemon 0.8d78) | `mac_mem_read` — read-only RAM/ROM by address or low-memory global, with 68K disassembly on the host; the inspection half of the legacy-engineering layer in [docs/LEGACY_POC.md](docs/LEGACY_POC.md) |
 | **Lifecycle & liveness** | `mac_status`, `bridge_doctor`, `mac_verbose_log`, `mac_reboot`, `mac_shutdown`, `mac_set_clock`, `mac_restart_toolserver`, `mac_update_daemon`, `run_applescript` |
 
 `mac_screenshot` reads the **emulated framebuffer** through the daemon, not the
@@ -554,7 +555,7 @@ AppleBridge/
 │   └── Makefile.68k              # MPW makefile
 ├── mcp/                          # Python MCP server (the MCP entry point)
 │   ├── server.py                 # `python -m mcp.server` (see .mcp.json)
-│   ├── tools.py                  # the 47 MCP tools
+│   ├── tools.py                  # the 48 MCP tools
 │   └── mac_connection.py         # talks to host_server.py on :9001
 ├── host/                         # Host server + utilities
 │   ├── host_server.py            # the bridge: :9000 daemon socket + :9001 control
@@ -594,7 +595,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d77 ("file parameters by path") — the version the
+**Current daemon:** 0.8d78 ("memory read for the 68k layer") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect
@@ -609,7 +610,7 @@ daemon itself reports, from `mac/vers.r`.
   Switch it off with `APPLEBRIDGE_UPDATE_CHECK=0` in `host/local.env`
 - Apple Events command execution (ToolServer returns output; MPW Shell does not)
 - Remote compilation and linking
-- 47 MCP tools for Claude Code — optional, on top of the control port
+- 48 MCP tools for Claude Code — optional, on top of the control port
 - Encoding conversion (UTF-8/LF ↔ MacRoman/CR)
 - Screenshot capture: the emulated framebuffer, decoded to PNG on the host
 - Host server auto-start via launchd
