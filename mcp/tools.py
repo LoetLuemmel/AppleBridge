@@ -35,6 +35,7 @@ import aedesc  # noqa: E402  (AEDESC: event parameters as descriptor trees, obje
 import aete  # noqa: E402  (an application's 'aete': its Apple Event vocabulary as data)
 import aete_registry  # noqa: E402  (which programs on a guest are scriptable; ranged resource reads)
 import aete_tools  # noqa: E402  (the registry as questions; a program's events as generated tools)
+import aete_graph  # noqa: E402  (the knowledge graph across programs: concept, path, handoffs)
 import c89_lint  # noqa: E402  (name the C99 habits MPW's 1994 compiler rejects)
 import fb_export  # noqa: E402  (host-side framebuffer capture from a local Basilisk)
 import guest_remote  # noqa: E402  (the same tools on a guest's own machine, over SSH)
@@ -1040,15 +1041,23 @@ Reads the cache mac_app_catalog and `host/tools/aete_dbf.py collect` keep in
   object_model      one `program`'s classes: properties (settable?), elements and by which key forms
   shared_classes    programs declaring the class `term` (code or name) - the join across programs
   script_doors      programs taking a script as text (Do Script misc/dosc and the like)
-A program is named by creator code, path, or part of its name. Next step for one
-program: mac_app_enable turns its events into tools of their own.""",
+The knowledge graph across programs (docs/AETE_KNOWLEDGE_GRAPH.md):
+  concept           one class across programs by code - its local names (FileMaker's "layout" is
+                    everyone's 'ctbl' table), what it contains, where it sits, how each program reaches it
+  path              in `program`, application -> the class `term`, as a JSON object reference ready
+                    for mac_ae_call (FileMaker cell: document > database > layout > cell)
+  handoffs          what `program` can hand to the program `term`: (A's event returns T, B's event takes
+                    T), readers into writers first, each marked declared / one side open / open
+A program is named by creator code, path, or part of its name. A running program's own
+vocabulary (Get AETE, kept by mac_ae_call) replaces its file's. Next step: mac_ae_call.""",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "question": {"type": "string", "enum": ["programs", "who_understands", "object_model",
-                                                        "shared_classes", "script_doors"]},
-                "term": {"type": "string", "description": "Event/class code or name, or a name filter for `programs`."},
-                "program": {"type": "string", "description": "For object_model: creator code, path or part of the name."}
+                                                        "shared_classes", "script_doors", "concept", "path",
+                                                        "handoffs"]},
+                "term": {"type": "string", "description": "Event/class code or name, a name filter for `programs`, the target class for `path`, the receiving program for `handoffs`."},
+                "program": {"type": "string", "description": "For object_model and path: the program; for handoffs: the sending one. Creator code, path or part of the name."}
             },
             "required": ["question"]
         }
@@ -3182,7 +3191,7 @@ def mac_aete_query(question: str, term: Optional[str] = None,
     if not progs:
         return {"success": False, "error": f"no terminology cache for port {current_port()}: run mac_app_catalog, "
                                            "then host/tools/aete_dbf.py collect"}
-    need_term = {"who_understands", "shared_classes"}
+    need_term = {"who_understands", "shared_classes", "concept", "path", "handoffs"}
     if question in need_term and not term:
         return {"success": False, "error": f"{question} needs `term`"}
     if question == "programs":
@@ -3193,6 +3202,24 @@ def mac_aete_query(question: str, term: Optional[str] = None,
         rows = aete_tools.shared_classes(progs, term)
     elif question == "script_doors":
         rows = aete_tools.script_doors(progs)
+    elif question == "concept":
+        rows = aete_graph.concept(progs, term)
+    elif question in ("path", "handoffs"):
+        if not program:
+            return {"success": False, "error": f"{question} needs `program`"}
+        try:
+            if question == "handoffs":
+                return {"success": True, "question": question, **aete_graph.handoffs(progs, program, term)}
+            prog, found = aete_tools.pick(progs, program)
+            if prog is None:
+                return {"success": False, "error": f"{len(found)} programs match {program!r}",
+                        "candidates": [f"{p['name']} ({p['creator']})" for p in found[:20]]}
+            return {"success": True, "question": question, "program": prog["name"], "creator": prog["creator"],
+                    "target": term, **aete_graph.path(prog, term),
+                    "next": "mac_ae_call with this reference as `direct`; replace <name>/<id> placeholders, "
+                            "change index 1 where another element is meant"}
+        except ValueError as e:
+            return {"success": False, "error": str(e)}
     elif question == "object_model":
         prog, found = aete_tools.pick(progs, program or term or "")
         if prog is None:
@@ -3263,6 +3290,10 @@ def _live_program(creator: str, name: Optional[str], refresh: bool = False):
     prog = {"path": None, "name": name or live[creator.ljust(4)], "creator": creator.ljust(4), "type": "APPL",
             "model": {**m, "align": False}}
     _LIVE_MODELS[key] = prog
+    try:                                              # every registry question (and the graph) sees it from now on
+        aete_tools.save_live(current_port(), prog["creator"], prog["name"], prog["model"])
+    except OSError:
+        pass
     return prog, ""
 
 
@@ -3281,6 +3312,8 @@ def mac_ae_call(program: str, event: str, args: Optional[Dict[str, Any]] = None,
                                            "or path", "candidates": [f"{p['name']} ({p['creator']})"
                                                                      for p in found[:20]]}
     vocabulary, live_why = "registry (the file's aete)", None
+    if prog is not None and prog.get("live"):
+        vocabulary = f"live Get AETE from the running program (kept {prog['live']})"
     if prog is None or live == "always":
         crt = prog["creator"] if prog else (program if len(program) <= 4 else None)
         lp, live_why = _live_program(crt, prog and prog["name"]) if crt and live != "never" else (None, None)

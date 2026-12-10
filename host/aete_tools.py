@@ -20,6 +20,7 @@ Object references are JSON, resolved against the program's own vocabulary (names
 or a string, which is taken as aedesc notation as it stands. Pure: no network, no guest.
 """
 import json
+import time
 import os
 import re
 
@@ -56,7 +57,46 @@ def load(port, term=TERM):
         entry = (files.get(path) or {}).get("entry") or {}
         out.append({"path": path, "name": path.split(":")[-1], "creator": entry.get("creator") or d.get("creator"),
                     "type": entry.get("type"), "model": model})
-    return out
+    return _with_live(out, port, term)
+
+
+def live_path(port, term=TERM):
+    return os.path.join(term, f"live-{port}.json")
+
+
+def save_live(port, creator, name, model, term=TERM):
+    """Keep what a RUNNING program answered to Get AETE (mac_ae_call): the Finder's file declares 13 events and no
+    classes, the running Finder 34 and 31 - and every registry question should see the larger one."""
+    p = live_path(port, term)
+    try:
+        rows = json.load(open(p))
+    except (OSError, ValueError):
+        rows = {}
+    rows[creator] = {"name": name, "model": model, "fetched": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    os.makedirs(term, exist_ok=True)
+    with open(p + ".tmp", "w") as fh:
+        json.dump(rows, fh)
+    os.replace(p + ".tmp", p)
+
+
+def _with_live(programs, port, term):
+    """Programs whose creator has a live vocabulary carry it instead of the file's, marked `live`; a running
+    program the catalog never saw is added under `live:<creator>`."""
+    try:
+        rows = json.load(open(live_path(port, term)))
+    except (OSError, ValueError):
+        return programs
+    seen = set()
+    for p in programs:
+        row = rows.get(p["creator"])
+        if row:
+            p["model"], p["live"] = row["model"], row["fetched"]
+            seen.add(p["creator"])
+    for crt, row in rows.items():
+        if crt not in seen:
+            programs.append({"path": f"live:{crt}", "name": row["name"], "creator": crt, "type": "APPL",
+                             "model": row["model"], "live": row["fetched"]})
+    return programs
 
 
 def _local_first(paths):
