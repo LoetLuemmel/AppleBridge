@@ -1,0 +1,34 @@
+{
+ "note": "D-036: any program may be patched, only ever as a copy; every patch is recorded under 'patches' (original sha256, patch, result sha256, guest, date). 'fixtures' are the demonstration programs, their sources kept outside this repository. The pin is sha256_rsrc_fork (the code lives in CODE resources); the MacBinary hash changes with the header's dates.",
+ "fixtures": {
+  "LostSqrt": {
+   "file": "bin/LostSqrt.bin",
+   "format": "MacBinary",
+   "type": "APPL",
+   "creator": "????",
+   "built_with": "THINK C 7, MacTraps + ANSI, on mbp2013",
+   "sha256_macbinary": "4395935331632bbbe7c880f8b4fd5c8754791594b2c1e11bd4ac7c19506e99e4",
+   "bytes": 26880,
+   "fault": "sqrt called without its prototype: the library stores its double through a hidden result pointer the call never pushed",
+   "observed_mbp2013": "2026-12-10: the emulator process dies at launch (host SIGSEGV in op_30_0_ff, MOVE.W) - the wild write leaves guest RAM",
+   "data_fork_bytes": 0,
+   "rsrc_fork_bytes": 26642,
+   "sha256_rsrc_fork": "ba2d7903bc436505cdd7091fe71ed2009851865853ba460a75bb3964b67541da"
+  },
+  "FaultLab": {
+   "file": "bin/FaultLab.bin",
+   "format": "MacBinary",
+   "type": "APPL",
+   "creator": "????",
+   "built_with": "THINK C 7, MacTraps + ANSI, on mbp2013",
+   "sha256_macbinary": "67b7ad3e317c5dfbaafd8702bef5c4c938307f4b43d1db7713a8763be886d318",
+   "bytes": 2816,
+   "fault": "keys 1 zero divide, 2 illegal instruction, 3 odd jump address, 4 bus error (real hardware only), 5 overrun into a function pointer",
+   "observed_mbp2013": "2026-12-10: keys 1, 2, 3 and 5 each end the program silently - no alert, no error code; the daemon keeps answering; a harmless key leaves it running",
+   "data_fork_bytes": 0,
+   "rsrc_fork_bytes": 2632,
+   "sha256_rsrc_fork": "5ac20d14a476a35d73fd29f59990d0380336924bcf15c9db5fde6db86f566678"
+  }
+ },
+ "patches": []
+}
