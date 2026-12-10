@@ -3411,6 +3411,21 @@ def _daemon_build() -> str:
     return raw.split("build=")[-1].split(";")[0] if "build=" in raw else ""
 
 
+def _host_has(feature: str) -> bool:
+    """Does the host server serving this guest route `feature` (MACSTATUS hostfeat=)? A daemon can be newer than
+    its host server - the Duo on 0.8d75 behind an old agent answered SETCLOCK with an empty STATUS:0 (2026-12-10)."""
+    raw = mac_status().get("raw") or ""
+    for part in raw.split(";"):
+        if part.startswith("hostfeat="):
+            return feature in part[len("hostfeat="):].split(",")
+    return False
+
+
+_OLD_HOST = ("the host server serving this guest is older than this feature and would hand the verb to ToolServer "
+             "(or, for CLIPSET, decode it as text): restart its agent - host/deploy_host.sh, or "
+             "launchctl kickstart -k gui/$UID/de.390er.applebridge-host[-<guest>]")
+
+
 def _clip_type(scrap_type: Optional[str]) -> str:
     t = (scrap_type or "TEXT")
     if len(t) > 4:
@@ -3424,6 +3439,8 @@ def _clip_needs_new_daemon(what: str) -> Optional[Dict[str, Any]]:
         return {"success": False, "build": build,
                 "error": f"{what} needs daemon 0.8d74; this one is {build or 'unknown'} (mac_update_daemon). An older "
                          "daemon would answer it wrongly in silence, so it is not sent."}
+    if not _host_has("cliptype"):
+        return {"success": False, "build": build, "error": f"{what}: {_OLD_HOST}"}
     return None
 
 
@@ -3437,7 +3454,7 @@ def mac_clipboard_get(type: Optional[str] = None, host_path: Optional[str] = Non
         conn = get_connection()
         if not conn.is_connected():
             return {"success": False, "error": "Mac not connected"}
-        exact = _version_key(_daemon_build()) >= _CLIP_TYPED
+        exact = _version_key(_daemon_build()) >= _CLIP_TYPED and _host_has("cliptype")
         if st == "TEXT" and not host_path and not exact:
             # an old daemon: the plain reply, whose trailing line ends the reply parser strips
             status, stdout, stderr = conn.send_command("CLIPGET", timeout=30.0)
@@ -4294,6 +4311,8 @@ def mac_set_clock(read_only: bool = False, seconds: Optional[int] = None) -> Dic
             # an older daemon hands SETCLOCK to ToolServer, which answers STATUS:0 with nothing
             return {"success": False, "build": build,
                     "error": f"SETCLOCK needs daemon 0.8d75; this one is {build or 'unknown'} (mac_update_daemon)."}
+        if not _host_has("setclock"):
+            return {"success": False, "build": build, "error": f"SETCLOCK: {_OLD_HOST}"}
         if seconds is not None and not 0 <= int(seconds) <= 0xFFFFFFFF:
             return {"success": False, "error": "seconds must lie in 0 .. 4294967295 (1904 .. 2040-02-06)"}
         target = None if read_only else (int(seconds) if seconds is not None else _mac_now())

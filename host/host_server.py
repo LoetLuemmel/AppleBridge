@@ -383,6 +383,9 @@ def _read_bytes(path):
         return b""
 
 
+# Capabilities a client must not assume from the daemon build alone (MACSTATUS hostfeat=).
+HOST_FEATURES = ("cliptype", "setclock")
+
 ROUTED_VERBS = ("PING", "STATUS-via-mac_status", "DISKINFO", "LISTDIR", "MONITOR",
                 "HOSTSHOT", "HOSTKEY:", "KEYSTAT",
                 "PROCLIST", "SCREENSHOT", "NBPLOOK", "AFPMOUNT", "AFPUNMOUNT",
@@ -2579,6 +2582,12 @@ def run_control_server(server):
                             # long-running work has been orphaned.
                             f"link_epoch={server.link_epoch}",
                             f"link_generation={server.link_generation}",
+                            # The verbs THIS host server routes that an older one would hand to ToolServer.
+                            # A daemon can be newer than the host server serving it (an update restarts the
+                            # guest, not its agent): the Duo on 0.8d75 behind an old agent answered SETCLOCK
+                            # with an empty STATUS:0 (2026-12-10), and an old CLIPSET route would decode
+                            # CLIPSET:PICT:<b64> as text. Clients check this list as well as the daemon build.
+                            f"hostfeat={','.join(HOST_FEATURES)}",
                         ]
                         daemon_ok = 0
                         if server.connected:

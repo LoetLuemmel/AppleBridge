@@ -26,15 +26,15 @@ import host_server  # noqa: E402
 
 
 class Guest:
-    def __init__(self, build="0.8d75", clock=3_000_000_000, sticks=True):
-        self.build, self.clock, self.sticks, self.sent = build, clock, sticks, []
+    def __init__(self, build="0.8d75", clock=3_000_000_000, sticks=True, hostfeat="cliptype,setclock"):
+        self.build, self.clock, self.sticks, self.sent, self.hostfeat = build, clock, sticks, [], hostfeat
 
     def is_connected(self):
         return True
 
     def send_command(self, command, timeout=30.0):
         if command == "MACSTATUS":
-            return 0, f"host_connected=1;build={self.build}", ""
+            return 0, f"host_connected=1;hostfeat={self.hostfeat};build={self.build}", ""
         self.sent.append(command)
         if command.startswith("SETCLOCK:"):
             was, arg = self.clock, command[len("SETCLOCK:"):]
@@ -82,6 +82,17 @@ def test_an_older_daemon_is_never_sent_setclock():
     r = run(g)
     assert not r["success"] and "0.8d75" in r["error"] and g.sent == []
 
+
+
+def test_a_new_daemon_behind_an_old_host_server_is_not_sent_setclock():
+    # the Duo, 2026-12-10: daemon 0.8d75, its agent still the old host server -> an empty STATUS:0 from ToolServer
+    g = Guest(hostfeat="cliptype")
+    r = run(g)
+    assert not r["success"] and "host server" in r["error"] and g.sent == [], r
+
+
+def test_the_host_server_announces_what_it_routes():
+    assert {"cliptype", "setclock"} <= set(host_server.HOST_FEATURES)
 
 def test_a_clock_that_does_not_take_the_time_is_not_a_success():
     r = run(Guest(sticks=False), seconds=3_500_000_000)
