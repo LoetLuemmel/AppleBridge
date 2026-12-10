@@ -1103,6 +1103,24 @@ mac_send_apple_event) to see more; it is left running.""",
         }, "required": ["program"]}
     },
     {
+        "name": "mac_binary_patch",
+        "description": """Patch a COPY of any program on the guest (legacy PoC P6, D-036). Reads `src` (both
+forks), applies `edits` and writes the result to `dest`; the original is never written, and every patch is
+recorded in mac/legacy_poc/manifest.json (the original's and the result's SHA-256, the edits, guest, date).
+An edit: {"code": <CODE id>, "offset": "0x...", "old": "<hex>", "new": "<hex>"} - offsets as code_map /
+m68k_disasm print them (past the segment header); `new` as long as `old`. {"code": n, "append": "<hex>"} adds a
+code cave at the segment's end and returns its offset (branch to it from an in-place edit). Other resources:
+{"type": "STR ", "id": n, "rsrc_offset": k, "old", "new"}. Refused: `old` not matching (another version, or
+patched already), a length change in place, dest = src, CODE 0. Emulator guest first; a wrong patch can crash it.""",
+        "inputSchema": {"type": "object", "properties": {
+            "src": {"type": "string", "description": "Mac path of the program (read only)."},
+            "edits": {"type": "array", "items": {"type": "object"}, "description": "The edits, applied in order."},
+            "dest": {"type": "string", "description": "Mac path of the patched copy (must differ from src)."},
+            "why": {"type": "string", "description": "One line for the record: what the patch fixes."},
+            "record": {"type": "boolean", "description": "Append the record to the manifest (default true)."}
+        }, "required": ["src", "edits", "dest"]}
+    },
+    {
         "name": "mac_osax_build",
         "description": """Generate, build and check a Scripting Addition (osax) on the guest - a new Apple Event
 command every program on the Mac understands, from a specification (host/osax_gen.py).
@@ -3685,6 +3703,48 @@ def _analysis(program: str, refresh: bool = False):
     return _ANALYSES[key], None
 
 
+def mac_binary_patch(src: str, edits, dest: str, why: Optional[str] = None,
+                     record: bool = True) -> Dict[str, Any]:
+    """Legacy PoC P6 (D-036): patch a COPY of any program on the guest. Reads `src` (both forks), applies `edits`
+    (host/rsrc_patch.py), writes the result to `dest` and appends the record to mac/legacy_poc/manifest.json."""
+    import tempfile
+    import rsrc_patch as RP
+    if not src or not dest:
+        return {"success": False, "error": "src and dest are Mac paths"}
+    if src.strip().lower() == dest.strip().lower():
+        return {"success": False, "error": "refused: dest is src - D-036 patches a copy, never the original"}
+    if isinstance(edits, str):
+        try:
+            edits = json.loads(edits)
+        except ValueError as e:
+            return {"success": False, "error": f"edits is not JSON: {e}"}
+    if isinstance(edits, dict):
+        edits = edits.get("edits", [edits])
+    with tempfile.TemporaryDirectory() as d:
+        orig = os.path.join(d, "src.bin")
+        got = mac_get_file(src, orig, format="macbinary")
+        if not got.get("success"):
+            return {"success": False, "stage": "read", "error": got.get("error")}
+        try:
+            out, done, info = RP.patch_file(open(orig, "rb").read(), edits)
+        except RP.PatchError as e:
+            return {"success": False, "stage": "patch", "error": str(e)}
+        res_path = os.path.join(d, "dest.bin")
+        open(res_path, "wb").write(out)
+        put = mac_put_file(res_path, dest)
+        if not put.get("success"):
+            return {"success": False, "stage": "write", "error": put.get("error")}
+    res = {"success": True, "src": src, "dest": dest, "edits": done, **info}
+    if record:
+        try:
+            gname = next((g.name for g in guest_table.load() if g.ctrl_port == current_port()), None)
+        except Exception:  # noqa: BLE001  - a record without a guest name is still a record
+            gname = None
+        res["record"] = RP.record(info, done, src, dest, guest=gname or f"port {current_port()}", why=why)
+    res["next"] = "launch_app(dest) and look (mac_screenshot); the original is unchanged"
+    return res
+
+
 _OBSERVE_BUILD = (0, 8, 82)
 _OBSERVE_TRAPS = ["GetResource", "Pack8", "MenuSelect", "GetNewDialog", "NewWindow", "NewCWindow", "DisposeWindow",
                   "ExitToShell"]
@@ -5426,6 +5486,7 @@ TOOL_HANDLERS = {
     "mac_ae_call": mac_ae_call,
     "mac_osax_build": mac_osax_build,
     "mac_app_analyze": mac_app_analyze,
+    "mac_binary_patch": mac_binary_patch,
     "mac_app_enable": mac_app_enable,
     "mac_clipboard_get": mac_clipboard_get,
     "mac_clipboard_set": mac_clipboard_set,
