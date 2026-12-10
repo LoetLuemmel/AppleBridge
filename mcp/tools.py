@@ -546,7 +546,7 @@ Give EITHER `key` OR (`title` and `item`).""",
 
 Orchestrates the proven pieces: MSINSTALL (adopt the boot INIT's global patch, found by heap scan) -> MSDRIVE (arm the patch to return the target on the next MenuSelect) -> host cliclick a menu-bar title (so the front app calls MenuSelect; the patch returns the item with NO tracking loop, no journal, no window reorder, so no host crash) -> MSREAD (confirm the interception fired).
 
-Requirements & limits: the `ABMenuInit` boot extension must be installed and the guest rebooted (a trap patch is global ONLY when installed at startup; an app-installed one is process-local). Give `menu_id`/`item` (the target app's real menu id + 1-based item), or BY NAME: `program` + `name` (+ `title` when the name is ambiguous) - resolved from the program's own MENU resources (mac_app_analyze); a menu the program fills at run time (Font, Window) is not in the file. The host trigger uses `cliclick` + `osascript` with BasiliskII visible locally; on real hardware (a `hw` row) the trigger is the daemon's synthetic menu-bar click instead.""",
+Requirements & limits: the `ABMenuInit` boot extension must be installed and the guest rebooted (a trap patch is global ONLY when installed at startup; an app-installed one is process-local). Give `menu_id`/`item` (the target app's real menu id + 1-based item), or BY NAME: `program` + `name` (+ `title` when the name is ambiguous) - resolved from the program's own MENU resources (mac_app_analyze); a menu the program fills at run time (Font, Window) is not in the file. THE FINDER in front: `name` or `command` (program optional) is resolved from its fmnu (7.x) / fmn2 (8/9) resources to the RUN-TIME menu ids it dispatches (256 + bar position); Finder 7.x reads its live command table once (MEMREAD, cached). The host trigger uses `cliclick` + `osascript` with BasiliskII visible locally; on real hardware (a `hw` row) the trigger is the daemon's synthetic menu-bar click instead.""",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -561,6 +561,10 @@ Requirements & limits: the `ABMenuInit` boot extension must be installed and the
                 "name": {
                     "type": "string",
                     "description": "By name: the item's text; case and a trailing ellipsis are ignored."
+                },
+                "command": {
+                    "type": "string",
+                    "description": "Finder only: the item's 4-letter command from its fmnu/fmn2 resource ('abou' About, 'shcl' Show Clipboard, 'clos' Close, 'empt' Empty Trash). The reliable key where Finder 7.5 fills a name in at run time (About, Shut Down)."
                 },
                 "menu_id": {
                     "type": "integer",
@@ -2776,11 +2780,96 @@ def mac_menu(key: str = None, modifiers=None, title: str = None,
                    {"menu_key": key, "modifiers": names or ["command"]})
 
 
+_FINDER_MENUS: Dict[str, Any] = {}        # port|path -> (kind, menus); port|base|size -> live table (Finder 7.x)
+
+
+def _finder_in_front(program):
+    """The front process's PROCLIST fields when it is the Finder and `program` names nothing else, else None."""
+    if program and not (program == "MACS" or program.rstrip(":").rsplit(":", 1)[-1].lower() == "finder"):
+        return None
+    try:
+        status, out, _err = get_connection().send_command("PROCLIST", timeout=15.0)
+    except Exception:
+        return None
+    for line in (out or "").replace("\r", "\n").split("\n"):
+        f = line.split("\t")
+        if len(f) >= 9 and f[2] == "MACS" and f[-1].strip() == "1":
+            return f
+    return None
+
+
+def _finder_path(program):
+    if program and ":" in program:
+        return program
+    try:
+        with open(_catalog_path()) as fh:
+            files = json.load(fh).get("files", {})
+    except (OSError, ValueError):
+        files = {}
+    hits = sorted((p for p, v in files.items() if v.get("entry", {}).get("type") == "FNDR"),
+                  key=lambda p: (p.count(":"), len(p)))
+    return hits[0] if hits else None
+
+
+def _finder_resolve(proc, program, title, name, command):
+    """Finder menu item by name/command -> {'success', 'menu_id', 'item', 'resolved'} (host/finder_menus.py)."""
+    import finder_menus as FM
+    path = _finder_path(program)
+    if not path:
+        return {"success": False, "error": "the Finder is in front, but its file is not in this guest's catalog: "
+                "give program= its full path (e.g. 'Datenhort:System Folder:Finder')"}
+    conn = get_connection()
+    key = f"{current_port()}|{path}"
+    if key not in _FINDER_MENUS:
+        got = app_analyzer.read_all(lambda c, t: conn.send_command(c, timeout=t), path, ("fmnu", "fmn2"))
+        if got is None:
+            return {"success": False, "error": f"could not read the resources of {path!r}"}
+        _FINDER_MENUS[key] = FM.menus(got[1])
+    kind, menu_list = _FINDER_MENUS[key]
+    if not menu_list:
+        return {"success": False, "error": f"{path!r} has no fmnu/fmn2 menus: not a Finder this tool knows"}
+    menu_list = [dict(m) for m in menu_list]
+    if kind == "fmnu":
+        base, size = int(proc[5]), int(proc[6])
+        tkey = f"{current_port()}|{base}|{size}"
+        if tkey not in _FINDER_MENUS:
+            if _version_key(_daemon_build()) < _MEMREAD_BUILD or not _host_has("memread"):
+                return {"success": False, "error": "Finder 7.x keeps its run-time menu ids in memory only: this needs "
+                        "MEMREAD (daemon 0.8d78 and a current host server). Or give menu_id/item: 256 + the menu's "
+                        "position in the bar, the item's position in the menu"}
+            part, a = b"", base
+            while a < base + size:
+                k = min(4096, base + size - a)
+                part += _memread(conn, a, k)[1]
+                a += k
+            _FINDER_MENUS[tkey] = FM.live_table(part)
+        FM.bind(menu_list, _FINDER_MENUS[tkey])
+    hits = FM.find(menu_list, title, name, command)
+    listing = {m["title"].replace("\x14", "apple") or "?": [f'{i["item"]} {i["command"]} {i["name"]}'
+               for i in m["items"] if not FM.SEPARATOR.match(i["command"])] for m in menu_list}
+    if not hits:
+        return {"success": False, "error": f"no Finder item {name or command!r}" + (f" in {title!r}" if title else ""),
+                "menus": listing, "hint": "some Finder 7.5 names are filled in at run time: use command= (4CC)"}
+    if len(hits) > 1:
+        return {"success": False, "error": f"{name or command!r} is ambiguous in the Finder - name the menu (title=)",
+                "candidates": [{"title": m["title"], "menu_id": m["menu_id"], "item": i["item"], "name": i["name"]}
+                               for m, i in hits]}
+    m, i = hits[0]
+    if m["menu_id"] is None:
+        return {"success": False, "error": f"the run-time id of the Finder's menu {m['title']!r} is unknown "
+                "(no command of it was found in its live table)"}
+    return {"success": True, "menu_id": m["menu_id"], "item": i["item"],
+            "resolved": {"program": path, "finder": kind, "title": m["title"].replace("\x14", "apple"),
+                         "name": i["name"], "command": i["command"], "menu_id": m["menu_id"], "item": i["item"],
+                         "resource": m["resource"]}}
+
+
 _FINDER_FMNU_MIN = 1000      # Finder 7.x fmnu ids start at 1251; its menus are in the bar as 256..
 
 
 def mac_menu_front(menu_id: int = None, item: int = None, menu_x: int = 45, trigger: str = "host",
-                   program: str = None, title: str = None, name: str = None) -> Dict[str, Any]:
+                   program: str = None, title: str = None, name: str = None,
+                   command: str = None) -> Dict[str, Any]:
     """Drive the FRONT app's menu via the Route B global MenuSelect trap patch.
 
     This is the one path that reaches a *foreign* front application's shortcut-less
@@ -2807,6 +2896,13 @@ def mac_menu_front(menu_id: int = None, item: int = None, menu_x: int = 45, trig
     import time
 
     resolved = None
+    if menu_id is None and (name or command):
+        finder = _finder_in_front(program)
+        if finder is not None:
+            r = _finder_resolve(finder, program, title, name, command)
+            if not r.get("success"):
+                return r
+            menu_id, item, resolved = r["menu_id"], r["item"], r["resolved"]
     if menu_id is None and name is not None:
         if not program:
             return {"success": False, "error": "by name needs program= (whose MENU resources to read)"}
@@ -2939,6 +3035,7 @@ def mac_menu_front(menu_id: int = None, item: int = None, menu_x: int = 45, trig
         "adopted": adopt.get("message"),
         "trigger": trigger,
         "trigger_error": trigger_error,
+        **({"resolved": resolved} if resolved else {}),
         "note": ("Route B front-app menu drive via the boot-INIT MenuSelect patch. "
                  "If fired is false: confirm the ABMenuInit extension is installed "
                  "and the guest rebooted, that BasiliskII is visible locally, and "
@@ -4933,7 +5030,8 @@ def mac_reboot(wait_seconds: float = 150.0) -> Dict[str, Any]:
                          "(an application refused to quit, or a dialog is waiting)",
                 "next": "mac_screenshot to see what holds it"}
     return {"success": False, "confirmed": False, "message": message,
-            "error": f"the guest went down but no new daemon came back within {w['seconds']} s",
+            "error": f"the guest went down but no new daemon came back within {w['seconds']} s "
+                     "(a guest that boots slower: boot=<seconds> on its row in host/guests.conf)",
             "next": "mac_status / mac_screenshot: still booting, a login dialog, or a shutdown cancelled after the "
                     "daemon had quit (Duo, 2026-11: the Mac stayed up with no bridge) look the same from here"}
 
@@ -5626,6 +5724,8 @@ def _restart_policy_refusal(name, row, arguments):
     if name != "mac_reboot":
         return None
     force = bool(arguments.pop("force", False))
+    if row is not None and row.boot_seconds and arguments.get("wait_seconds") is None:
+        arguments["wait_seconds"] = float(row.boot_seconds)   # boot= in guests.conf: a slow boot is not a failure
     if row is None or row.restart != "shutdown" or force:
         return None
     return {"success": False, "refused": True, "guest": row.name,

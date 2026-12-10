@@ -230,6 +230,14 @@ def test_an_unknown_option_or_value_is_refused_naming_the_line():
     _raises("a 9000 9001 - /x.app restart=never", "restart= must be one of reboot, shutdown")
     _raises("a 9000 9001 - /x.app restart=reboot restart=shutdown", "given twice")
 
+def test_boot_takes_seconds_in_range():
+    g = G.parse("g4 9090 9091 hw boot=420")[0]
+    assert g.boot_seconds == 420 and g.hardware
+    assert G.parse("a 9000 9001 - /x.app")[0].boot_seconds is None
+    _raises("a 9000 9001 - /x.app boot=soon", "boot= must be seconds")
+    _raises("a 9000 9001 - /x.app boot=5", "boot= must be seconds")
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

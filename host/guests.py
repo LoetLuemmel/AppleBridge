@@ -22,6 +22,9 @@ A row may END with options, `key=value`, after the emulator path (or after `hw`)
                        a power-off - the odroid-c2 container (restart policy unless-stopped), where a warm restart
                        hangs (its STOERUNGEN.md, Stoerung 1 and 7) and did again on 2026-12-04 after an update.
     restart=reboot     the default.
+    boot=<seconds>     how long `mac_reboot` waits for the daemon to come back when the call gives no wait_seconds
+                       (default 150). For a guest that boots slowly: the G4 under native Mac OS 9 took about five
+                       minutes to dial back on 2026-12-10, and `mac_reboot` reported a failed restart after 152 s.
 
 The row with control port 9001 keeps the labels and log paths of the single-guest setup (`de.390er.applebridge-host`,
 `/tmp/applebridge_server.log`), because start_stack.sh, deploy_host.sh, bridge_doctor and the notes all name those.
@@ -41,7 +44,8 @@ PRIMARY_CTRL_PORT = 9001
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,31}$")
 KINDS = ("host", "hangwatch", "dialogwatch")
 HARDWARE = "hw"     # the ssh column's value for a real Mac: no emulator, no shell, host server only
-OPTIONS = {"restart": ("reboot", "shutdown")}       # trailing key=value options of a row, and their allowed values
+OPTIONS = {"restart": ("reboot", "shutdown"), "boot": None}   # trailing key=value options and their allowed values
+BOOT_RANGE = (30, 1800)                                         # boot=: seconds; None above means "a number"
 _OPTION_RE = re.compile(r"\s+([a-z]+)=(\S+)$")
 
 
@@ -61,6 +65,12 @@ class Guest:
     def restart(self):
         """'reboot' (default) or 'shutdown': how a new daemon is activated on this guest."""
         return self.options.get("restart", "reboot")
+
+    @property
+    def boot_seconds(self):
+        """How long mac_reboot waits for this guest by default (boot= option), or None for the tool's own default."""
+        v = self.options.get("boot")
+        return int(v) if v else None
 
     @property
     def local(self):
@@ -132,7 +142,11 @@ def parse(text):
             key, value = m.groups()
             if key not in OPTIONS:
                 raise GuestTableError(f"line {n}: unknown option {key!r} (known: {', '.join(sorted(OPTIONS))})")
-            if value not in OPTIONS[key]:
+            if OPTIONS[key] is None:
+                if not value.isdigit() or not BOOT_RANGE[0] <= int(value) <= BOOT_RANGE[1]:
+                    raise GuestTableError(f"line {n}: {key}= must be seconds, {BOOT_RANGE[0]}..{BOOT_RANGE[1]}, "
+                                          f"got {value!r}")
+            elif value not in OPTIONS[key]:
                 raise GuestTableError(f"line {n}: {key}= must be one of {', '.join(OPTIONS[key])}, got {value!r}")
             if key in options:
                 raise GuestTableError(f"line {n}: option {key!r} given twice")

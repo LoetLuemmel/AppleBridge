@@ -156,6 +156,19 @@ def test_mac_reboot_declares_force():
     schema = next(t for t in T.TOOLS if t["name"] == "mac_reboot")["inputSchema"]
     assert schema["properties"]["force"]["type"] == "boolean" and "force" not in schema.get("required", [])
 
+def test_boot_option_sets_the_reboot_wait_unless_the_call_gives_one():
+    """G4, 2026-12-10: native OS 9 dialled back after ~5 min; mac_reboot called the restart failed at 152 s."""
+    g4 = T.guest_table.parse("g4 9090 9091 hw boot=420")[0]
+    args = {}
+    assert T._restart_policy_refusal("mac_reboot", g4, args) is None and args["wait_seconds"] == 420.0
+    args = {"wait_seconds": 30}
+    T._restart_policy_refusal("mac_reboot", g4, args)
+    assert args["wait_seconds"] == 30
+    args = {}
+    T._restart_policy_refusal("mac_reboot", TABLE[0], args)
+    assert "wait_seconds" not in args
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

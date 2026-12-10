@@ -12,6 +12,8 @@
 #   restart=shutdown  never warm-restart this guest: mac_reboot is refused, mac_update_daemon says mac_shutdown.
 #                     For a guest whose supervisor cold-starts it after a power-off (a Docker container with a
 #                     restart policy) and that hangs on a warm restart. Default: restart=reboot.
+#   boot=<seconds>    how long mac_reboot waits for the daemon to return (30..1800, default 150) - for a slow
+#                     boot such as a G4 under native Mac OS 9 (boot=420).
 #
 #dev       9000    9001     -                         /Users/you/Documents/Basilisk/BasiliskII.app
 #second    9010    9011     you@192.0.2.20            /Users/you/Documents/BasiliskII/BasiliskII.app
