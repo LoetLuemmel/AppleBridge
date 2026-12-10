@@ -139,6 +139,9 @@ class MCPServer:
         """Run the MCP server (stdio mode)."""
         # Log startup to stderr (stdout is for JSON-RPC)
         print("AppleBridge MCP Server starting...", file=sys.stderr)
+        # Programs enabled in an earlier run (mac_app_enable) get their tools back before the first tools/list.
+        for line in _tools.restore_enabled():
+            print(f"restored: {line}", file=sys.stderr)
 
         for line in sys.stdin:
             line = line.strip()

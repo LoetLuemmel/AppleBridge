@@ -86,6 +86,32 @@ def find(programs, what):
     return distinct([p for p in programs if w.lower() in p["name"].lower()])
 
 
+# Installer VISE ('VIS3') puts the same two suites into every installer it builds - about 50 on dev2019 -
+# so "FileMaker Pro" also named the FileMaker Pro 5.0v3 Updater, whose vocabulary is the installer's,
+# not FileMaker's (2026-12-10).
+INSTALLER_SUITES = {"reqd", "MVis"}
+
+
+def installer_stub(program):
+    """True when a program's whole vocabulary is the Installer VISE one."""
+    codes = {s.get("code") for s in program["model"].get("suites", [])}
+    return "MVis" in codes and codes <= INSTALLER_SUITES
+
+
+def pick(programs, what):
+    """The ONE program `what` names -> (program or None, every match). A name matching several is narrowed
+    to the one whose name it is exactly, then to the one that is not an installer stub."""
+    found = find(programs, what)
+    if len(found) == 1:
+        return found[0], found
+    w = what.strip().lower()
+    for keep in (lambda p: p["name"].lower() == w, lambda p: not installer_stub(p)):
+        narrowed = [p for p in found if keep(p)]
+        if len(narrowed) == 1:
+            return narrowed[0], found
+    return None, found
+
+
 def _events(model):
     for s in model["suites"]:
         for e in s["events"]:

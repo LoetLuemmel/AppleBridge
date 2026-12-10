@@ -128,6 +128,57 @@ def test_tool_names_fit_the_client_limit():
     assert all(len(s["name"]) <= A.NAME_MAX for s in A.tool_specs(long))
 
 
+
+INSTALLER = {"suites": [{"code": "reqd", "name": "Required Suite", "events": [], "classes": [], "enums": []},
+                        {"code": "MVis", "name": "Installer Suite", "events": [], "classes": [], "enums": []}],
+             "whole_suites": []}
+
+
+def test_a_name_that_also_names_an_installer_picks_the_program():
+    # dev2019, 2026-12-10: "FileMaker Pro" matched FileMaker Pro 3.0 and the FileMaker Pro 5.0v3 Updater (VIS3)
+    updater = {"path": "S:FileMaker Pro 5.0v3 Updater", "name": "FileMaker Pro 5.0v3 Updater", "creator": "VIS3",
+               "type": "APPL", "model": INSTALLER}
+    assert A.installer_stub(updater) and not A.installer_stub(prog())
+    chosen, found = A.pick([prog(), updater], "FileMaker Pro")
+    assert chosen["creator"] == "FMP3" and len(found) == 2
+
+
+def test_an_exact_name_wins_and_two_real_programs_stay_ambiguous():
+    other = prog(name="FileMaker Pro 3.0 45127017 copy", path="S:copy", creator="FMP3")
+    chosen, _ = A.pick([prog(), other], "FileMaker Pro 3.0 45127017")
+    assert chosen["path"] == prog()["path"]
+    chosen, found = A.pick([prog(), other], "FileMaker")
+    assert chosen is None and len(found) == 2
+
+
+def test_an_enabled_program_comes_back_after_a_restart_and_leaves_when_disabled():
+    import tempfile
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from mcp import tools as T
+    keep = (T._registry, T.ENABLED_PATH, list(T.TOOLS), dict(T.TOOL_HANDLERS))
+    T._registry = lambda port=None: [prog()]
+    T.ENABLED_PATH = os.path.join(tempfile.mkdtemp(), "enabled.json")
+    try:
+        assert T.mac_app_enable("FMP3")["success"]
+        assert [r["creator"] for r in T._enabled_rows()] == ["FMP3"]
+        # a restart: a fresh server has only the built-in tools
+        T.mac_app_enable("FMP3", disable=True, _remember=False)
+        assert "filemaker_count" not in T.TOOL_HANDLERS and T._enabled_rows()
+        log = T.restore_enabled()
+        assert "filemaker_count" in T.TOOL_HANDLERS and log == ["FileMaker Pro 3.0 45127017 on port "
+                                                                 f"{T.current_port()}: 3 tools"]
+        assert T.TOOLS_CHANGED is False                # part of the first tools/list, not a change
+        T.mac_app_enable("FMP3", disable=True)
+        assert T._enabled_rows() == [] and "filemaker_count" not in T.TOOL_HANDLERS
+        # a remembered program gone from the registry is reported and kept
+        T._save_enabled(prog(creator="GONE"), None, enabled=True)
+        assert "not in the registry" in T.restore_enabled()[0] and len(T._enabled_rows()) == 1
+    finally:
+        T._registry, T.ENABLED_PATH = keep[0], keep[1]
+        T.TOOLS[:] = keep[2]
+        T.TOOL_HANDLERS.clear(); T.TOOL_HANDLERS.update(keep[3])
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

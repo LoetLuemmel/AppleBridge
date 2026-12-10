@@ -1067,8 +1067,9 @@ classes by name, objects as JSON references -
   {"property": "name", "of": ...}
 or aedesc notation as a string. A call becomes mac_send_apple_event to the program
 (it must be running: launch_app). The client is told the tool list changed; a
-client that does not listen sees the tools on its next tools/list.
-disable=true removes them again. Needs the program in the registry (mac_aete_query).""",
+client that does not listen sees the tools on its next tools/list. An enabled program
+is remembered (~/.applebridge/terminology/enabled.json) and its tools come back
+when the server restarts; disable=true removes them and forgets it. Needs the program in the registry (mac_aete_query).""",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -3120,11 +3121,11 @@ def mac_aete_query(question: str, term: Optional[str] = None,
     elif question == "script_doors":
         rows = aete_tools.script_doors(progs)
     elif question == "object_model":
-        found = aete_tools.find(progs, program or term or "")
-        if len(found) != 1:
+        prog, found = aete_tools.pick(progs, program or term or "")
+        if prog is None:
             return {"success": False, "error": f"{len(found)} programs match {program or term!r}",
                     "candidates": [f"{p['name']} ({p['creator']})" for p in found[:20]]}
-        return {"success": True, **aete_tools.object_model(found[0])}
+        return {"success": True, **aete_tools.object_model(prog)}
     else:
         return {"success": False, "error": f"unknown question {question!r}"}
     return {"success": True, "question": question, "count": len(rows), "results": rows[:200],
@@ -3132,7 +3133,7 @@ def mac_aete_query(question: str, term: Optional[str] = None,
 
 
 # Generated tools (mac_app_enable): name -> (spec, model). They live in TOOLS/TOOL_HANDLERS like the
-# others, for this server's lifetime; TOOLS_CHANGED tells mcp/server.py to send notifications/tools/list_changed.
+# others; ENABLED_PATH below brings them back after a restart. TOOLS_CHANGED tells mcp/server.py to send notifications/tools/list_changed.
 _GENERATED: Dict[str, Any] = {}
 TOOLS_CHANGED = False
 
@@ -3159,18 +3160,67 @@ def _generated_handler(name):
     return handler
 
 
-def mac_app_enable(program: str, alias: Optional[str] = None, disable: bool = False) -> Dict[str, Any]:
+# Enabled programs outlive the server: mac_app_enable writes them here and run() in mcp/server.py registers
+# them again at startup (restore_enabled), so an MCP restart no longer takes a program's tools away.
+ENABLED_PATH = os.path.join(aete_tools.TERM, "enabled.json")
+
+
+def _enabled_rows() -> list:
+    try:
+        with open(ENABLED_PATH) as fh:
+            rows = json.load(fh)
+        return rows if isinstance(rows, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _save_enabled(prog: Dict[str, Any], alias: Optional[str], enabled: bool) -> None:
+    """Add (or drop) one program in ENABLED_PATH, keyed by port + creator + name - not by path, which moves
+    when a later catalog finds a local copy of a program it knew only on a server volume."""
+    port = current_port()
+    key = (port, prog["creator"], prog["name"].lower())
+    rows = [r for r in _enabled_rows() if (r.get("port"), r.get("creator"), str(r.get("name", "")).lower()) != key]
+    if enabled:
+        rows.append({"port": port, "creator": prog["creator"], "name": prog["name"], "alias": alias})
+    os.makedirs(os.path.dirname(ENABLED_PATH), exist_ok=True)
+    tmp = ENABLED_PATH + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(rows, fh, indent=1)
+    os.replace(tmp, ENABLED_PATH)
+
+
+def restore_enabled() -> list:
+    """Register every remembered program again (server start). -> one line per program, for the log. A program
+    gone from its guest's registry stays remembered and is reported, not forgotten."""
+    global TOOLS_CHANGED
+    lines = []
+    for row in _enabled_rows():
+        try:
+            with using_port(row.get("port")):
+                found = [p for p in aete_tools.find(_registry(), row.get("creator") or "")
+                         if p["name"].lower() == str(row.get("name", "")).lower()]
+                if not found:
+                    lines.append(f"{row.get('name')} ({row.get('creator')}) on port {row.get('port')}: "
+                                 "not in the registry")
+                    continue
+                r = mac_app_enable(found[0]["path"], alias=row.get("alias"), _remember=False)
+            lines.append(f"{row.get('name')} on port {row.get('port')}: "
+                         + (f"{len(r['tools'])} tools" if r.get("success") else r.get("error", "failed")))
+        except Exception as e:                         # one bad row must not keep the server from starting
+            lines.append(f"{row!r}: {e}")
+    TOOLS_CHANGED = False                              # these are part of the first tools/list, not a change
+    return lines
+
+
+def mac_app_enable(program: str, alias: Optional[str] = None, disable: bool = False,
+                   _remember: bool = True) -> Dict[str, Any]:
     """Register (or remove) one program's events as tools. Host only: reads the registry cache."""
     global TOOLS_CHANGED
-    found = aete_tools.find(_registry(), program)
-    if len(found) != 1:
-        exact = [p for p in found if p["name"].lower() == program.lower()]
-        if len(exact) != 1:
-            return {"success": False, "error": f"{len(found)} programs match {program!r} - name one by creator "
-                                               "code or path", "candidates": [f"{p['name']} ({p['creator']})"
-                                                                              for p in found[:20]]}
-        found = exact
-    prog = found[0]
+    prog, found = aete_tools.pick(_registry(), program)
+    if prog is None:
+        return {"success": False, "error": f"{len(found)} programs match {program!r} - name one by creator "
+                                           "code or path", "candidates": [f"{p['name']} ({p['creator']})"
+                                                                          for p in found[:20]]}
     specs = aete_tools.tool_specs(prog, alias=alias, port=current_port())
     names = {s["name"] for s in specs}
     if disable:
@@ -3180,6 +3230,8 @@ def mac_app_enable(program: str, alias: Optional[str] = None, disable: bool = Fa
             TOOL_HANDLERS.pop(n, None)
         TOOLS[:] = [t for t in TOOLS if t["name"] not in gone]
         TOOLS_CHANGED = TOOLS_CHANGED or bool(gone)
+        if _remember:
+            _save_enabled(prog, alias, enabled=False)
         return {"success": True, "program": prog["name"], "removed": sorted(gone)}
     clash = sorted(n for n in names if n in TOOL_HANDLERS and n not in _GENERATED)
     if clash:
@@ -3195,6 +3247,8 @@ def mac_app_enable(program: str, alias: Optional[str] = None, disable: bool = Fa
         _GENERATED[s["name"]] = (s, prog["model"])
         TOOL_HANDLERS[s["name"]] = _generated_handler(s["name"])
     TOOLS_CHANGED = True
+    if _remember:
+        _save_enabled(prog, alias, enabled=True)
     return {"success": True, "program": prog["name"], "creator": prog["creator"], "path": prog["path"],
             "tools": [{"name": s["name"], "event": f"{s['send']['event_class']}/{s['send']['event_id']}",
                        "required": s["inputSchema"]["required"]} for s in specs],
