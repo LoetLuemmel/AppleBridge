@@ -66,7 +66,9 @@ def diff(analysis, entries, incomplete=False):
     declared = set((analysis.get("dictionary") or {}).get("declared_events") or ())
     aedt = {a["code"] for a in analysis.get("aedt") or ()}
     claims = declared | aedt
-    installed = set(obs["installed"]) - set(obs["removed"])
+    # Ever installed, not "still installed": FileMaker 3 installs aevt/oapp, handles the launch's oapp with it and
+    # removes it (dev2019, 2026-12-10); subtracting the removal reported a handler it had as missing.
+    installed = set(obs["installed"])
     wild = sorted(e for e in installed if "****" in e)
     covered = {c for c in claims | set(REQUIRED) if c not in installed and any(_matches(w, c) for w in wild)}
     exact = installed - set(wild)
@@ -79,6 +81,7 @@ def diff(analysis, entries, incomplete=False):
         "covered_by_wildcard": sorted(covered),
         "received": obs["received"], "created": obs["created"], "sent": obs["sent"],
         "wildcard_handlers": wild,
+        "removed_after_install": sorted(set(obs["removed"]) & installed),
     }
     if incomplete:
         ev["not_seen_entries_lost"] = sorted(set(ev["required_missing"]) | set(ev["declared_never_installed"]))
@@ -120,6 +123,9 @@ def findings(analysis, ev, res, any_entries):
         out.append("declares %d event(s) it never installed a handler for while observed: %s (a handler may be "
                    "installed later, on first use)" % (len(ev["declared_never_installed"]),
                                                         ", ".join(ev["declared_never_installed"])))
+    if ev.get("removed_after_install"):
+        out.append("removes its handler(s) again after installing them: %s - events of that kind reach it only "
+                   "while the handler is in" % ", ".join(ev["removed_after_install"]))
     if ev.get("not_seen_entries_lost"):
         out.append("no install seen for %s - but trace entries were lost while it ran, so that is not evidence "
                    "they are missing: observe again" % ", ".join(ev["not_seen_entries_lost"]))

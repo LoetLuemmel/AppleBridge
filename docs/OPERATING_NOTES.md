@@ -3313,3 +3313,13 @@ stretch sits directly before the program's first entry that was read. Since this
 `not_seen_entries_lost` instead of `required_missing` / `declared_never_installed` whenever a lost stretch reaches the
 program (`behaviour_diff.may_hold_own`), and says that absence is not evidence. Observing again does not help with the
 same trap set: the loss is deterministic.
+
+## 2026-12-10, later — correction: FileMaker's oapp handler was removed, not lost
+
+The entry above blamed a lost trace entry. With ABCore's ring raised to 1024 entries (`kRingN`) nothing was lost and
+the report still said `aevt/oapp` missing. The raw entries: `AEInstallEventHandler aevt/oapp` (4776), the launch's
+`oapp` received (4963), `AERemoveEventHandler aevt/oapp` (4967). FileMaker 3 installs its oapp handler, uses it once
+and removes it; the diff subtracted removals from installs. Since then a handler counts as installed when it was
+installed at all, and `removed_after_install` names the ones taken out again. The ring overflow at launch was real
+too (and is gone at 1024), it just was not what produced this finding. Lesson: read the raw entries before naming
+a cause; "entries were lost" was plausible and was not checked against them.

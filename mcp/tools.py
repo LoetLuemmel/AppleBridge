@@ -1397,7 +1397,7 @@ strip24=true does that. Nothing is written and nothing stops the machine (D-035)
 
 Needs the ABCore extension (mac/abcore/, installed in the guest's Extensions and booted).
 It head-patches eleven traps at boot and records nothing until armed; armed, every call of
-an armed trap leaves one entry in a 256-entry ring - ticks, trap, CurrentA5 (the calling
+an armed trap leaves one entry in a 1024-entry ring - ticks, trap, CurrentA5 (the calling
 program's A5 world), return address, three arguments - and goes on to the real trap
 unchanged. Nothing stops the machine (D-035).
 

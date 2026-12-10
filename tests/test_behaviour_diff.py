@@ -115,6 +115,21 @@ def test_lost_entries_turn_missing_into_not_seen():
     assert any("not evidence" in f for f in d["findings"])
 
 
+def test_a_handler_removed_after_use_was_installed_not_missing():
+    # FileMaker 3 on dev2019 with the 1024-entry ring, nothing lost: oapp installed (4776), received (4963),
+    # removed (4967). The diff had subtracted the removal and called the required handler missing.
+    es = [entry(0xA816, 0x091F, 1, ost(i), ost("aevt"), seq=n)
+          for n, i in enumerate(["oapp", "quit", "odoc", "pdoc"], 1)]
+    es.append(entry(0xA816, 0x021B, 0x1234, ost("aevt"), ost("oapp"), seq=5))
+    es.append(entry(0xA816, 0x0720, 1, ost("oapp"), ost("aevt"), seq=6))
+    assert es[-1]["what"] == "removed", es[-1]
+    d = B.diff(FILEMAKER, es)
+    ev = d["events"]
+    assert ev["required_missing"] == [] and ev["required_installed"] == list(B.REQUIRED)
+    assert ev["removed_after_install"] == ["aevt/oapp"] and ev["received"] == ["aevt/oapp"]
+    assert any("removes its handler" in f for f in d["findings"])
+
+
 def test_only_a_gap_reaching_the_program_makes_the_picture_incomplete():
     assert not B.may_hold_own([(100, 178)], 3157)          # lost before the program's first read entry
     assert B.may_hold_own([(3150, 3157)], 3157)             # right before it: may be its own first calls

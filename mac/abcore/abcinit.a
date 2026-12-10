@@ -8,7 +8,7 @@
 *   2. skips it if Gestalt 'ABcr' already answers (a second copy of the extension);
 *   3. copies the Blob below into the SYSTEM heap: a 20-byte Gestalt stub, the 64-byte control block
 *      (docs/LEGACY_POC.md, "Control block"), the recorder and one stub + slot per patched trap;
-*   4. allocates the trace ring (256 x 32 bytes) and two crash slots (2 x 1 KB), cleared;
+*   4. allocates the trace ring (1024 x 32 bytes) and two crash slots (2 x 1 KB), cleared;
 *   5. fills in magic 'ABCR', layout version 3, armed mask 0, ring, slots, VBR (68010 and up), flags
 *      (bit 0 virtual memory, bit 1 32-bit mode, bit 2 vectors hooked), +48 = the slot table,
 *      +52 = the top of RAM, +56 = the vector table;
@@ -67,7 +67,7 @@ CurrentA5       EQU     $904
 CurApName       EQU     $910
 
 kStubLen        EQU     20
-kRingN          EQU     256             ; trace entries of 32 bytes
+kRingN          EQU     1024            ; trace entries of 32 bytes (256 until 2026-12-10: a launch overflowed it)
 kSlotLen        EQU     1024
 kSlots          EQU     2
 kDataLen        EQU     kRingN*32+kSlots*kSlotLen
