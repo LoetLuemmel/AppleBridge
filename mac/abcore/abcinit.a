@@ -1,23 +1,32 @@
 *-------------------------------------------------------------------------------------------
-* abcinit.a -- ABCore boot INIT (legacy PoC P2): publish the control block, patch nothing.
+* abcinit.a -- ABCore boot INIT (legacy PoC P2 + P3): the control block and the trap-trace recorder.
 *
 * A System 7 extension ('INIT' 0, type INIT, creator 'ABcr'), on the boot-INIT idiom of
 * mac/journal/msinit.a. At startup it
 *   1. skips the install if Shift or Control is held (KeyMap byte $17B, bits 0 and 3);
 *   2. skips it if Gestalt 'ABcr' already answers (a second copy of the extension);
-*   3. allocates in the SYSTEM heap: a 20-byte Gestalt stub followed by the 64-byte control
-*      block (docs/LEGACY_POC.md, "Control block"), and separately the trace ring
-*      (256 x 32 bytes) and two crash slots (2 x 1 KB), all cleared;
-*   4. fills in magic 'ABCR', layout version 1, armed mask 0, ring and slots, VBR (68010 and
-*      up; a 68000 has none and reads 0), flags (bit 0 virtual memory, bit 1 32-bit mode);
-*   5. flushes the instruction cache and registers the stub with NewGestalt('ABcr').
-* The stub is InstallStatsGestalt's (mac/src/main.c): it answers with the address of the
-* block that follows it, so Gestalt('ABcr') returns the control block itself.
+*   3. copies the Blob below into the SYSTEM heap: a 20-byte Gestalt stub, the 64-byte control block
+*      (docs/LEGACY_POC.md, "Control block"), the recorder and one stub + slot per patched trap;
+*   4. allocates the trace ring (256 x 32 bytes) and two crash slots (2 x 1 KB), cleared;
+*   5. fills in magic 'ABCR', layout version 2, armed mask 0, ring, slots, VBR (68010 and up), flags
+*      (bit 0 virtual memory, bit 1 32-bit mode) and +48 = the slot table;
+*   6. flushes the instruction cache, points each patched trap at its stub (head patches: the real
+*      address is kept in the slot and every call goes on to it unchanged), and registers the Gestalt
+*      stub with NewGestalt('ABcr'). The stub answers with the address of the control block.
 *
-* No trap is patched and no vector touched in P2. Position-independent, no A5 world,
-* preserves D0-D2/A0-A2, and bails with RTS on any failure: a boot INIT must never wedge
-* the boot. Trap words read from MPW's AIncludes (Gestalt.a, OSUtils.a) on mbp2013,
-* 2026-12-10: _Gestalt $A1AD, _NewGestalt $A3AD, FlushInstructionCache = moveq #1 + $A098.
+* RECORDER (Common). Every call of a patched trap goes stub -> Common -> the real trap, with the stack
+* frame and every register as the caller left them. Common writes a 32-byte entry only when the trap's
+* bit is set in the armed mask, the A5 filter (+36) is 0 or equals CurrentA5, and the trap's own filter
+* passes (GetResource: only DLOG/ALRT/MENU/CODE; NewHandle/NewPtr: only with an A5 filter set). It
+* calls no trap and writes with interrupts masked. Entry (docs/LEGACY_POC.md, "Trace entry"):
+*   +0 Ticks  +4 trap word  +6 D0.w (Pack8/SysError selector, OS trap: D0 low)  +8 CurrentA5
+*   +12 return address  +16 +20 +24 three arguments  +28 sequence number
+* Arguments: stack traps 4(SP) 8(SP) 12(SP) as the caller pushed them; GetResource the type and the id;
+* OS traps D0, A0 and D1 (the dispatcher's trap word). A full ring overwrites its oldest entry and
+* counts it in +24.
+*
+* Position-independent, no A5 world, preserves D0-D2/A0-A2, and bails with RTS on any failure: a boot
+* INIT must never wedge the boot. Trap words: MPW AIncludes and host/mon_traps.json (2026-12-10).
 *-------------------------------------------------------------------------------------------
 
         CASE    OBJ
@@ -28,16 +37,26 @@ tNewGestalt     EQU     $A3AD           ; D0=selector, A0=selector function -> D
 tNewPtrSysClear EQU     $A71E           ; D0=size -> A0=ptr (system heap, cleared)
 tBlockMove      EQU     $A02E           ; A0=src, A1=dst, D0=count
 tHWPriv         EQU     $A098           ; D0=1: FlushInstructionCache
+tGetToolTrap    EQU     $A746           ; D0=trap -> A0=address
+tSetToolTrap    EQU     $A647           ; A0=address, D0=trap
+tGetOSTrap      EQU     $A346
+tSetOSTrap      EQU     $A247
 KeyMap7         EQU     $17B            ; KeyMap+7: bit 0 Shift (key $38), bit 3 Control ($3B)
 CPUFlag         EQU     $12F            ; 0 = 68000
 MMU32Bit        EQU     $CB2            ; nonzero = 32-bit addressing now
+Ticks           EQU     $16A
+CurrentA5       EQU     $904
 
 kStubLen        EQU     20
-kHdrLen         EQU     64
 kRingN          EQU     256             ; trace entries of 32 bytes
 kSlotLen        EQU     1024
 kSlots          EQU     2
 kDataLen        EQU     kRingN*32+kSlots*kSlotLen
+kSlotSize       EQU     12              ; slot: trap.w bit.w kind.w stuboff.w real.l
+kNTraps         EQU     11
+kKindOS         EQU     0               ; kind bits
+kKindNeedA5     EQU     1
+kKindRes        EQU     2
 
 AbcInit         PROC    EXPORT
         MOVEM.L D0-D2/A0-A2,-(SP)
@@ -51,26 +70,28 @@ AbcInit         PROC    EXPORT
         TST.W   D0
         BEQ     Bail
 
-        MOVE.L  #kStubLen+kHdrLen,D0     ; A2 = stub + control block
+        BSR     BlobLen                  ; A2 = the blob in the system heap
         DC.W    tNewPtrSysClear
         MOVE.L  A0,D0
         BEQ     Bail
         MOVE.L  A0,A2
 
-        LEA     Stub(PC),A0              ; copy the Gestalt stub to the front
+        BSR     BlobLen                  ; copy stub, block, recorder, stubs, slots
         MOVE.L  A2,A1
-        MOVEQ   #kStubLen,D0
+        LEA     Blob(PC),A0
         DC.W    tBlockMove
 
         LEA     kStubLen(A2),A1          ; A1 = control block
         MOVE.L  #'ABCR',(A1)
-        MOVE.W  #1,4(A1)                 ; layout version; armed mask stays 0
+        MOVE.W  #2,4(A1)                 ; layout version 2: recorder present; armed mask stays 0
+        LEA     Slots-Blob(A2),A0
+        MOVE.L  A0,48(A1)                ; +48: the slot table (trap, bit, kind, stub, real)
 
         MOVE.L  #kDataLen,D0             ; ring + crash slots
         DC.W    tNewPtrSysClear
         LEA     kStubLen(A2),A1          ; reload: a trap need not keep A1
         MOVE.L  A0,D0
-        BEQ.S   NoData                   ; no data block: published with ring 0, still usable
+        BEQ.S   NoData                   ; no data block: ring 0, the recorder records nothing
         MOVE.L  A0,12(A1)                ; ring base
         MOVE.L  #kRingN,16(A1)           ; ring entries
         ADD.L   #kRingN*32,D0
@@ -95,8 +116,32 @@ Not32
         LEA     kStubLen(A2),A1
         BSET    #0,47(A1)                ; flags bit 0: virtual memory on
 NoVM
-        MOVEQ   #1,D0                    ; FlushInstructionCache: the stub was copied as data
+        MOVEQ   #1,D0                    ; FlushInstructionCache: the blob was copied as data
         DC.W    tHWPriv
+
+        LEA     Slots-Blob(A2),A1        ; patch every trap in the slot table
+        MOVEQ   #kNTraps-1,D2            ; (the OS dispatcher keeps A1, D1, D2 across traps)
+PatchOne
+        MOVE.W  (A1),D0
+        BTST    #kKindOS,5(A1)
+        BNE.S   PatchOS
+        DC.W    tGetToolTrap
+        MOVE.L  A0,8(A1)                 ; real address first: the stub must never jump to 0
+        MOVE.L  A2,A0
+        ADDA.W  6(A1),A0                 ; stub
+        MOVE.W  (A1),D0
+        DC.W    tSetToolTrap
+        BRA.S   PatchNext
+PatchOS
+        DC.W    tGetOSTrap
+        MOVE.L  A0,8(A1)
+        MOVE.L  A2,A0
+        ADDA.W  6(A1),A0
+        MOVE.W  (A1),D0
+        DC.W    tSetOSTrap
+PatchNext
+        ADDA.W  #kSlotSize,A1
+        DBRA    D2,PatchOne
 
         MOVE.L  A2,A0                    ; NewGestalt('ABcr', stub)
         MOVE.L  #'ABcr',D0
@@ -105,11 +150,184 @@ Bail
         MOVEM.L (SP)+,D0-D2/A0-A2
         RTS
 
-* ---- Gestalt selector function, 20 bytes (InstallStatsGestalt, mac/src/main.c) ----------
+* D0 = BlobEnd - Blob. MPW Asm takes no forward label in an immediate, so the length is measured
+* at run time from two PC-relative addresses. Clobbers A0 and A1.
+BlobLen
+        LEA     BlobEnd(PC),A0
+        LEA     Blob(PC),A1
+        MOVE.L  A0,D0
+        SUB.L   A1,D0
+        RTS
+
+*===========================================================================================
+* The blob: copied into the system heap as one piece. Everything in it is PC-relative.
+*===========================================================================================
+Blob
+* ---- Gestalt selector function, 20 bytes (InstallStatsGestalt, mac/src/main.c) -----------
 *   LEA $12(PC),A0 / MOVEA.L 4(A7),A1 / MOVE.L A0,(A1) / MOVEA.L (A7)+,A0 / ADDQ.L #8,A7 /
-*   CLR.W (A7) / JMP (A0) / NOP  -- *response = the address 20 bytes on, result noErr
-Stub
+*   CLR.W (A7) / JMP (A0) / NOP  -- *response = the address 20 bytes on (Hdr), result noErr
         DC.W    $41FA,$0012,$226F,$0004,$2288,$205F,$508F,$4257,$4ED0,$4E71
+Hdr     DCB.B   64,0                     ; the control block, filled in by AbcInit
+
+* ---- Common: record one call, then go on to the real trap -------------------------------
+* In:  A0 = slot, (SP) = the caller's A0, 4(SP) = return address, 8(SP).. = the caller's arguments.
+* Out: every register as the caller left it, the stack as at the trap, control in the real trap.
+Common
+        MOVEM.L D0-D2/A1-A2,-(SP)        ; 20 bytes: A0 at 20(SP), return at 24(SP), args at 28(SP)
+        LEA     Hdr(PC),A1
+        MOVE.W  2(A0),D1                 ; this trap's mask bit
+        MOVE.W  6(A1),D2
+        BTST    D1,D2
+        BEQ     Out                      ; disarmed: straight through
+        TST.L   12(A1)
+        BEQ     Out                      ; no ring
+        MOVE.L  36(A1),D1                ; A5 filter
+        BEQ.S   NoFilter
+        CMP.L   CurrentA5,D1
+        BNE     Out
+        BRA.S   Filtered
+NoFilter
+        BTST    #kKindNeedA5,5(A0)       ; NewHandle/NewPtr only with a filter: too many otherwise
+        BNE     Out
+Filtered
+        BTST    #kKindRes,5(A0)
+        BEQ.S   Record
+        MOVE.L  30(SP),D1                ; GetResource(type, id): type at 30(SP), id at 28(SP)
+        CMP.L   #'DLOG',D1
+        BEQ.S   Record
+        CMP.L   #'ALRT',D1
+        BEQ.S   Record
+        CMP.L   #'MENU',D1
+        BEQ.S   Record
+        CMP.L   #'CODE',D1
+        BNE     Out
+Record
+        MOVE    SR,-(SP)                 ; from here every offset is 2 more
+        ORI     #$0700,SR                ; no interrupt between taking a slot and filling it
+        MOVE.L  20(A1),D1                ; head
+        MOVEA.L 12(A1),A2
+        MOVE.L  D1,D2
+        LSL.L   #5,D2
+        ADDA.L  D2,A2                    ; A2 = ring + head * 32
+        MOVE.L  Ticks,(A2)+              ; +0
+        MOVE.W  (A0),(A2)+               ; +4 trap word
+        MOVE.W  4(SP),(A2)+              ; +6 the caller's D0.w
+        MOVE.L  CurrentA5,(A2)+          ; +8
+        MOVE.L  26(SP),(A2)+             ; +12 return address
+        BTST    #kKindOS,5(A0)
+        BNE.S   RegArgs
+        BTST    #kKindRes,5(A0)
+        BNE.S   ResArgs
+        MOVE.L  30(SP),(A2)+             ; +16 +20 +24 the first three stack longs
+        MOVE.L  34(SP),(A2)+
+        MOVE.L  38(SP),(A2)+
+        BRA.S   Seq
+ResArgs
+        MOVE.L  32(SP),(A2)+             ; +16 resource type
+        CLR.W   (A2)+
+        MOVE.W  30(SP),(A2)+             ; +20 resource id (as a long)
+        CLR.L   (A2)+
+        BRA.S   Seq
+RegArgs
+        MOVE.L  2(SP),(A2)+              ; +16 D0, +20 A0, +24 D1 (the dispatcher's trap word)
+        MOVE.L  22(SP),(A2)+
+        MOVE.L  6(SP),(A2)+
+Seq
+        MOVE.L  8(A1),D2
+        ADDQ.L  #1,D2
+        MOVE.L  D2,8(A1)
+        MOVE.L  D2,(A2)                  ; +28 sequence number
+        CMP.L   16(A1),D2
+        BLS.S   NoDrop
+        ADDQ.L  #1,24(A1)                ; this entry overwrote one never read
+NoDrop
+        ADDQ.L  #1,D1
+        CMP.L   16(A1),D1
+        BLO.S   NoWrap
+        MOVEQ   #0,D1
+NoWrap
+        MOVE.L  D1,20(A1)
+        MOVE    (SP)+,SR
+Out
+        MOVEM.L (SP)+,D0-D2/A1-A2
+        MOVE.L  8(A0),-(SP)              ; [real][caller's A0][return]...
+        MOVEA.L 4(SP),A0                 ; the caller's A0 back
+        MOVE.L  (SP)+,(SP)               ; [real][return]...
+        RTS                              ; into the real trap, frame unchanged
+
+* ---- one stub per trap: save A0, point at the slot, record ------------------------------
+StNewWin    MOVE.L  A0,-(SP)
+            LEA     SlNewWin(PC),A0
+            BRA     Common
+StDispWin   MOVE.L  A0,-(SP)
+            LEA     SlDispWin(PC),A0
+            BRA     Common
+StNewDlg    MOVE.L  A0,-(SP)
+            LEA     SlNewDlg(PC),A0
+            BRA     Common
+StGetRes    MOVE.L  A0,-(SP)
+            LEA     SlGetRes(PC),A0
+            BRA     Common
+StMenuSel   MOVE.L  A0,-(SP)
+            LEA     SlMenuSel(PC),A0
+            BRA     Common
+StPack8     MOVE.L  A0,-(SP)
+            LEA     SlPack8(PC),A0
+            BRA     Common
+StExit      MOVE.L  A0,-(SP)
+            LEA     SlExit(PC),A0
+            BRA     Common
+StSysErr    MOVE.L  A0,-(SP)
+            LEA     SlSysErr(PC),A0
+            BRA     Common
+StNewH      MOVE.L  A0,-(SP)
+            LEA     SlNewH(PC),A0
+            BRA     Common
+StNewP      MOVE.L  A0,-(SP)
+            LEA     SlNewP(PC),A0
+            BRA     Common
+StNewCWin   MOVE.L  A0,-(SP)
+            LEA     SlNewCWin(PC),A0
+            BRA     Common
+
+* ---- slot table: trap word, mask bit, kind, stub offset in the blob, real address ---------
+* Mask bits (CORE:ARM): 0 NewWindow, 1 DisposeWindow, 2 GetNewDialog, 3 GetResource, 4 MenuSelect,
+* 5 Pack8, 6 ExitToShell, 7 SysError, 8 NewHandle, 9 NewPtr, 10 NewCWindow (color windows: SimpleText's).
+* Kind: 1 OS trap, 2 needs the A5 filter, 4 resource-type filter.
+*
+* Replaced after boot (measured on mbp2013 2026-12-10 by reading the trap table and disassembling its targets):
+* Pack8 -> the Apple Event Manager's selector dispatcher, ExitToShell -> the Process Manager's own code,
+* SysError -> the System's SysError body behind a come-from header. None of them chains back here, so these three
+* slots see only calls made before the replacement. Re-heading them later from the daemon does not help: a
+* SetTrapAddress made by an application is that application's patch (the Process Manager swaps it out for every
+* other process), and a direct write to the table is undone from its baseline at the next switch. Recording AE
+* calls of other programs needs a hook in place before that baseline (docs/LEGACY_POC.md, P5).
+* GetNewDialog and MenuSelect are patched again by dlgpatch and Route B, which DO chain back here.
+Slots
+SlNewWin    DC.W    $A913,0,0,StNewWin-Blob
+            DC.L    0
+SlDispWin   DC.W    $A914,1,0,StDispWin-Blob
+            DC.L    0
+SlNewDlg    DC.W    $A97C,2,0,StNewDlg-Blob
+            DC.L    0
+SlGetRes    DC.W    $A9A0,3,4,StGetRes-Blob
+            DC.L    0
+SlMenuSel   DC.W    $A93D,4,0,StMenuSel-Blob
+            DC.L    0
+SlPack8     DC.W    $A816,5,0,StPack8-Blob
+            DC.L    0
+SlExit      DC.W    $A9F4,6,0,StExit-Blob
+            DC.L    0
+SlSysErr    DC.W    $A9C9,7,0,StSysErr-Blob
+            DC.L    0
+SlNewH      DC.W    $A122,8,3,StNewH-Blob
+            DC.L    0
+SlNewP      DC.W    $A11E,9,3,StNewP-Blob
+            DC.L    0
+SlNewCWin   DC.W    $AA45,10,0,StNewCWin-Blob
+            DC.L    0
+            DC.W    0                    ; end of the table (the daemon walks it)
+BlobEnd
         ENDPROC
 
         END

@@ -1364,6 +1364,46 @@ strip24=true does that. Nothing is written and nothing stops the machine (D-035)
         }, "required": ["address"]}
     },
     {
+        "name": "mac_trace",
+        "description": """Trace what a classic Mac program DOES: its Toolbox calls, recorded inside the guest (daemon 0.8d80, legacy PoC P3).
+
+Needs the ABCore extension (mac/abcore/, installed in the guest's Extensions and booted).
+It head-patches eleven traps at boot and records nothing until armed; armed, every call of
+an armed trap leaves one entry in a 256-entry ring - ticks, trap, CurrentA5 (the calling
+program's A5 world), return address, three arguments - and goes on to the real trap
+unchanged. Nothing stops the machine (D-035).
+
+Traps (names for `traps`): NewWindow, NewCWindow, DisposeWindow, GetNewDialog,
+GetResource (only DLOG/ALRT/MENU/CODE), MenuSelect, Pack8 (every Apple Event Manager
+call, named by its selector: AEInstallEventHandler, AEProcessAppleEvent, AESend, ...),
+ExitToShell, SysError, NewHandle and NewPtr (these two only while an A5 filter is set).
+LIMIT: after boot the System replaces Pack8, ExitToShell and SysError with its own code
+(the AE Manager, the Process Manager), so those three record almost nothing yet -
+Apple Event calls of a program are NOT observable through mac_trace (docs/LEGACY_POC.md).
+
+Actions:
+- status: is ABCore there, what is armed, counters.
+- arm: arm `traps` (default: all but NewHandle/NewPtr); `a5` also sets the filter.
+  With `app` (a Mac path) it LAUNCHES that program and traces only it: GetResource alone
+  is armed for the launch, the program's A5 is taken from its first CODE loads, the
+  filter is set to it, then `traps` are armed. The launch itself is then in the ring.
+- disarm: record nothing (the patches stay, transparent).
+- filter: record only the process whose A5 is `a5` (0 = every process). Read a program's
+  A5 off its entries (every entry carries it) - not from mac_mem_read("CurrentA5"), which,
+  read by the daemon, is always the daemon's own A5.
+- read: entries after `from_seq` (default 0), at most `max` (default 64, max 128), oldest
+  first, decoded; `next_from` continues. A full ring overwrites its oldest entries and
+  counts them in `dropped`.""",
+        "inputSchema": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["status", "arm", "disarm", "filter", "read"], "description": "Default status."},
+            "traps": {"type": "array", "items": {"type": "string"}, "description": "For arm: trap names, or [\"all\"]."},
+            "a5": {"description": "For filter/arm: an A5 value (number or hex string); 0 = every process.", "type": ["integer", "string"]},
+            "app": {"type": "string", "description": "For arm: launch this program (Mac path) and trace only it."},
+            "from_seq": {"type": "integer", "description": "For read: return entries with a sequence number above this. Default 0."},
+            "max": {"type": "integer", "description": "For read: at most this many entries (1..128). Default 64."}
+        }, "required": []}
+    },
+    {
         "name": "mac_set_clock",
         "description": """Set the classic Mac's clock to this host's time (daemon 0.8d75).
 
@@ -4767,6 +4807,101 @@ def _memread(conn, addr: int, n: int):
     return head, data
 
 
+_TRACE_BUILD = (0, 8, 80)
+
+
+def _trace_number(v) -> int:
+    """12345, "$7B4495C", "0x7B4495C" or "7B4495C" (hex: A5 values are always written in hex) -> int"""
+    if isinstance(v, int):
+        return v
+    t = str(v).strip().lower()
+    if t.startswith("$"):
+        t = t[1:]
+    elif t.startswith("0x"):
+        t = t[2:]
+    return int(t, 16)
+
+
+def _core_cmd(conn, verb):
+    status, stdout, stderr = conn.send_command(verb, timeout=20.0)
+    if status != 0:
+        raise RuntimeError(stderr.strip() or f"{verb} answered {status}")
+    return stdout or ""
+
+
+def _trace_launch_a5(conn, CR, app: str) -> int:
+    """Launch `app` with only GetResource armed and no filter; its A5 = the A5 of the first CODE load that is not
+    the daemon's (the daemon itself loads the launch's CODE 0, under its own A5). Raises RuntimeError."""
+    import time
+    own = int.from_bytes(_memread(conn, 0x904, 4)[1], "big")          # CurrentA5, read by the daemon = its own
+    _core_cmd(conn, "TRACE:FILTER:0")
+    seq = CR.parse_kv(_core_cmd(conn, "CORE").splitlines()[0]).get("seq", 0)
+    _core_cmd(conn, "CORE:ARM:%X" % CR.mask_for(["GetResource"]))
+    status, _, stderr = conn.send_command("LAUNCH:" + app, timeout=20.0)
+    if status != 0:
+        _core_cmd(conn, "CORE:DISARM")
+        raise RuntimeError(f"launch of {app} failed: {stderr.strip() or status}")
+    for _ in range(10):
+        time.sleep(0.5)
+        _, entries = CR.parse_trace(_core_cmd(conn, "TRACE:READ:%X:80" % seq))
+        for e in entries:
+            v = int(e["a5"][1:], 16)
+            if e["trap"] == "GetResource" and e.get("detail", "").startswith("CODE") and v not in (own, 0):
+                return v
+    _core_cmd(conn, "CORE:DISARM")
+    raise RuntimeError(f"{app} launched, but no CODE load under a new A5 within 5 s (is it already running?)")
+
+
+def mac_trace(action: str = "status", traps=None, a5=None, from_seq: int = 0, max: int = 64,
+              app: Optional[str] = None) -> Dict[str, Any]:
+    """ABCore trap trace over CORE / TRACE (0.8d80)."""
+    import core_records as CR
+    try:
+        conn = get_connection()
+        if not conn.is_connected():
+            return {"success": False, "error": "Mac not connected"}
+        build = _daemon_build()
+        if _version_key(build) < _TRACE_BUILD:
+            return {"success": False, "build": build,
+                    "error": f"mac_trace needs daemon 0.8d80; this one is {build or 'unknown'} (mac_update_daemon)."}
+        if not _host_has("trace"):
+            return {"success": False, "build": build, "error": f"TRACE: {_OLD_HOST}"}
+        action = (action or "status").lower()
+        try:
+            if app and action == "arm":
+                a5 = _trace_launch_a5(conn, CR, app)
+            if a5 is not None and action in ("arm", "filter"):
+                _core_cmd(conn, "TRACE:FILTER:%X" % _trace_number(a5))
+            if action == "arm":
+                names = traps or [n for _, n in CR.TRAPS if n.lower() not in CR.NEEDS_A5]
+                mask = CR.mask_for(names)
+                _core_cmd(conn, "CORE:ARM:%X" % mask)
+            elif action == "disarm":
+                _core_cmd(conn, "CORE:DISARM")
+            elif action == "read":
+                n = int(max or 64)
+                if not 1 <= n <= 128:
+                    return {"success": False, "error": "max must be 1..128"}
+                head, entries = CR.parse_trace(_core_cmd(conn, "TRACE:READ:%X:%X" % (int(from_seq or 0), n)))
+                return {"success": True, "seq": head.get("seq"), "dropped": head.get("dropped"),
+                        "armed": CR.names_for(head.get("armed", 0)), "a5filter": "$%X" % head.get("a5filter", 0),
+                        "entries": entries, "next_from": entries[-1]["seq"] if entries else int(from_seq or 0)}
+            elif action not in ("status", "filter"):
+                return {"success": False, "error": "action is status, arm, disarm, filter or read"}
+        except ValueError as e:
+            return {"success": False, "error": str(e)}
+        core = CR.parse_kv(_core_cmd(conn, "CORE").splitlines()[0])
+        return {"success": True, "build": build, "version": core.get("version"), "armed": CR.names_for(core.get("armed", 0)),
+                "mask": "$%X" % core.get("armed", 0), "seq": core.get("seq"), "dropped": core.get("dropped"),
+                "a5filter": "$%X" % core.get("a5filter", 0), "ring": "$%X" % core.get("ring", 0),
+                "entries": core.get("entries"), "vm": bool(core.get("flags", 0) & 1),
+                "mode32": bool(core.get("flags", 0) & 2)}
+    except RuntimeError as e:
+        return {"success": False, "error": str(e)}
+    except Exception as e:  # noqa: BLE001
+        return {"success": False, "error": f"{type(e).__name__}: {e}"}
+
+
 def mac_mem_read(address, length: int = 64, deref: bool = False, strip24: bool = False,
                  disassemble: bool = False) -> Dict[str, Any]:
     """Read guest RAM/ROM over MEMREAD (0.8d78)."""
@@ -5112,6 +5247,7 @@ TOOL_HANDLERS = {
     "mac_reboot": mac_reboot,
     "mac_set_clock": mac_set_clock,
     "mac_mem_read": mac_mem_read,
+    "mac_trace": mac_trace,
     "mac_shutdown": mac_shutdown,
     "mac_update_daemon": mac_update_daemon,
     "mac_generate_compilable": mac_generate_compilable,

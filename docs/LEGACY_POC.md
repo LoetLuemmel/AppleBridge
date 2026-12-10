@@ -65,10 +65,23 @@ m68k_disasm.py · code_map.py · core_records.py · crash_report.py · behaviour
 
 ## Trace entry (32 bytes)
 
-Ticks · trap word · selector or flags · CurrentA5 · return address · three arguments · sequence number.
-Traps (each behind its own mask bit): NewWindow, DisposeWindow, GetNewDialog, GetResource (DLOG/ALRT/MENU/CODE),
-MenuSelect, Pack8 selectors AEInstallEventHandler / AEProcessAppleEvent / AESend, ExitToShell, SysError; NewHandle and
-NewPtr behind a separate bit that requires the A5 filter. A full ring overwrites its oldest entries and counts them.
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | Ticks |
+| 4 | 2 | trap word |
+| 6 | 2 | the caller's D0, low word (the Pack8 selector names the Apple Event call; SysError's error) |
+| 8 | 4 | CurrentA5 (which program) |
+| 12 | 4 | return address (for an OS trap: inside the dispatcher) |
+| 16 | 12 | three arguments: the first three stack longs; GetResource the type and the id; an OS trap D0, A0, D1 |
+| 28 | 4 | sequence number (1, 2, …; 0 = an empty slot) |
+
+Mask bits, one per trap (`CORE:ARM`): 0 NewWindow, 1 DisposeWindow, 2 GetNewDialog, 3 GetResource (only DLOG, ALRT,
+MENU, CODE), 4 MenuSelect, 5 Pack8, 6 ExitToShell, 7 SysError, 8 NewHandle, 9 NewPtr, 10 NewCWindow. NewHandle and
+NewPtr record only while an A5 filter is set. Pack8, ExitToShell and SysError are replaced after boot (by the Apple
+Event Manager, the Process Manager and the System, none chaining back), so they record only calls made before that;
+re-heading them from the daemon cannot work, because the Process Manager makes an application's trap patch private to
+that application and undoes direct table writes at the next switch (measured 2026-12-10). Recording other programs'
+Apple Event calls needs a hook in place before the Process Manager's baseline - an open design point for P5.
 
 ## Crash record
 
@@ -87,7 +100,7 @@ and copies the record to `Preferences:AppleBridge Crashes:`.
 | `MEMREAD:<addr>:<len>` | hex of up to 4096 bytes of RAM (up to Gestalt's RAM size: `MemTop` is not the top of RAM under System 7) or ROM; anything else refused before it is touched. No prefs switch: whoever reaches the bridge can already run any ToolServer command, so a read-only view adds no exposure |
 | `CORE` | presence, version, mask, counters, flags |
 | `CORE:ARM:<mask hex>` / `CORE:DISARM` | set or clear patch bits, then the same report as `CORE`; `-5551` when the extension is not loaded |
-| `TRACE:READ:<from>:<max>` | records after a sequence number |
+| `TRACE:READ:<from>:<max>` | records after a sequence number, oldest first, at most 128 (both numbers hex, like every field of the reply) |
 | `TRACE:FILTER:<A5>` | restrict to one process |
 | `CRASH:READ[:CLEAR]` | the newest unread crash record |
 

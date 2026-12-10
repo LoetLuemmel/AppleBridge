@@ -3159,3 +3159,23 @@ Measured on dev2019. The tool reads a file's `'aete'` and returns its events (ea
   `user interaction` back on `allowed`, compare timed out behind its "Compare Results"
   dialog, and a quit sent next was lost. The real mouse missed the OK button twice; a
   synthetic Return closed it (a modal dialog reads keys from the event queue).
+
+## 2026-12-10 — A reply one command late, and a trap patch that only its owner sees
+
+* **A routed verb whose branch forgets `out` answers with the previous command's reply.** In
+  `host_server.py`'s control loop every branch sets `resp` and then `out`; P2 inserted the CORE branch
+  between MEMREAD's two lines, so MEMREAD kept `resp` and lost `out`, and the next new verb (TRACE)
+  was written without one too. Symptom: `TRACE:READ` answered with the CORE report, then with a
+  PROCLIST listing - always the command before. Nothing fails, nothing is logged.
+  `tests/test_core_records.py` now checks every branch that calls `send_raw` also sets `out`.
+* **A trap patch made by a running program is that program's.** The daemon re-heading Pack8 with
+  `SetToolTrapAddress` recorded its OWN Apple Event calls and none of SimpleText's: the Process Manager
+  swaps an application's patches out when another process runs. Writing the trap table directly
+  ($E00 + 4 × index) does not help either - it was undone at the next switch. Only a patch made at
+  boot, by an INIT, is global; and a trap the System replaces after the INITs (Pack8, ExitToShell,
+  SysError on 7.6.1) leaves an INIT's head patch behind with no calls. Check where a trap really goes
+  with `mac_mem_read` on the table entry and a disassembly of its target, not with
+  `GetToolTrapAddress` from the daemon, which answers for the daemon's own context.
+* **An MPW tool run longer than the Apple Event timeout still runs; its reply arrives later.** A
+  million-call `trapbench` came back empty, and the NEXT `mpw_execute` returned its result. Keep a
+  measured run well under 30 s, and read a counter (ABCore's `seq`) instead of trusting an empty reply.

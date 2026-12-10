@@ -7292,8 +7292,11 @@ msinstall_reply:
         return ok;
     }
 
-    /* CORE verb: the ABCore control block, CORE:ARM:<hex> / CORE:DISARM (legacy PoC P2). Exactly CORE or CORE:... */
-    if (strncmp(request, PROTO_CORE, 4) == 0 && (requestLen == 4 || request[4] == ':' || request[4] == '\r' || request[4] == '\n')) {
+    /* CORE verb: the ABCore control block, CORE:ARM:<hex> / CORE:DISARM (legacy PoC P2). Exactly CORE or CORE:...
+     * TRACE:READ/TRACE:FILTER (P3) take the same branch - CoreVerb hands them on. The match is a function because
+     * ProcessRequest is at SC's limit: one more block, or one more || here, and SC stops with "Internal error
+     * compiling ProcessRequest" (CGcntrl.c line 638, 2026-12-10). */
+    if (IsCoreVerb(request, requestLen)) {
         Boolean ok;
         SetActivity("CORE");
         ok = CoreVerb(conn, request, requestLen);

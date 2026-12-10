@@ -64,7 +64,8 @@ def test_every_failure_path_ends_in_the_register_restore():
 
 
 def test_stub_is_the_daemons_proven_gestalt_stub():
-    stub = re.search(r"^Stub\s*\n\s*DC\.W\s+(.+)$", INIT, re.M).group(1)
+    stub = re.search(r"^\s*DC\.W\s+(\$41FA,.+)$", INIT, re.M).group(1)
+    assert INIT.index("$41FA,$0012") > INIT.index("\nBlob") and INIT.index("\nHdr") > INIT.index("$41FA,$0012")
     words = [w.strip().lstrip("$").lower() for w in stub.split(",")]
     m = re.search(r"kStub\[10\]\s*=\s*\{(.+?)\}", MAIN, re.S).group(1)
     daemon = [w.strip()[2:].lower() for w in m.split(",") if w.strip()]
@@ -91,7 +92,7 @@ def test_offsets_match_the_design_doc():
         assert d[field] == off, (field, d)
         assert re.search(rf"\b{off}\(A1\)", INIT), (field, off)
     assert d["armed mask (0 at boot)"] == 6 and "(b + 6)" in VERBS
-    assert d["layout version"] == 4 and "MOVE.W  #1,4(A1)" in INIT
+    assert d["layout version"] == 4 and "MOVE.W  #2,4(A1)" in INIT   # 2: the recorder (P3)
     flags = [k for k in d if k.startswith("flags")][0]
     assert d[flags] == 44 and "BSET    #0,47(A1)" in INIT and "BSET    #1,47(A1)" in INIT
     for off in (8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48):  # the daemon reports every long field
@@ -117,8 +118,10 @@ def test_the_host_routes_core():
 
 def test_daemon_dispatch_matches_core_exactly():
     i = MAIN.index('SetActivity("CORE")')
-    cond = MAIN[MAIN.rindex("if (", 0, i):i]
-    assert "requestLen == 4 || request[4] == ':'" in cond     # not CORELOAD or any other CORE... word
+    assert "IsCoreVerb(request, requestLen)" in MAIN[MAIN.rindex("if (", 0, i):i]
+    fn = VERBS[VERBS.index("Boolean IsCoreVerb("):VERBS.index("Boolean CoreVerb(")]
+    assert "requestLen == 4 || request[4] == ':'" in fn       # not CORELOAD or any other CORE... word
+    assert "strncmp(request, PROTO_TRACE, 6)" in fn           # TRACE: (P3) rides the same branch
 
 
 if __name__ == "__main__":
