@@ -30,6 +30,16 @@
             "statusMessage": "Watching the session channel"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 \"$CLAUDE_PROJECT_DIR/host/tools/plan_guard.py\"",
+            "timeout": 15,
+            "statusMessage": "Checking the plan run's checklist"
+          }
+        ]
       }
     ]
   }
