@@ -4469,14 +4469,14 @@ static Boolean ScrapGiveBack(void)
     return gotBack;
 }
 
-/* CLIPGET's read: the front application's TEXT scrap, fetched by a round trip
- * through the front (see above). Returns GetScrap's result: >= 0 length, or a
- * negative error (noTypeErr: the scrap holds no TEXT). */
-static long ReadFrontScrap(Handle h)
+/* CLIPGET's read: the front application's scrap of type t ('TEXT', 'PICT', ...),
+ * fetched by a round trip through the front (see above). Returns GetScrap's
+ * result: >= 0 length, or a negative error (noTypeErr: no such type on it). */
+static long ReadFrontScrap(Handle h, ResType t)
 {
     long off = 0, n;
     (void)ScrapTakeFront();
-    n = GetScrap(h, 'TEXT', &off);
+    n = GetScrap(h, t, &off);
     (void)ScrapGiveBack();
     return n;
 }
@@ -6963,11 +6963,17 @@ msinstall_reply:
 
     /* CLIPGET verb: return the guest's 'TEXT' scrap (clipboard) as the reply.
      * Basilisk II mirrors this scrap with the host pasteboard, so it doubles as a
-     * host<->guest text side-channel. */
+     * host<->guest text side-channel. CLIPGET:<type> (0.8d74) reads another scrap
+     * type, e.g. CLIPGET:PICT - the bytes as they are; the host base64s them. */
     if (strncmp(request, PROTO_CLIPGET, strlen(PROTO_CLIPGET)) == 0 &&
-        (request[7] == '\0' || request[7] == '\r' || request[7] == '\n')) {
+        (request[7] == '\0' || request[7] == '\r' || request[7] == '\n' ||
+         (request[7] == ':' && requestLen >= 12))) {
         Handle h;
         long n;
+        ResType st = 'TEXT';
+        if (request[7] == ':')
+            st = ((ResType)(unsigned char)request[8] << 24) | ((ResType)(unsigned char)request[9] << 16) |
+                 ((ResType)(unsigned char)request[10] << 8) | (ResType)(unsigned char)request[11];
         SetActivity("CLIPGET");
         cmdResult.exitCode = 0;
         cmdResult.outData = NULL;
@@ -6975,7 +6981,7 @@ msinstall_reply:
         cmdResult.errData[0] = '\0';
         h = NewHandle(0);
         if (h != NULL) {
-            n = ReadFrontScrap(h);             /* the FRONT app's scrap: >=0 length, or negative error */
+            n = ReadFrontScrap(h, st);         /* the FRONT app's scrap: >=0 length, or negative error */
             if (n >= 0) { cmdResult.outData = h; cmdResult.outLen = n; }
             else { DisposeHandle(h); }         /* no TEXT on the scrap: empty reply */
         }
@@ -6988,37 +6994,81 @@ msinstall_reply:
         return true;
     }
 
-    /* CLIPSET verb: replace the guest 'TEXT' scrap. CLIPSET:<len>\n<textBytes>. */
+    /* CLIPSET verb: replace the guest scrap. CLIPSET:<len>\n<bytes> sets 'TEXT';
+     * CLIPSET:<type>:<len>\n<bytes> (0.8d74) another type, e.g. 'PICT'. The bytes
+     * go into a Handle of their own, read straight from the link: the request
+     * buffer holds MAX_COMMAND_LENGTH (8 KB), and a picture is larger than that -
+     * so was every text over 8 KB, cut short in silence before 0.8d74. */
     if (strncmp(request, PROTO_CLIPSET, strlen(PROTO_CLIPSET)) == 0) {
         long p = (long)strlen(PROTO_CLIPSET);
-        long clipLen = 0, headerEnd, total;
+        long clipLen = 0, headerEnd, have;
+        ResType st = 'TEXT';
+        Handle clip = NULL;
         OSErr serr;
         SetActivity("CLIPSET");
+        if (requestLen >= p + 5 && request[p + 4] == ':' && !(request[p] >= '0' && request[p] <= '9')) {
+            st = ((ResType)(unsigned char)request[p] << 24) | ((ResType)(unsigned char)request[p + 1] << 16) |
+                 ((ResType)(unsigned char)request[p + 2] << 8) | (ResType)(unsigned char)request[p + 3];
+            p += 5;
+        }
         while (request[p] >= '0' && request[p] <= '9') clipLen = clipLen * 10 + (request[p++] - '0');
         if (request[p] == '\n' || request[p] == '\r') p++;
         headerEnd = p;
-        total = headerEnd + clipLen;
-        if (total > requestLen && total <= MAX_COMMAND_LENGTH + 256) {
+        if (clipLen < 0) clipLen = 0;
+        clip = NewHandle(clipLen);
+        if (clip == NULL) {
+            /* the bytes are still on the link: read them off, or the next reply is theirs */
+            long left = clipLen - (requestLen - headerEnd), chunk;
             unsigned long lastProgress = TickCount();
-            while (requestLen < total) {
+            while (left > 0) {
+                chunk = 0;
+                if (ABRecv(conn, request, left > MAX_COMMAND_LENGTH ? MAX_COMMAND_LENGTH : left, &chunk) == noErr
+                    && chunk > 0) { left -= chunk; lastProgress = TickCount(); }
+                else if (TickCount() - lastProgress > 600) break;
+                else SystemTask();
+            }
+            strcpy(responseBuffer, "STATUS:-1\rSTDOUT:0\rSTDERR:26\rCLIPSET: not enough memory\r\r");
+            NoteErr("clipboard");
+            ABSend(conn, responseBuffer, strlen(responseBuffer));
+            gLastTX = TickCount();
+            gTXCount++;
+            return true;
+        }
+        have = requestLen - headerEnd;
+        if (have > clipLen) have = clipLen;
+        if (have > 0) BlockMoveData(request + headerEnd, *clip, have);
+        HLock(clip);
+        {
+            unsigned long lastProgress = TickCount();
+            while (have < clipLen) {
                 long chunk = 0;
-                OSStatus rerr = ABRecv(conn, request + requestLen,
-                                            (MAX_COMMAND_LENGTH + 256) - requestLen, &chunk);
-                if (rerr == noErr && chunk > 0) { requestLen += chunk; lastProgress = TickCount(); }
+                OSStatus rerr = ABRecv(conn, *clip + have, clipLen - have, &chunk);
+                if (rerr == noErr && chunk > 0) { have += chunk; lastProgress = TickCount(); }
                 else if (rerr == kABNoData) { if (TickCount() - lastProgress > 600) break; SystemTask(); }
                 else break;
             }
         }
-        if (clipLen > requestLen - headerEnd) clipLen = requestLen - headerEnd;
-        if (clipLen < 0) clipLen = 0;
+        if (have < clipLen) {
+            /* the link stalled: a cut picture is not a picture, and a cut text is a silent loss */
+            HUnlock(clip);
+            DisposeHandle(clip);
+            strcpy(responseBuffer, "STATUS:-1\rSTDOUT:0\rSTDERR:34\rCLIPSET: link stalled, nothing set\r\r");
+            NoteErr("clipboard");
+            ABSend(conn, responseBuffer, strlen(responseBuffer));
+            gLastTX = TickCount();
+            gTXCount++;
+            return true;
+        }
         /* Write AS the front process, then hand the front back: the switch away
          * carries the daemon's changed scrap to the application that returns.
          * Writing first and switching after lost the text on System 7.0 -- the
          * switch IN handed the daemon the front app's old scrap over it. */
         (void)ScrapTakeFront();
         ZeroScrap();
-        serr = (OSErr)PutScrap(clipLen, 'TEXT', request + headerEnd);
+        serr = (OSErr)PutScrap(clipLen, st, *clip);
         (void)ScrapGiveBack();         /* always: a failed PutScrap still returns the front */
+        HUnlock(clip);
+        DisposeHandle(clip);
         if (serr == noErr) {
             char body[64], *b; long blen;
             /* ClipSet f=<1 ok|0 no|err> b=<1|0|err> t=<ticks> -- the two legs of the front round-trip */
@@ -7032,7 +7082,7 @@ msinstall_reply:
         else {
             /* Braced 2026-11-22: unbraced, NoteErr ran after EVERY CLIPSET, so each
              * successful one counted an error and set lasterr=clipboard. */
-            strcpy(responseBuffer, "STATUS:-1\rSTDOUT:0\rSTDERR:13\rPutScrap error\r\r");
+            strcpy(responseBuffer, "STATUS:-1\rSTDOUT:0\rSTDERR:14\rPutScrap error\r\r");
             NoteErr("clipboard");
         }
         ABSend(conn, responseBuffer, strlen(responseBuffer));

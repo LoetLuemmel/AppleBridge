@@ -1082,12 +1082,22 @@ when the server restarts; disable=true removes them and forgets it. Needs the pr
     },
     {
         "name": "mac_clipboard_get",
-        "description": """Read the classic Mac's clipboard (the 'TEXT' scrap).
+        "description": """Read the classic Mac's clipboard (the scrap).
 
-Returns the guest clipboard text. Basilisk II mirrors this scrap with the host
-pasteboard, so it doubles as a host<->guest text side-channel — handy for small
-payloads when a file transfer is overkill.""",
-        "inputSchema": {"type": "object", "properties": {}, "required": []}
+Default: the 'TEXT' scrap, returned as text. Basilisk II mirrors this scrap with
+the host pasteboard, so it doubles as a host<->guest text side-channel.
+
+type='PICT' (daemon 0.8d74): the picture on the clipboard - what Photoshop,
+ResEdit or any other program copied - saved to host_path (default
+~/.applebridge/clipboard/clip-<time>.pict, a PICT file with its 512-byte header)
+plus a PNG beside it to look at (`png`). The PNG shows the picture's bitmap; a
+picture drawn only from lines or text gets `png_note` instead. Other 4-character
+types are saved as raw bytes. Works on real hardware and remote guests too: the
+bytes travel over the bridge, not through a host pasteboard.""",
+        "inputSchema": {"type": "object", "properties": {
+            "type": {"type": "string", "description": "Scrap type: TEXT (default), PICT, or another 4-character type."},
+            "host_path": {"type": "string", "description": "Where to save a non-TEXT scrap on the host."}
+        }, "required": []}
     },
     {
         "name": "mac_clipboard_set",
@@ -1097,14 +1107,22 @@ After this, the guest can Paste the text anywhere. Under Basilisk II the host
 server also puts the plain text on the HOST pasteboard: the emulator's own
 guest<->host mirror wrote RTF it could not read back, so a front application's
 GetScrap came up empty (measured 2026-08-30); a plain string on the host
-pasteboard is what its GetScrap hook imports correctly. Text only; intended for
-small payloads (bounded ~8 KB — use mac_put_file for anything large).""",
+pasteboard is what its GetScrap hook imports correctly.
+
+host_path (daemon 0.8d74): put a PICTURE on the clipboard instead - a .pict file
+as it is, or a .png/.jpg/.gif turned into an 8-bit PICT in the Mac's system
+palette (host/tools/pict_encode.py). The guest can then Paste it into any program
+that takes pictures. type names another 4-character scrap type for raw bytes.
+Since 0.8d74 neither text nor picture is held to the old ~8 KB limit; on an older
+daemon a text over 8 KB is refused rather than cut.""",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "text": {"type": "string", "description": "Text to place on the Mac clipboard"}
+                "text": {"type": "string", "description": "Text to place on the Mac clipboard"},
+                "host_path": {"type": "string", "description": "A host file to put on the clipboard instead: a picture (.pict/.png/.jpg/.gif) or raw bytes"},
+                "type": {"type": "string", "description": "Scrap type for host_path: PICT (default for images) or another 4-character type."}
             },
-            "required": ["text"]
+            "required": []
         }
     },
     {
@@ -3361,37 +3379,169 @@ def mac_send_apple_event(target_creator: str, event_class: str, event_id: str,
         return {"success": False, "error": str(e)}
 
 
-def mac_clipboard_get() -> Dict[str, Any]:
-    """Read the guest TEXT scrap (clipboard)."""
+# CLIPGET:<type> / CLIPSET:<type>:<len> and CLIPSET past 8 KB need daemon 0.8d74. An older daemon does not refuse
+# them: CLIPGET:PICT falls through to ToolServer and answers STATUS:0 with nothing, CLIPSET:PICT:<n> parses as a
+# zero-length TEXT and EMPTIES the clipboard, a text over 8 KB was cut in silence. So the host asks the build first.
+_CLIP_TYPED = (0, 8, 74)
+_CLIP_TEXT_OLD_LIMIT = 8000
+CLIP_DIR = os.path.join(os.path.expanduser("~"), ".applebridge", "clipboard")
+
+
+def _daemon_build() -> str:
+    raw = mac_status().get("raw") or ""
+    return raw.split("build=")[-1].split(";")[0] if "build=" in raw else ""
+
+
+def _clip_type(scrap_type: Optional[str]) -> str:
+    t = (scrap_type or "TEXT")
+    if len(t) > 4:
+        raise ValueError(f"a scrap type is 4 characters: {t!r}")
+    return t.ljust(4)
+
+
+def _clip_needs_new_daemon(what: str) -> Optional[Dict[str, Any]]:
+    build = _daemon_build()
+    if _version_key(build) < _CLIP_TYPED:
+        return {"success": False, "build": build,
+                "error": f"{what} needs daemon 0.8d74; this one is {build or 'unknown'} (mac_update_daemon). An older "
+                         "daemon would answer it wrongly in silence, so it is not sent."}
+    return None
+
+
+def mac_clipboard_get(type: Optional[str] = None, host_path: Optional[str] = None) -> Dict[str, Any]:
+    """Read the guest scrap (clipboard): TEXT as text; another type (PICT, ...) as bytes into a host file."""
+    try:
+        st = _clip_type(type)
+    except ValueError as e:
+        return {"success": False, "error": str(e)}
     try:
         conn = get_connection()
         if not conn.is_connected():
             return {"success": False, "error": "Mac not connected"}
-        status, stdout, stderr = conn.send_command("CLIPGET", timeout=30.0)
-        return {
-            "success": status == 0,
-            "text": stdout if stdout else "",
-            "error": stderr if stderr else None,
-        }
+        exact = _version_key(_daemon_build()) >= _CLIP_TYPED
+        if st == "TEXT" and not host_path and not exact:
+            # an old daemon: the plain reply, whose trailing line ends the reply parser strips
+            status, stdout, stderr = conn.send_command("CLIPGET", timeout=30.0)
+            return {
+                "success": status == 0,
+                "text": stdout if stdout else "",
+                "error": stderr if stderr else None,
+            }
+        if not exact:
+            return _clip_needs_new_daemon(f"CLIPGET:{st}")
+        status, stdout, stderr = conn.send_command(f"CLIPGET:{st}", timeout=120.0)
+        if status != 0:
+            return {"success": False, "status": status, "error": stderr or f"CLIPGET:{st} failed"}
+        data = base64.b64decode(stdout or "")
+        if st == "TEXT" and not host_path:
+            # base64 carries the text exactly - a final CR included, which the plain reply loses (2026-12-10)
+            return {"success": True, "text": data.decode("mac_roman"), "error": None}
+        if not data:
+            return {"success": True, "type": st, "bytes": 0, "empty": True,
+                    "note": f"the clipboard holds no '{st}'"}
+        os.makedirs(CLIP_DIR, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        ext = ".pict" if st == "PICT" else ".bin"
+        path = host_path or os.path.join(CLIP_DIR, f"clip-{stamp}{ext}")
+        result: Dict[str, Any] = {"success": True, "type": st, "bytes": len(data), "path": path}
+        with open(path, "wb") as fh:
+            # a PICT FILE has 512 header bytes in front of the picture; programs that open .pict expect them
+            fh.write((bytes(512) if st == "PICT" else b"") + data)
+        if st == "PICT":
+            import pict_decode
+            top, left, bottom, right = pict_decode.frame(data)
+            result["frame"] = {"width": right - left, "height": bottom - top}
+            try:
+                img = pict_decode.decode(data)
+                png = os.path.splitext(path)[0] + ".png"
+                with open(png, "wb") as fh:
+                    fh.write(img["png"])
+                result["png"] = png
+                result["depth"] = img["depth"]
+            except Exception as e:                    # the bytes are saved either way; say why there is no preview
+                result["png_note"] = f"no preview: {e}"
+        return result
     except Exception as e:
         return {"success": False, "error": str(e)}
 
 
-def mac_clipboard_set(text: str) -> Dict[str, Any]:
-    """Set the guest TEXT scrap (clipboard)."""
+def _image_size(path: str):
+    """(width, height) of a PNG or GIF from its header, else None. pict_encode.py defaults to 200x200: without the
+    size a 160x120 picture arrived squeezed into a square (2026-12-10)."""
+    import struct
+    with open(path, "rb") as fh:
+        head = fh.read(32)
+    if head[:8] == b"\x89PNG\r\n\x1a\n":
+        return struct.unpack(">II", head[16:24])
+    if head[:6] in (b"GIF87a", b"GIF89a"):
+        return struct.unpack("<HH", head[6:10])
+    return None
+
+
+def _picture_from_file(path: str) -> bytes:
+    """A host file -> PICT bytes for the scrap. .pict/.pct as they are (a file's 512-byte header dropped); any other
+    image through host/tools/pict_encode.py (needs Pillow, so it runs in its own `uv run --with Pillow`)."""
+    import pict_decode
+    with open(path, "rb") as fh:
+        head = fh.read()
+    if path.lower().endswith((".pict", ".pct")) or pict_decode.strip_file_header(head)[10:12] == b"\x00\x11":
+        return pict_decode.strip_file_header(head)
+    import subprocess
+    import tempfile
+    out = tempfile.mkdtemp(prefix="clippict-")
+    enc = os.path.join(_HOST_DIR, "tools", "pict_encode.py")
+    size = _image_size(path)
+    r = subprocess.run(["uv", "run", "--with", "Pillow", "python", enc, path, out, "--system-palette"]
+                       + (["--size", f"{size[0]}x{size[1]}"] if size else []),
+                       capture_output=True, text=True, timeout=180)
+    pict = os.path.join(out, "splash.pict")
+    if r.returncode != 0 or not os.path.exists(pict):
+        raise ValueError(f"could not turn {os.path.basename(path)} into a PICT: {(r.stderr or r.stdout)[-300:]}")
+    with open(pict, "rb") as fh:
+        return fh.read()
+
+
+def mac_clipboard_set(text: Optional[str] = None, host_path: Optional[str] = None,
+                      type: Optional[str] = None) -> Dict[str, Any]:
+    """Set the guest scrap (clipboard): `text` as TEXT, or a host file - a picture (.pict, or .png/.jpg/.gif
+    converted to an 8-bit PICT) or raw bytes of `type`."""
     try:
+        if (text is None) == (host_path is None):
+            return {"success": False, "error": "give either text or host_path"}
+        if host_path is not None:
+            if not os.path.exists(host_path):
+                return {"success": False, "error": f"no such file: {host_path}"}
+            st = _clip_type(type or ("PICT" if not host_path.lower().endswith((".txt", ".bin")) else "TEXT"))
+            if st == "PICT":
+                data = _picture_from_file(host_path)
+            else:
+                with open(host_path, "rb") as fh:
+                    data = fh.read()
+        else:
+            st = _clip_type(type)
+            data = (text or "").encode("mac_roman", errors="replace")
         conn = get_connection()
         if not conn.is_connected():
             return {"success": False, "error": "Mac not connected"}
-        b64 = base64.b64encode(
-            (text or "").encode("mac_roman", errors="replace")).decode("ascii")
-        status, stdout, stderr = conn.send_command("CLIPSET:" + b64, timeout=30.0)
-        return {
+        if st != "TEXT" or len(data) > _CLIP_TEXT_OLD_LIMIT:
+            refusal = _clip_needs_new_daemon(f"CLIPSET of {len(data)} bytes of '{st}'")
+            if refusal:
+                return refusal
+        b64 = base64.b64encode(data).decode("ascii")
+        verb = "CLIPSET:" + b64 if st == "TEXT" else f"CLIPSET:{st}:" + b64
+        status, stdout, stderr = conn.send_command(verb, timeout=60.0 + len(data) / 20000.0)
+        result = {
             "success": status == 0,
-            "bytes": len((text or "").encode("mac_roman", errors="replace")),
+            "type": st,
+            "bytes": len(data),
             "message": stdout if stdout else None,
             "error": stderr if stderr else None,
         }
+        if st == "PICT" and status == 0:
+            import pict_decode
+            top, left, bottom, right = pict_decode.frame(data)
+            result["frame"] = {"width": right - left, "height": bottom - top}
+        return result
     except Exception as e:
         return {"success": False, "error": str(e)}
 

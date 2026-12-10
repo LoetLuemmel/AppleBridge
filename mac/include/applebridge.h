@@ -70,8 +70,8 @@
 #define PROTO_STAT "STAT"              /* host->daemon: report liveness counters */
 #define PROTO_AESEND "AESEND:"         /* host->daemon: send an arbitrary Apple Event */
 #define PROTO_AEDESC "AEDESC:"         /* host->daemon: the same, parameters as a descriptor tree (0.8d69) */
-#define PROTO_CLIPGET "CLIPGET"        /* host->daemon: read the guest TEXT scrap */
-#define PROTO_CLIPSET "CLIPSET:"       /* host->daemon: set the guest TEXT scrap */
+#define PROTO_CLIPGET "CLIPGET"        /* host->daemon: read the guest scrap; CLIPGET:<type> another type (0.8d74) */
+#define PROTO_CLIPSET "CLIPSET:"       /* host->daemon: set the guest scrap; CLIPSET:<type>:<len> another type (0.8d74) */
 #define PROTO_LISTDIR "LISTDIR:"       /* host->daemon: native directory listing (no ToolServer) */
 #define PROTO_TREE    "TREE:"          /* host->daemon: folder tree, DOS TREE /A style (no ToolServer) */
 #define PROTO_TREEOPT "TREE/"          /* host->daemon: TREE with options: /F files (DOS), /D save to disk */
