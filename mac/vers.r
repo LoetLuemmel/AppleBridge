@@ -6,7 +6,7 @@
  * the classic way to tell builds apart (replacing ad-hoc names like
  * "AppleBridge5"). One 'vers' file stamps the whole suite uniformly.
  *
- * This build: 0.8 development — d82 hooks the Apple Event Manager for the ABCore recorder (legacy PoC P5): CORE:ARM
+ * This build: 0.8 development — d83 drops the retained screenshot frame when memory runs short (PowerBook Duo); d82 hooked the Apple Event Manager for the ABCore recorder (legacy PoC P5): CORE:ARM
  * with bit 5 writes a JMP over the AE dispatcher's first 8 bytes (shared by every process), clearing it or a shutdown
  * puts them back; Pack8 entries then carry the event installed, received or created (2026-12-10).
  * d81 reads the ABCore crash slots (legacy PoC P4): CRASH:READ answers the newest
@@ -233,16 +233,16 @@
 
 resource 'vers' (1) {
     0x00, 0x80,          /* 0.8.0 in BCD: major=0, minor=8, bugfix=0 */
-    development, 0x82,   /* development stage, non-release revision 68 (BCD) */
+    development, 0x83,   /* development stage, non-release revision 68 (BCD) */
     verUS,
-    "0.8d82",            /* short version -> Finder "Version" column + Get Info */
-    "AppleBridge 0.8d82 - ABCore AE observation"  /* long -> Get Info */
+    "0.8d83",            /* short version -> Finder "Version" column + Get Info */
+    "AppleBridge 0.8d83 - screenshot gives back its delta base when memory runs short"  /* long -> Get Info */
 };
 
 resource 'vers' (2) {
     0x00, 0x80,
-    development, 0x82,
+    development, 0x83,
     verUS,
-    "0.8d82",
+    "0.8d83",
     "AppleBridge"        /* the shared/suite version line */
 };

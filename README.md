@@ -595,7 +595,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d82 ("ABCore AE observation") — the version the
+**Current daemon:** 0.8d83 ("screenshot gives back its delta base when memory runs short") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect
