@@ -3262,3 +3262,8 @@ the Finder did nothing (defect 11, since 2026-12-05). The ABCore trace and a rea
 
 Lesson: a counter that says "delivered" is not a command that ran. The July proof counted; this one looked at the
 screen and the trace.
+* **The G4 under native Mac OS 9.2.2 (same evening):** `ABMenuInit` assembled and linked on the G4 itself
+  (`Asm msinit.a`, `Link -rt INIT=0 -m MSInit -ra =resSysHeap,resLocked`), put in Extensions, restart (the native
+  boot took about five minutes to dial back). `MSINSTALL` adopted the block; (256,1) with the daemon's own click
+  opened *About This Computer*. The 68K head patch on a PowerPC-native `MenuSelect` works through Mixed Mode, and
+  Finder 9 follows the same 256 + bar-position rule.
