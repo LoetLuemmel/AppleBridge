@@ -3211,3 +3211,7 @@ Measured on dev2019. The tool reads a file's `'aete'` and returns its events (ea
 * **An observation needs the program NOT running.** What a program installs, it installs at launch: a program
   already running loads no CODE under a new A5, and `mac_app_analyze(observe_seconds=)` refuses rather than report
   an empty picture.
+* **A file's raw resource-fork hash changes on a guest; its resources do not.** LostSqrt copied to mbp2013 and back
+  differed from the pinned fixture in 5 bytes at 70..117, all in the fork header's reserved area, which the system
+  writes. Identify a program version by `rsrc_patch.content_sha256` (type, id, attributes, name, data), not by the
+  raw fork.

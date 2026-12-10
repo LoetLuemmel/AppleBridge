@@ -13,7 +13,8 @@
    "observed_mbp2013": "2026-12-10: the emulator process dies at launch (host SIGSEGV in op_30_0_ff, MOVE.W) - the wild write leaves guest RAM",
    "data_fork_bytes": 0,
    "rsrc_fork_bytes": 26642,
-   "sha256_rsrc_fork": "ba2d7903bc436505cdd7091fe71ed2009851865853ba460a75bb3964b67541da"
+   "sha256_rsrc_fork": "ba2d7903bc436505cdd7091fe71ed2009851865853ba460a75bb3964b67541da",
+   "sha256_resources": "ee03c93bcd11840319552f18a05befcc42ca0ffdbfbac2354391f0a6008c51ed"
   },
   "FaultLab": {
    "file": "bin/FaultLab.bin",
@@ -31,5 +32,62 @@
    "observed_mbp2013_abcore": "2026-12-10, ABCore crash capture armed: key 1 -> zero divide, CODE 4 +$D8 divs.w; key 2 -> illegal instruction, CODE 4 +$EA. Key 3 (jmp $1001) raises NO address error under Basilisk II: it runs on from $1000 and ends in an illegal instruction in stack memory. Key 4 (bus error) is real hardware only. Key 5 raises no CPU exception: ~1700 NewHandle(10) from ROM in one tick, then the Process Manager's teardown (mac_trace)."
   }
  },
- "patches": []
+ "patches": [
+  {
+   "date": "2026-12-10",
+   "source": "MeinMac:Temp:LostSqrt",
+   "copy": "MeinMac:Temp:LostSqrt patched agent1",
+   "guest": "mbp2013",
+   "program": "LostSqrt",
+   "original_sha256_rsrc": "d07fe135c74030412b4e2769a2b9ffded6f94364062b8299446c89da673b84c1",
+   "result_sha256_rsrc": "66a336a335fad3c8ab9048b2d11afb8b7c5b6fef55496a0b68108f7029bae574",
+   "edits": [
+    {
+     "code": 4,
+     "offset": "0x5c84",
+     "old": "4ebae4083d40fff0486efff0486efff23f3c200ea9eb",
+     "new": "486efff04ebae404600c4e714e714e714e714e714e71",
+     "resource": "CODE 4",
+     "rsrc_offset": 23688,
+     "bytes": 22
+    },
+    {
+     "code": 4,
+     "offset": "0x5cee",
+     "old": "4fef000c",
+     "new": "4fef0010",
+     "resource": "CODE 4",
+     "rsrc_offset": 23794,
+     "bytes": 4
+    }
+   ],
+   "why": "caller of sqrt omitted the long-double struct-return pointer; sqrt wrote its 12-byte result to address $40004000. Push &tmp(-$10(a6)), use the extended at -$e(a6), drop the int->ext conversion, pop 16 bytes.",
+   "original_sha256_resources": "ee03c93bcd11840319552f18a05befcc42ca0ffdbfbac2354391f0a6008c51ed",
+   "result_sha256_resources": "cbaa1eade21cbb39defb2358a71575598831a4887d8701780a1f0fcab98cf5ec",
+   "note": "content hashes added afterwards (rsrc_patch.content_sha256): the raw fork hash of the guest's copy differs from the fixture's in the reserved header only"
+  },
+  {
+   "date": "2026-12-10",
+   "source": "MeinMac:Temp:LostSqrt",
+   "copy": "MeinMac:Temp:LostSqrt patched agent2",
+   "guest": "mbp2013",
+   "program": "LostSqrt",
+   "original_sha256_resources": "ee03c93bcd11840319552f18a05befcc42ca0ffdbfbac2354391f0a6008c51ed",
+   "result_sha256_resources": "dd53ce4f61bd468b6010e8cb713207471b2c50d56469d20d02c939f23e92f607",
+   "original_sha256_rsrc": "ea064bb142700ff9dd552c39875aa46de24f67a6408881f326d6b731f3596f02",
+   "result_sha256_rsrc": "f539fb036b2c89ab3dc418196fd56fdff42435e405d9e9ae956f984bf2fed51f",
+   "edits": [
+    {
+     "code": 4,
+     "offset": "0x5c76",
+     "old": "42a72f3c800000002f3c400040004ebae4083d40fff0486efff0486efff23f3c200ea9eb",
+     "new": "42a72f3c800000002f3c40004000486efff04ebae404588f4e714e714e714e714e714e71",
+     "resource": "CODE 4",
+     "rsrc_offset": 23674,
+     "bytes": 36
+    }
+   ],
+   "why": "sqrt(2.0) called without hidden double-result pointer (missing math.h prototype): push &tmp so sqrt writes its 12-byte result into the frame instead of 0x40004000; drop the int->extended conversion of d0"
+  }
+ ]
 }

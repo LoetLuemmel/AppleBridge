@@ -204,6 +204,22 @@ resource, the result's SHA-256, guest, date); and it runs on an **emulator** gue
 is a record, not a list of what may be patched: `rsrc_patch.py` refuses a patch whose old bytes do not match the file
 (wrong version), not a file it has not seen before.
 
+`host/rsrc_patch.py` does the patching and `mac_binary_patch(src, edits, dest)` runs it on a guest:
+- **An edit** names a CODE segment and an offset as `code_map` prints it, past the segment header. Its `new` bytes
+  are as long as its `old`, and the edit changes only those bytes of the fork.
+- **`append`** adds a code cave at the end of a segment and rebuilds the fork from its map.
+- **The record** holds two hashes per side: the raw fork's and `content_sha256`, a hash over the resources
+  themselves. A file that has been on a guest has system bytes written into the fork header's reserved area: on
+  mbp2013, LostSqrt's raw hash changed while every resource stayed identical. So the content hash is the one that
+  identifies a version.
+
+**Demonstrator 2, measured 2026-12-10 on mbp2013:** two fresh agents, each given only `LostSqrt.bin` and the
+symptom, found the fault from the binary alone, patched a copy and showed √2 × 100000 = 141421. Each took about
+2 minutes and 12–15 tool calls. The fault: `sqrt` at CODE 4 $408E expects a hidden result pointer beneath its
+12-byte argument, and the caller at $5C84 pushes none, so `sqrt` writes through the argument's first long
+($40004000). The two runs fixed the stack in two different, correct ways: [run 1](evidence/p6_lostsqrt_run1.md),
+[run 2](evidence/p6_lostsqrt_run2.md). Both patches are in the manifest.
+
 What the fixtures do **without** the recorder, measured on `mbp2013` (2026-12-10), sets the baseline the layer has to
 beat. FaultLab keys 1, 2, 3 and 5 each end the program silently: no alert, no error code, and the daemon keeps
 answering, so the agent learns only that a window has gone. LostSqrt kills the emulator process itself: Basilisk II
