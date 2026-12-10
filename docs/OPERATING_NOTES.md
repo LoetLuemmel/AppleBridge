@@ -3092,3 +3092,19 @@ Measured on dev2019. The tool reads a file's `'aete'` and returns its events (ea
   readback brings it. One stale readback made a single `KEY` test look lossless with key code 49
   and lossy with 0, and an hour went into a key-code theory. Do the copy-and-switch twice, or
   check against a screenshot, before believing a readback.
+
+## 2026-12-10 — Two characters of MPW that cost a restart, and a reply parser that tidies
+
+* **`≥>` is not MPW's append.** Appending stderr is `≥≥`. Written `Rez vers.r -a -o app ≥> :err`,
+  the shell sent stderr to a file named `>` and handed `:err` to Rez as a second INPUT file: Rez
+  failed in silence, the error file stayed empty, and 0.8d74 went out without its `'vers'` and
+  icon. The daemon then reported `build=7.6.1` - `GetResource('vers', 1)` found the System file's.
+  After stamping resources, read one back (`DeRez -only vers app`); an empty error file proves
+  nothing when the redirect itself was wrong.
+* **`#` starts a comment in an MPW command line.** `DeRez -only ICN# app` asks for type `ICN` and
+  answers with nothing, which reads like a missing icon. Quote it (`'ICN#'`) or check `icl8`.
+* **The reply parser strips every command's output** (`mcp/mac_connection.py`, `stdout.strip()`),
+  so a clipboard text ending in CR came back without it. Where the bytes are the payload, carry
+  them in base64 (`CLIPGET:TEXT`, 0.8d74) instead of trusting a text reply.
+* **macOS 15 cannot render PICT.** `sips -s format png` answers with an image of the right size in
+  ONE colour, without an error. `host/pict_decode.py` reads the bitmap opcodes itself.

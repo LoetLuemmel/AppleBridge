@@ -208,6 +208,29 @@ SERIAL_GAP = float(os.environ.get("APPLEBRIDGE_SERIAL_GAP", "0.015"))
 _logf = None
 
 
+def frame_stdout_bytes(text):
+    """(status, stdout bytes) of a framed response decoded as MacRoman, or (None, b"") for anything else.
+
+    STDOUT is cut by its DECLARED length, never by a terminator: a picture is binary and holds every byte value,
+    CR and LF included. MacRoman maps all 256 bytes one to one, so encoding the text again gives the bytes the
+    daemon sent (CLIPGET:<type>, 0.8d74)."""
+    def _line(s, i):
+        cr, lf = s.find("\r", i), s.find("\n", i)
+        ends = [x for x in (cr, lf) if x >= 0]
+        j = min(ends) if ends else len(s)
+        return s[i:j], j + 1
+    if not text or not text.startswith("STATUS:"):
+        return None, b""
+    head, i = _line(text, 0)
+    out_hdr, i = _line(text, i)
+    try:
+        status = int(head.split(":", 1)[1].strip())
+        n = int(out_hdr.split(":", 1)[1].strip() or 0)
+    except (ValueError, IndexError):
+        return None, b""
+    return status, text[i:i + n].encode("mac_roman")
+
+
 def _framed_failure(text):
     """'<status> <stderr>' if a framed response reports failure, else None.
 
@@ -1317,15 +1340,17 @@ class AppleBridgeServer:
             ticks = max(0, int(wait_ticks))
         return min(LONG_TIMEOUT, ticks / 60.0 + AE_SEND_READ_MARGIN)
 
-    def clipboard_get(self):
-        """CLIPGET: return the guest's TEXT scrap (clipboard) reply frame."""
+    def clipboard_get(self, scrap_type=None):
+        """CLIPGET: return the guest's TEXT scrap (clipboard) reply frame; CLIPGET:<type> another scrap type
+        (daemon 0.8d74), e.g. 'PICT'."""
         if not self.connected or not self.client_socket:
             return None
         if not self._drain():
             self._mark_disconnected("drain detected closed socket")
             return None
+        verb = "CLIPGET" if not scrap_type else f"CLIPGET:{scrap_type}"
         try:
-            self.client_socket.sendall("CLIPGET".encode("mac_roman"))
+            self.client_socket.sendall(verb.encode("mac_roman"))
         except OSError as e:
             self._mark_disconnected(f"send failed: {e}")
             return None
@@ -1392,22 +1417,27 @@ class AppleBridgeServer:
         log(log_label)
         return self._read_framed_response(AFP_TIMEOUT, label=log_label.split()[0])
 
-    def clipboard_set(self, data):
-        """CLIPSET: replace the guest TEXT scrap. Length-framed raw bytes."""
+    def clipboard_set(self, data, scrap_type=None):
+        """CLIPSET: replace the guest TEXT scrap. Length-framed raw bytes. CLIPSET:<type>:<len> another scrap type
+        (daemon 0.8d74), e.g. 'PICT' - the daemon reads the bytes into a Handle of their own, past 8 KB."""
         if not self.connected or not self.client_socket:
             return None
         if not self._drain():
             self._mark_disconnected("drain detected closed socket")
             return None
-        header = f"CLIPSET:{len(data)}\n".encode("ascii")
+        if scrap_type and scrap_type != "TEXT":
+            header = f"CLIPSET:{scrap_type}:{len(data)}\n".encode("mac_roman")
+        else:
+            header = f"CLIPSET:{len(data)}\n".encode("ascii")
         try:
             self.client_socket.sendall(header + data)
         except OSError as e:
             self._mark_disconnected(f"send failed: {e}")
             return None
-        log(f"CLIPSET {len(data)}B")
-        reply = self._read_framed_response(DEFAULT_TIMEOUT, label="CLIPSET")
-        _mirror_scrap_to_host_pasteboard(data)
+        log(f"CLIPSET {scrap_type or 'TEXT'} {len(data)}B")
+        reply = self._read_framed_response(LONG_TIMEOUT if len(data) > 65536 else DEFAULT_TIMEOUT, label="CLIPSET")
+        if not scrap_type or scrap_type == "TEXT":
+            _mirror_scrap_to_host_pasteboard(data)
         return reply
 
     def send_raw(self, data, timeout=DEFAULT_TIMEOUT):
@@ -2705,6 +2735,29 @@ def run_control_server(server):
                     elif cmd == "CLIPGET":
                         resp = server.clipboard_get()
                         out = resp if resp is not None else "No response"
+                    elif cmd.startswith("CLIPGET:"):
+                        # CLIPGET:<type> (0.8d74): the scrap's bytes, base64 - binary does not survive the
+                        # control port's text decoding, the same reason READFILE answers in base64.
+                        st = cmd[len("CLIPGET:"):][:4].ljust(4)
+                        resp = server.clipboard_get(st)
+                        status, raw = frame_stdout_bytes(resp)
+                        if status is None:
+                            out = resp if resp is not None else "No response"
+                        else:
+                            b64 = base64.b64encode(raw).decode("ascii")
+                            out = f"STATUS:{status}\rSTDOUT:{len(b64)}\r{b64}\rSTDERR:0\r\r"
+                            log(f"CLIPGET {st} -> {len(raw)}B")
+                    elif cmd.startswith("CLIPSET:") and len(cmd) > 13 and cmd[12] == ":":
+                        # CLIPSET:<type>:<b64> (0.8d74). A base64 alphabet has no colon, so position 12 tells the
+                        # typed form from CLIPSET:<b64>.
+                        try:
+                            st, b64 = cmd[8:12], cmd[13:]
+                            data = base64.b64decode(b64) if b64 else b""
+                            resp = server.clipboard_set(data, st)
+                            out = resp if resp is not None else "No response"
+                        except Exception as e:
+                            msg = str(e)
+                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r"
                     elif cmd.startswith("CLIPSET:"):
                         # CLIPSET:<textB64> (base64 keeps it colon/newline-safe here)
                         try:

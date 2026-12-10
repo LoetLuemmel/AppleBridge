@@ -520,7 +520,7 @@ with no compiler is still fully driveable.
 | Group | Tools |
 |---|---|
 | **Command tier** (needs ToolServer) | `mpw_execute`, `mac_compile`, `mac_build`, `mac_generate_compilable`, `mac_read_file`, `mac_list_files`, `mac_send_apple_event` |
-| **Move bytes, run, observe** | `mac_put_file`, `mac_get_file`, `mac_write_file`, `launch_app`, `mac_https_get`, `mac_screenshot`, `mac_fb_screenshot`, `mac_clipboard_get`, `mac_clipboard_set` |
+| **Move bytes, run, observe** | `mac_put_file`, `mac_get_file`, `mac_write_file`, `launch_app`, `mac_https_get`, `mac_screenshot`, `mac_fb_screenshot`, `mac_clipboard_get`, `mac_clipboard_set` (text, and since 0.8d74 pictures: PICT both ways, a PNG preview of what the guest copied) |
 | **Drive the guest** | `mac_type`, `mac_key`, `mac_click`, `mac_pointer`, `mac_menu`, `mac_menu_front`, `mac_host_click`, `mac_host_menu`, `mac_host_type`, `mac_host_move`, `mac_host_screenshot` |
 | **Application vocabulary** | `mac_app_catalog` — which programs on a guest are scriptable (walks a volume, reads each program's resource map; cached per guest); `mac_app_terminology` — an application's `aete` read as data: its events (with a ready `parameters` template for `mac_send_apple_event`), classes, properties and enumerations; no ToolServer; for a running program that loads terminology at run time (`scsz`, e.g. the Finder) it asks the program itself (Get AETE); `mac_aete_query` — the cached terminologies of a guest as questions (who understands an event or class, one program's object model, shared classes, script doors), no guest traffic; `mac_app_enable` — turns one program's events into tools of their own (`filemaker_count`, …) with typed input schemas and JSON object references, announced to the client at run time and registered again at the next server start |
 | **Network discovery** | `mac_appletalk_browse` |
@@ -594,7 +594,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d73 ("lossless typing") — the version the
+**Current daemon:** 0.8d74 ("pictures on the clipboard") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect

@@ -55,7 +55,8 @@ def main(guest, how, shepherd, outdir, limit, label=None, operator=None):
         sys.exit(f"{guest}: daemon not responding before the test: {before}")
     link0 = f"{before.get('link_epoch')}:{before.get('link_generation')}"
     t0 = time.monotonic()
-    r = tools.mac_shutdown() if how == "shutdown" else tools.mac_reboot()
+    # wait_seconds=0: this script measures the drop and the return itself, and starts the shepherd in between
+    r = tools.mac_shutdown(wait_seconds=0) if how == "shutdown" else tools.mac_reboot(wait_seconds=0)
     print(f"{guest}: {how} -> {str(r)[:160]}", flush=True)
 
     t_drop = None
