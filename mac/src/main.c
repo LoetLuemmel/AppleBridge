@@ -7292,6 +7292,16 @@ msinstall_reply:
         return ok;
     }
 
+    /* CORE verb: the ABCore control block, CORE:ARM:<hex> / CORE:DISARM (legacy PoC P2). Exactly CORE or CORE:... */
+    if (strncmp(request, PROTO_CORE, 4) == 0 && (requestLen == 4 || request[4] == ':' || request[4] == '\r' || request[4] == '\n')) {
+        Boolean ok;
+        SetActivity("CORE");
+        ok = CoreVerb(conn, request, requestLen);
+        gLastTX = TickCount();
+        gTXCount++;
+        return ok;
+    }
+
     /* SETCLOCK: verb: set (or with no number, read) the Mac's clock (0.8d75). */
     if (strncmp(request, PROTO_SETCLOCK, strlen(PROTO_SETCLOCK)) == 0) {
         Boolean ok;

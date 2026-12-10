@@ -6,8 +6,10 @@
  * the classic way to tell builds apart (replacing ad-hoc names like
  * "AppleBridge5"). One 'vers' file stamps the whole suite uniformly.
  *
- * This build: 0.8 development — d78 reads memory for the host's 68k disassembler (legacy PoC P1,
- * docs/LEGACY_POC.md): MEMREAD:<addr>:<len> answers up to 4 KB of RAM below MemTop or ROM as hex and refuses
+ * This build: 0.8 development — d79 reads the ABCore control block (legacy PoC P2, mac/abcore/): CORE reports the
+ * block the boot INIT publishes through Gestalt 'ABcr', CORE:ARM:<hex> / CORE:DISARM set its armed mask (2026-12-10).
+ * d78 reads memory for the host's 68k disassembler (legacy PoC P1,
+ * docs/LEGACY_POC.md): MEMREAD:<addr>:<len> answers up to 4 KB of RAM or ROM as hex and refuses
  * everything else untouched - on a real 68030 a read of an empty slot is a bus error (2026-12-10).
  * d77 takes a FILE parameter by its path: an AEDESC node 'F' that the daemon
  * resolves with FSMakeFSSpec (and NewAliasMinimal for 'alis') - System 7.6.1's AEM has no TEXT->alias
@@ -223,16 +225,16 @@
 
 resource 'vers' (1) {
     0x00, 0x80,          /* 0.8.0 in BCD: major=0, minor=8, bugfix=0 */
-    development, 0x78,   /* development stage, non-release revision 68 (BCD) */
+    development, 0x79,   /* development stage, non-release revision 68 (BCD) */
     verUS,
-    "0.8d78",            /* short version -> Finder "Version" column + Get Info */
+    "0.8d79",            /* short version -> Finder "Version" column + Get Info */
     "AppleBridge 0.8d78 - memory read for the 68k layer"  /* long -> Get Info */
 };
 
 resource 'vers' (2) {
     0x00, 0x80,
-    development, 0x78,
+    development, 0x79,
     verUS,
-    "0.8d78",
+    "0.8d79",
     "AppleBridge"        /* the shared/suite version line */
 };
