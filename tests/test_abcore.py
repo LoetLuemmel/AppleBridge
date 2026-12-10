@@ -92,7 +92,7 @@ def test_offsets_match_the_design_doc():
         assert d[field] == off, (field, d)
         assert re.search(rf"\b{off}\(A1\)", INIT), (field, off)
     assert d["armed mask (0 at boot)"] == 6 and "(b + 6)" in VERBS
-    assert d["layout version"] == 4 and "MOVE.W  #2,4(A1)" in INIT   # 2: the recorder (P3)
+    assert d["layout version"] == 4 and "MOVE.W  #3,4(A1)" in INIT   # 3: recorder + exception capture (P4)
     flags = [k for k in d if k.startswith("flags")][0]
     assert d[flags] == 44 and "BSET    #0,47(A1)" in INIT and "BSET    #1,47(A1)" in INIT
     for off in (8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48):  # the daemon reports every long field

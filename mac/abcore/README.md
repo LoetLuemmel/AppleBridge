@@ -19,8 +19,9 @@ Decisions: D-035 (it records and never stops the machine).
 Duplicate -y :bin:ABCore "MeinMac:System Folder:Extensions:ABCore"
 ```
 
-then restart (`mac_reboot`). After the boot `CORE` answers `block=…;version=2;armed=0;…`. The INIT is 844 bytes; it
-leaves 578 bytes resident in the system heap (Gestalt stub, control block, recorder, eleven stubs and their slots)
+then restart (`mac_reboot`). After the boot `CORE` answers `block=…;version=3;armed=0;…`. The INIT is 1.8 KB; about
+1.2 KB stay resident in the system heap (Gestalt stub, control block, recorder, eleven stubs and their slots, the
+exception handler and its vector table)
 and allocates 10 KB for the ring and crash slots. Before the boot, or with the extension missing, `CORE` answers
 `-5551`.
 
@@ -38,6 +39,21 @@ trap table is undone at the next process switch (both measured the same day). Me
 again by Route B (`ABMenuInit`) and the dialog patch (`AppleBridgeDlgINIT`), which load after ABCore and chain to it:
 with all three installed, a real menu choice reached ABCore through Route B unarmed, and Route B armed plus the dialog
 walk drove and read SimpleText's Page Setup dialog while ABCore recorded its `GetNewDialog`, `DLOG` and window.
+
+## The exception capture: arm it before the crash
+
+`CORE:ARM` with bit 11 (`mac_crash_report(action="arm")`) takes bus error, address error, illegal instruction, zero
+divide, CHK and TRAPV into a 1 KB record (two slots; layout in [docs/LEGACY_POC.md](../../docs/LEGACY_POC.md)) and
+passes every exception on unchanged. The Process Manager takes vectors 2-5 after the INITs; arming re-points them,
+so arm before the crash, not after. `mac_crash_report(action="read", app="<Mac path>")` names the segment, routine and
+instruction; every record is also saved to `Preferences:AppleBridge Crashes:`.
+
+Measured on mbp2013 (2026-12-10) with FaultLab: key 1 (zero divide) -> CODE 4 +$D8 `divs.w` in the routine at $C0,
+callers CODE 4 +$406 and CODE 1 +$30; key 2 (illegal) -> CODE 4 +$EA. Basilisk II raises no address error and no bus
+error, so keys 3 and 4 show their real class only on real hardware; key 5 ends FaultLab without any CPU exception.
+
+A Shutdown Manager procedure disarms the capture and puts every vector back as the INIT found it: without it a
+restart with the capture armed hung the guest, once in the shutdown and once at the first extension of the next boot.
 
 ## Skipping it at boot
 

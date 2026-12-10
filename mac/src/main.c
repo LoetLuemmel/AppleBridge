@@ -2983,6 +2983,7 @@ Boolean CheckUserAbort(void)
     ServiceScrollHold();   /* a held scroller arrow/track keeps scrolling */
     TreeService();         /* a TREE/D past 45 s goes on here, a few ticks a pass */
     AboutService();        /* the open About box: its next frame, when one is due */
+    CrashService();        /* a new ABCore crash record -> Preferences:AppleBridge Crashes: (once a second) */
     if (WaitNextEvent(everyEvent, &event, 2L, NULL)) {
         switch (event.what) {
             case kHighLevelEvent:

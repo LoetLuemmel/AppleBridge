@@ -59,9 +59,13 @@ m68k_disasm.py · code_map.py · core_records.py · crash_report.py · behaviour
 | 32 | 4 | crash slots base |
 | 36 | 4 | A5 filter (0 = every process) |
 | 40 | 4 | VBR at install |
-| 44 | 4 | flags: virtual memory on, 32-bit addressing, vectors hooked |
-| 48 | 4 | table of the original trap and vector addresses |
-| 52 | 12 | reserved |
+| 44 | 4 | flags: bit 0 virtual memory on, bit 1 32-bit addressing, bit 2 vectors hooked |
+| 48 | 4 | the trap slot table (trap, bit, kind, stub, real address) |
+| 52 | 4 | top of RAM, the larger of Gestalt's physical and logical size (layout 3) |
+| 56 | 4 | vector table: the handler's address, then the originals of vectors 2–7, then the originals as the INIT found them |
+| 60 | 1 | busy: set while the handler writes a record |
+| 61 | 1 | vectors the INIT hooked, one bit per vector number |
+| 62 | 2 | reserved |
 
 ## Trace entry (32 bytes)
 
@@ -76,7 +80,8 @@ m68k_disasm.py · code_map.py · core_records.py · crash_report.py · behaviour
 | 28 | 4 | sequence number (1, 2, …; 0 = an empty slot) |
 
 Mask bits, one per trap (`CORE:ARM`): 0 NewWindow, 1 DisposeWindow, 2 GetNewDialog, 3 GetResource (only DLOG, ALRT,
-MENU, CODE), 4 MenuSelect, 5 Pack8, 6 ExitToShell, 7 SysError, 8 NewHandle, 9 NewPtr, 10 NewCWindow. NewHandle and
+MENU, CODE), 4 MenuSelect, 5 Pack8, 6 ExitToShell, 7 SysError, 8 NewHandle, 9 NewPtr, 10 NewCWindow; bit 11 is the
+exception capture (below). NewHandle and
 NewPtr record only while an A5 filter is set. Pack8, ExitToShell and SysError are replaced after boot (by the Apple
 Event Manager, the Process Manager and the System, none chaining back), so they record only calls made before that;
 re-heading them from the daemon cannot work, because the Process Manager makes an application's trap patch private to
@@ -85,13 +90,53 @@ Apple Event calls needs a hook in place before the Process Manager's baseline - 
 
 ## Crash record
 
-Taken on vectors 2–7 (bus error, address error, illegal instruction, zero divide, CHK, TRAPV) — never line-A; line-F
-only behind its own bit (the 68882 uses it). With virtual memory on, vector 2 belongs to the VM and is left alone; a
-bus error is then seen only by the SysError patch. The handler saves D0–D7, A0–A7, SR, PC, the exception frame by its
-format word, 64 bytes of stack, 64 bytes of code around the PC, CurrentA5, `CurApName` and the first 512 bytes of the
-jump table, then jumps to the original handler, so the system's own bomb or "unexpectedly quit" still happens. It calls
-no trap. Two slots. The daemon, which usually survives an application's crash, sees the crash sequence number change
-and copies the record to `Preferences:AppleBridge Crashes:`.
+Taken on vectors 2–7 (bus error, address error, illegal instruction, zero divide, CHK, TRAPV) while mask bit 11 is
+armed — never line-A or line-F. One handler serves all six: the frame's format word (68010 and up) names the vector,
+and so the original to go on to; on a 68000 nothing is hooked. With virtual memory on, vector 2 belongs to the VM and
+is left alone. The handler calls no trap, copies memory only inside [$400, top of RAM), and enters the original
+handler with the frame and every register as the exception left them, so the system's own bomb or "unexpectedly quit"
+still happens. A fault inside the handler gives up that one record (busy byte) and still goes on. Two 1 KB slots,
+odd crash numbers in the second:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | `'CRSH'` |
+| 4 | 4 | crash sequence number |
+| 8 | 4 | Ticks |
+| 12 | 2 | the frame's format word (format, vector offset) |
+| 14 | 1 | CPU (`CPUFlag`: 0 = 68000 … 4 = 68040) |
+| 15 | 1 | copied: bit 0 code, bit 1 jump table |
+| 16 | 60 | D0–D7, A0–A6 as the program had them |
+| 76 | 4 | the stack pointer at the exception (= the frame; A7 = it + the frame's length) |
+| 80 | 2 + 4 | SR, PC from the frame |
+| 86 | 1 | `MMU32Bit` (0 = 24-bit) |
+| 88 | 4 | CurrentA5 |
+| 92 | 32 | `CurApName` |
+| 124 | 192 | from the frame on: the frame, then the stack above it |
+| 316 | 64 | code from PC − 32 (even), when in RAM |
+| 380 | 512 | the jump table, A5 + 32 on |
+| 892 | 64 | the A6 chain: up to eight (frame pointer, return address) pairs |
+| 956 | 2 | pairs taken |
+
+The host decodes the frame by its format: on a 68020/030 a format-2 frame (zero divide, CHK, TRAPV) carries the
+address of the faulting instruction, and a bus-fault frame ($A/$B) the fault address — its PC is where the pipeline
+stood, not the faulting instruction. Segment bases come from the record's own jump table (a loaded entry is
+`seg.w, JMP abs.l`), confirmed by finding the 64 code bytes in the program's CODE.
+
+**After boot the Process Manager takes vectors 2–5** (its own table, which works out the vector from a BSR's return
+address), leaving 6 and 7 to ABCore. `CORE:ARM` with bit 11 therefore re-points every vector that no longer leads to
+the handler and keeps what was there as the original: arm *before* the crash. Shutdown: a Shutdown Manager procedure,
+called at every stage, disarms the capture and gives every vector the INIT's boot-time original back. Without it two
+restarts hung mbp2013 (2026-12-10): once in the shutdown, the handler chaining to Process Manager code that was being
+torn down, and once at the first extension of the next boot, because a warm restart keeps RAM and a vector still
+pointed into the previous boot's system heap.
+
+The daemon, which survives an application's crash, polls the crash sequence number once a second and copies every
+new record to `Preferences:AppleBridge Crashes:Crash <seq> <ticks>` (1 KB, type `'ABcx'`), so it outlives a restart.
+
+**Under Basilisk II the CPU raises no address error and no bus error** (measured on mbp2013 2026-12-10: FaultLab's
+`jmp` to $1001 ran on from $1000 into low memory until an illegal word): those two classes show on real hardware
+only.
 
 ## Verbs
 
@@ -102,7 +147,8 @@ and copies the record to `Preferences:AppleBridge Crashes:`.
 | `CORE:ARM:<mask hex>` / `CORE:DISARM` | set or clear patch bits, then the same report as `CORE`; `-5551` when the extension is not loaded |
 | `TRACE:READ:<from>:<max>` | records after a sequence number, oldest first, at most 128 (both numbers hex, like every field of the reply) |
 | `TRACE:FILTER:<A5>` | restrict to one process |
-| `CRASH:READ[:CLEAR]` | the newest unread crash record |
+| `CRASH` | crash count, the last read and the last saved, armed, the vectors that lead to the handler |
+| `CRASH:READ[:CLEAR\|:<seq>]` | the same, then the newest record (or number `<seq>`, while a slot holds it) as 16 lines of 128 hex digits; CLEAR marks it read |
 
 ## Safety rules
 

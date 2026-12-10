@@ -1404,6 +1404,42 @@ Actions:
         }, "required": []}
     },
     {
+        "name": "mac_crash_report",
+        "description": """Analyse a crash in a classic Mac program with no debugger attached (daemon 0.8d81, legacy PoC P4).
+
+Needs the ABCore extension booted (layout version 3). Its exception handler takes bus error,
+address error, illegal instruction, zero divide, CHK and TRAPV (vectors 2-7), and while
+armed writes a 1 KB record into one of two slots: registers, the exception frame, 192 bytes
+of stack, 64 bytes of code around the PC, the program's name and A5, its jump table and the
+A6 chain. Then the system's own handling goes on unchanged (bomb, "unexpectedly quit").
+The daemon copies each record to Preferences:AppleBridge Crashes: as well.
+
+Actions:
+- status: crash count, what is armed, which vectors lead to the handler (`hooked`, one bit per
+  vector number: FC = all of 2-7).
+- arm: set bit 11 (keeps any trace bits). Arming also re-points every vector something else
+  took over after boot - the Process Manager takes 2-5 - so ARM BEFORE the crash.
+- disarm: clear bit 11 (the handler then only passes exceptions on).
+- read: the newest record (or `seq`), decoded: exception, CPU, program, PC, `fault_pc`
+  (on a 68020/030 a zero divide's frame names the instruction), registers, frame. With the
+  program's CODE - `app` (its Mac path, fetched) or `app_file` (a MacBinary on this host) -
+  also `where`: segment, offset, routine and the instructions there, and `callers` from the
+  A6 chain. When the PC lies in a trap or the ROM, the first caller inside the program is the
+  place to look.
+- clear: read the newest record and mark it read.
+
+LIMITS: under Basilisk II the CPU raises no address error (an odd jump runs on into whatever
+is there) and no bus error; those two classes show only on real hardware. A program that ends
+without a CPU exception (out of memory, ExitToShell) leaves no record - mac_trace shows its
+last calls.""",
+        "inputSchema": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["status", "arm", "disarm", "read", "clear"], "description": "Default read."},
+            "seq": {"type": "integer", "description": "For read: this crash number instead of the newest (while a slot still holds it)."},
+            "app": {"type": "string", "description": "For read: Mac path of the crashed program; its CODE is fetched for `where`."},
+            "app_file": {"type": "string", "description": "For read: host path of the program (MacBinary or resource fork)."}
+        }, "required": []}
+    },
+    {
         "name": "mac_set_clock",
         "description": """Set the classic Mac's clock to this host's time (daemon 0.8d75).
 
@@ -4902,6 +4938,70 @@ def mac_trace(action: str = "status", traps=None, a5=None, from_seq: int = 0, ma
         return {"success": False, "error": f"{type(e).__name__}: {e}"}
 
 
+_CRASH_BUILD = (0, 8, 81)
+
+
+def mac_crash_report(action: str = "read", seq: Optional[int] = None, app: Optional[str] = None,
+                     app_file: Optional[str] = None) -> Dict[str, Any]:
+    """ABCore crash records over CRASH (0.8d81)."""
+    import core_records as CR
+    import crash_report as CRR
+    try:
+        conn = get_connection()
+        if not conn.is_connected():
+            return {"success": False, "error": "Mac not connected"}
+        build = _daemon_build()
+        if _version_key(build) < _CRASH_BUILD:
+            return {"success": False, "build": build,
+                    "error": f"mac_crash_report needs daemon 0.8d81; this one is {build or 'unknown'} (mac_update_daemon)."}
+        if not _host_has("crash"):
+            return {"success": False, "build": build, "error": f"CRASH: {_OLD_HOST}"}
+        action = (action or "read").lower()
+        if action in ("arm", "disarm"):
+            armed = CR.parse_kv(_core_cmd(conn, "CORE").splitlines()[0]).get("armed", 0)
+            mask = (armed | 0x800) if action == "arm" else (armed & ~0x800)
+            _core_cmd(conn, "CORE:ARM:%X" % mask)
+        elif action not in ("status", "read", "clear"):
+            return {"success": False, "error": "action is status, arm, disarm, read or clear"}
+        if action in ("read", "clear"):
+            verb = "CRASH:READ" + (":CLEAR" if action == "clear" else (":%X" % int(seq) if seq else ""))
+            status, stdout, stderr = conn.send_command(verb, timeout=20.0)
+            head, rec = CRR.parse_reply(stdout)
+            if rec is None:
+                return {"success": False, "crashes": head.get("crashseq"),
+                        "error": "no crash recorded yet" if not head.get("crashseq") else
+                                 (stderr.strip() or "that record is no longer in a slot (two are kept; see Preferences:AppleBridge Crashes:)")}
+            cmap, note = None, None
+            if app_file or app:
+                import code_map
+                path = app_file
+                if app and not app_file:
+                    import tempfile
+                    path = os.path.join(tempfile.mkdtemp(prefix="abcrash"), "app.bin")
+                    got = mac_get_file(app, path, "macbinary")
+                    if not got.get("success"):
+                        path, note = None, f"could not fetch {app}: {got.get('error')}"
+                if path:
+                    try:
+                        cmap = code_map.CodeMap.from_file(path)
+                    except (ValueError, OSError) as e:
+                        note = f"no CODE map: {e}"
+            out = CRR.report(rec, cmap)
+            out.update({"success": True, "build": build, "crashes": head.get("crashseq"), "record": head.get("record")})
+            if note:
+                out["code_map"] = note
+            return out
+        st = CRR.parse_reply(_core_cmd(conn, "CRASH"))[0]
+        return {"success": True, "build": build, "crashes": st.get("crashseq"), "read": st.get("read"),
+                "saved": st.get("saved"), "armed": bool(st.get("armed")), "hooked": "$%X" % st.get("hooked", 0),
+                "vectors_hooked": [CRR.VECTORS[v] for v in range(2, 8) if st.get("hooked", 0) >> v & 1],
+                "vm": bool(st.get("flags", 0) & 1)}
+    except (RuntimeError, ValueError) as e:
+        return {"success": False, "error": str(e)}
+    except Exception as e:  # noqa: BLE001
+        return {"success": False, "error": f"{type(e).__name__}: {e}"}
+
+
 def mac_mem_read(address, length: int = 64, deref: bool = False, strip24: bool = False,
                  disassemble: bool = False) -> Dict[str, Any]:
     """Read guest RAM/ROM over MEMREAD (0.8d78)."""
@@ -5248,6 +5348,7 @@ TOOL_HANDLERS = {
     "mac_set_clock": mac_set_clock,
     "mac_mem_read": mac_mem_read,
     "mac_trace": mac_trace,
+    "mac_crash_report": mac_crash_report,
     "mac_shutdown": mac_shutdown,
     "mac_update_daemon": mac_update_daemon,
     "mac_generate_compilable": mac_generate_compilable,
