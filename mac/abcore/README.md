@@ -1,14 +1,17 @@
 # ABCore — the in-guest half of the 68k layer
 
 A boot extension (`INIT`, creator `'ABcr'`) that publishes the control block of
-[docs/LEGACY_POC.md](../../docs/LEGACY_POC.md) through Gestalt `'ABcr'`. The daemon reads and arms it with
-`CORE`, `CORE:ARM:<hex>` and `CORE:DISARM`. Decisions: D-035 (it records and never stops the machine).
+[docs/LEGACY_POC.md](../../docs/LEGACY_POC.md) through Gestalt `'ABcr'` and head-patches eleven traps for the trace
+recorder. The daemon reads and arms it with `CORE`, `CORE:ARM:<hex>` and `CORE:DISARM`, reads the ring with
+`TRACE:READ:<from>:<max>` and restricts it to one program with `TRACE:FILTER:<A5>`; the MCP tool is `mac_trace`.
+Decisions: D-035 (it records and never stops the machine).
 
 | File | |
 |---|---|
 | `abcinit.a` | the INIT: allocates the block, ring and crash slots in the system heap, registers the Gestalt selector |
 | `BuildABCore.emu` | MPW build script: `Asm -model far`, `Link -rt INIT=0 -ra =resSysHeap,resLocked` |
 | `wedge.a` | a deliberately broken INIT (`bra.s *`) for proving the recovery path; never install it elsewhere |
+| `trapbench.c` | MPW tool: the cost per call of the patches (GetResource in a loop, best of N rounds, in ticks) |
 
 ## Install
 
@@ -16,10 +19,25 @@ A boot extension (`INIT`, creator `'ABcr'`) that publishes the control block of
 Duplicate -y :bin:ABCore "MeinMac:System Folder:Extensions:ABCore"
 ```
 
-then restart (`mac_reboot`). After the boot `CORE` answers `block=…;version=1;armed=0;…`. The INIT is 202 bytes; it
-allocates 84 bytes for the stub and control block and 10 KB for the ring and crash slots (measured on mbp2013: ten
-clean boots in a row, 2026-12-10). Before the boot, or
-with the extension missing, it answers `-5551`.
+then restart (`mac_reboot`). After the boot `CORE` answers `block=…;version=2;armed=0;…`. The INIT is 844 bytes; it
+leaves 578 bytes resident in the system heap (Gestalt stub, control block, recorder, eleven stubs and their slots)
+and allocates 10 KB for the ring and crash slots. Before the boot, or with the extension missing, `CORE` answers
+`-5551`.
+
+## The recorder: what it costs, what it cannot see
+
+Measured on mbp2013 (Basilisk II, 2026-12-10) with `trapbench`, 300,000 `GetResource('CODE', 1)` - a call that
+itself costs 2.3 µs - against 40.8 ticks without ABCore: disarmed 42 ticks (+0.07 µs a call), armed with the A5 filter
+on another program 43 (+0.12 µs), armed recording every call 48 (+0.4 µs). A program makes tens to hundreds of such
+calls a second, so the share of its time is far below a percent; 40 bridge round trips while armed recorded nothing.
+
+Three of the eleven slots see almost nothing on System 7.6.1: Pack8, ExitToShell and SysError are replaced after the
+INITs (by the Apple Event Manager, the Process Manager and the System) instead of chained. They cannot be re-attached
+later from the daemon: a trap patch set by an application belongs to that application, and a direct write into the
+trap table is undone at the next process switch (both measured the same day). MenuSelect and GetNewDialog are patched
+again by Route B (`ABMenuInit`) and the dialog patch (`AppleBridgeDlgINIT`), which load after ABCore and chain to it:
+with all three installed, a real menu choice reached ABCore through Route B unarmed, and Route B armed plus the dialog
+walk drove and read SimpleText's Page Setup dialog while ABCore recorded its `GetNewDialog`, `DLOG` and window.
 
 ## Skipping it at boot
 

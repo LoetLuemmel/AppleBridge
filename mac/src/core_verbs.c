@@ -183,6 +183,14 @@ static char *CvField(char *p, const char *name, unsigned long v)
     return CvHex(p, v);
 }
 
+/* exactly CORE or CORE:..., or TRACE:... - kept out of ProcessRequest, which is at SC's size limit */
+Boolean IsCoreVerb(char *request, long requestLen)
+{
+    if (requestLen >= 6 && strncmp(request, PROTO_TRACE, 6) == 0) return true;
+    if (requestLen < 4 || strncmp(request, PROTO_CORE, 4) != 0) return false;
+    return requestLen == 4 || request[4] == ':' || request[4] == '\r' || request[4] == '\n';
+}
+
 Boolean CoreVerb(ABConn *conn, char *request, long requestLen)
 {
     long resp = 0;
@@ -192,6 +200,8 @@ Boolean CoreVerb(ABConn *conn, char *request, long requestLen)
     char out[320];
     char *p = out;
     Handle h;
+    if (requestLen >= 6 && strncmp(request, "TRACE:", 6) == 0)
+        return TraceVerb(conn, request, requestLen);
 
     if (Gestalt('ABcr', &resp) != noErr || resp == 0) {
         CvReply(conn, -5551, NULL, 0, "ABCore not installed (no Gestalt 'ABcr': extension missing, or Shift/Control held at boot)");
@@ -237,6 +247,103 @@ Boolean CoreVerb(ABConn *conn, char *request, long requestLen)
     }
     BlockMoveData(out, *h, (Size)(p - out));
     CvReply(conn, 0, h, (long)(p - out), NULL);
+    DisposeHandle(h);
+    return true;
+}
+
+/*
+ * TRACE:READ:<from hex>:<max hex>, TRACE:FILTER:<A5 hex> - the ABCore trace ring (legacy PoC P3).
+ *
+ * READ answers one header line (seq, head, entries, dropped, armed, a5filter) and then, oldest first, every
+ * entry whose sequence number is above <from>, at most <max> of them (and at most 128), one per line as 64 hex
+ * digits - the 32 bytes of docs/LEGACY_POC.md "Trace entry". The ring is read in place: the recorder only runs
+ * inside another program's trap call, and no other program runs while the daemon does, so nothing moves under
+ * the read. FILTER sets the A5 filter (+36); 0 records every process again.
+ */
+#define kTraceMaxOut 128L
+
+static unsigned char *CoreBlock(ABConn *conn)
+{
+    long resp = 0;
+    if (Gestalt('ABcr', &resp) != noErr || resp == 0) {
+        CvReply(conn, -5551, NULL, 0, "ABCore not installed (no Gestalt 'ABcr': extension missing, or Shift/Control held at boot)");
+        return NULL;
+    }
+    if (*(unsigned long *)resp != kCoreMagic) {
+        CvReply(conn, -50, NULL, 0, "Gestalt 'ABcr' does not point at an ABCR block");
+        return NULL;
+    }
+    return (unsigned char *)resp;
+}
+
+Boolean TraceVerb(ABConn *conn, char *request, long requestLen)
+{
+    unsigned char *b, *ring, *e;
+    unsigned long from = 0, max = 0, v, n, head, k, idx, seq, sent = 0;
+    long i;
+    Handle h;
+    char *p;
+    short j;
+
+    if ((b = CoreBlock(conn)) == NULL) return true;
+    if (requestLen >= 13 && strncmp(request, "TRACE:FILTER:", 13) == 0) {
+        i = 13;
+        if (!CvParseHex(request, requestLen, &i, &v)) {
+            CvReply(conn, -50, NULL, 0, "TRACE:FILTER:<A5 hex, 0 = every process>");
+            return true;
+        }
+        *(unsigned long *)(b + 36) = v;
+        from = *(unsigned long *)(b + 8);      /* report only, no entries */
+        max = 0;
+    } else if (requestLen >= 11 && strncmp(request, "TRACE:READ:", 11) == 0) {
+        i = 11;
+        if (!CvParseHex(request, requestLen, &i, &from) || i >= requestLen || request[i] != ':') {
+            CvReply(conn, -50, NULL, 0, "TRACE:READ:<from seq hex>:<max hex>");
+            return true;
+        }
+        i++;
+        if (!CvParseHex(request, requestLen, &i, &max)) {
+            CvReply(conn, -50, NULL, 0, "TRACE:READ:<from seq hex>:<max hex>");
+            return true;
+        }
+        if (max > (unsigned long)kTraceMaxOut) max = kTraceMaxOut;
+    } else {
+        CvReply(conn, -50, NULL, 0, "TRACE:READ:<from>:<max> or TRACE:FILTER:<A5>");
+        return true;
+    }
+    ring = *(unsigned char **)(b + 12);
+    n = *(unsigned long *)(b + 16);
+    head = *(unsigned long *)(b + 20);
+    h = NewHandle(200 + (Size)max * 65L);
+    if (h == NULL) {
+        CvReply(conn, -108, NULL, 0, "no memory for the reply");
+        return true;
+    }
+    HLock(h);
+    p = *h;
+    p = CvField(p, "seq=", *(unsigned long *)(b + 8));
+    p = CvField(p, ";head=", head);
+    p = CvField(p, ";entries=", n);
+    p = CvField(p, ";dropped=", *(unsigned long *)(b + 24));
+    p = CvField(p, ";armed=", *(unsigned short *)(b + 6));
+    p = CvField(p, ";a5filter=", *(unsigned long *)(b + 36));
+    *p++ = '\r';
+    if (ring != NULL && n != 0) {
+        for (k = 0; k < n && sent < max; k++) {      /* from head (the oldest slot once the ring is full) */
+            idx = (head + k) % n;
+            e = ring + idx * 32UL;
+            seq = *(unsigned long *)(e + 28);
+            if (seq == 0 || seq <= from) continue;
+            for (j = 0; j < 32; j++) {
+                *p++ = kHex[(e[j] >> 4) & 15];
+                *p++ = kHex[e[j] & 15];
+            }
+            *p++ = '\r';
+            sent++;
+        }
+    }
+    HUnlock(h);
+    CvReply(conn, 0, h, (long)(p - *h), NULL);
     DisposeHandle(h);
     return true;
 }
