@@ -526,7 +526,7 @@ with no compiler is still fully driveable.
 | **Network discovery** | `mac_appletalk_browse` |
 | **Toolbox reference** (no guest needed) | `mac_toolbox_lookup`, `mac_toolbox_search` — THINK C 7 headers, THINK Reference and Inside Macintosh through the Mac68k Reference API |
 | **Debug** (experimental; local x86_64 host, debug emulator build) | `mac_debug` — break in, break points (by address or trap name), registers, memory and 68K disassembly through cxmon inside Basilisk II, on a clone of the guest's disk — setup in [docs/MAC_DEBUG.md](docs/MAC_DEBUG.md) |
-| **68k layer** (any guest, real hardware included; daemon 0.8d78/0.8d80/0.8d81) | `mac_mem_read` — read-only RAM/ROM by address or low-memory global, with 68K disassembly on the host · `mac_trace` — what a program does: its Toolbox calls (windows, dialogs, menus, Apple Events, resources) recorded by the ABCore boot extension · `mac_crash_report` — a crash analysed with no debugger: vector, registers, frame and the routine it happened in, from ABCore's exception capture; the legacy-engineering layer in [docs/LEGACY_POC.md](docs/LEGACY_POC.md) |
+| **68k layer** (any guest, real hardware included; daemon 0.8d78/0.8d80/0.8d81/0.8d82) | `mac_mem_read` — read-only RAM/ROM by address or low-memory global, with 68K disassembly on the host · `mac_trace` — what a program does: its Toolbox calls (windows, dialogs, menus, Apple Events, resources) recorded by the ABCore boot extension · `mac_crash_report` — a crash analysed with no debugger: vector, registers, frame and the routine it happened in, from ABCore's exception capture · `mac_app_analyze(observe_seconds=)` — what a program declares joined with what it does: the Apple Event handlers it installs, the events it receives and sends, from its launch; the legacy-engineering layer in [docs/LEGACY_POC.md](docs/LEGACY_POC.md) |
 | **Lifecycle & liveness** | `mac_status`, `bridge_doctor`, `mac_verbose_log`, `mac_reboot`, `mac_shutdown`, `mac_set_clock`, `mac_restart_toolserver`, `mac_update_daemon`, `run_applescript` |
 
 `mac_screenshot` reads the **emulated framebuffer** through the daemon, not the
@@ -595,7 +595,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d81 ("ABCore crash capture") — the version the
+**Current daemon:** 0.8d82 ("ABCore AE observation") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect

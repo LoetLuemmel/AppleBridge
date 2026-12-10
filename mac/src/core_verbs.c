@@ -228,6 +228,69 @@ static unsigned long CrashHook(unsigned char *b)
 
 static Boolean CrashVerb(ABConn *conn, char *request, long requestLen);
 
+/*
+ * The Apple Event Manager hook (legacy PoC P5, D-038). The AE Manager replaces Pack8 after boot and never chains back,
+ * and a trap patch made by a running program is that program's; but its dispatcher's CODE is shared by every process.
+ * Arming bit 5 writes JMP <ABCore's Pack8 stub> + NOP over the dispatcher's first 8 bytes - only when they are exactly
+ * `cmpi.b #lim,d0 ; bcc.w out` (another AE Manager version is refused) - and points the Pack8 slot at ABCore's
+ * trampoline, which does those two instructions and goes on. Clearing bit 5, or a shutdown (ABCore's ShutProc), puts
+ * the 8 bytes back. AETab = vector table + 52: +0 dispatcher while hooked, +4 its bytes, +12 back, +16 out, +20 limit,
+ * +22 the trampoline.
+ */
+#define kAEBit 0x0020UL
+
+static unsigned char *AETabOf(unsigned char *b)
+{
+    unsigned char *vt;
+    if (*(unsigned short *)(b + 4) < 4) return NULL;
+    vt = *(unsigned char **)(b + 56);
+    return vt != NULL ? vt + 52 : NULL;
+}
+
+static unsigned char *Pack8Slot(unsigned char *b)
+{
+    unsigned char *sl = *(unsigned char **)(b + 48);
+    while (sl != NULL && *(unsigned short *)sl != 0) {
+        if (*(unsigned short *)sl == 0xA816) return sl;
+        sl += 12;
+    }
+    return NULL;
+}
+
+static long AEHook(unsigned char *b)
+{
+    unsigned char *t = AETabOf(b), *sl = Pack8Slot(b), *d;
+    unsigned long stub;
+    if (t == NULL || sl == NULL) return -1;
+    if (*(unsigned long *)t != 0) return 0;                 /* already hooked */
+    d = (unsigned char *)GetToolTrapAddress(0xA816);
+    if (d[0] != 0x0C || d[1] != 0x00 || d[2] != 0x00 || d[4] != 0x64 || d[5] != 0x00) return -2;
+    stub = (unsigned long)(b - 20) + *(unsigned short *)(sl + 6);   /* the blob starts 20 bytes before the block */
+    BlockMoveData(d, t + 4, 8);
+    *(unsigned long *)(t + 12) = (unsigned long)d + 8;
+    *(unsigned long *)(t + 16) = (unsigned long)d + 6 + *(short *)(d + 6);
+    *(unsigned short *)(t + 20) = d[3];
+    *(unsigned long *)(sl + 8) = (unsigned long)(t + 22);   /* the stub goes on into the trampoline */
+    *(unsigned long *)t = (unsigned long)d;
+    /* The dispatcher's address is in the trap table as an absolute address, so its code cannot move. Opcode last:
+       until then the first instruction is still the original cmpi. */
+    *(unsigned long *)(d + 2) = stub;
+    *(unsigned short *)(d + 6) = 0x4E71;                     /* NOP */
+    *(unsigned short *)d = 0x4EF9;                           /* JMP abs.l */
+    FlushInstructionCache();
+    return 0;
+}
+
+static void AEUnhook(unsigned char *b)
+{
+    unsigned char *t = AETabOf(b), *d;
+    if (t == NULL || *(unsigned long *)t == 0) return;
+    d = *(unsigned char **)t;
+    BlockMoveData(t + 4, d, 8);
+    *(unsigned long *)t = 0;
+    FlushInstructionCache();
+}
+
 /* exactly CORE or CORE:..., CRASH or CRASH:..., or TRACE:... - kept out of ProcessRequest, which is at SC's
  * size limit */
 Boolean IsCoreVerb(char *request, long requestLen)
@@ -268,10 +331,13 @@ Boolean CoreVerb(ABConn *conn, char *request, long requestLen)
             CvReply(conn, -50, NULL, 0, "CORE:ARM:<mask hex, at most FFFF>");
             return true;
         }
+        if (mask & kAEBit) { if (AEHook(b) != 0) mask &= ~kAEBit; }   /* no hook, no AE bit: never a dead arm */
+        else AEUnhook(b);
         *(unsigned short *)(b + 6) = (unsigned short)mask;
         if (mask & kCrashBit) (void)CrashHook(b);
     } else if (requestLen >= 11 && strncmp(request, "CORE:DISARM", 11) == 0) {
         *(unsigned short *)(b + 6) = 0;
+        AEUnhook(b);
     } else if (requestLen > 4 && request[4] == ':') {
         CvReply(conn, -50, NULL, 0, "CORE, CORE:ARM:<mask hex> or CORE:DISARM");
         return true;
@@ -295,6 +361,7 @@ Boolean CoreVerb(ABConn *conn, char *request, long requestLen)
         p = CvField(p, ";vectab=", *(unsigned long *)(b + 56));
         p = CvField(p, ";hooked=", CrashLive(b));
     }
+    if (AETabOf(b) != NULL) p = CvField(p, ";aehook=", *(unsigned long *)AETabOf(b));
     *p++ = '\r';
     h = NewHandle((Size)(p - out));
     if (h == NULL) {

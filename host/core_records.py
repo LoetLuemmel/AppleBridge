@@ -102,6 +102,25 @@ def ostype(v):
     return b.decode("mac_roman") if all(32 <= c < 127 for c in b) else "$%08X" % v
 
 
+# Layout 4 (P5): a Pack8 entry carries the LAST three longs of the call's parameters (the first-pushed ones), and
+# AEProcessAppleEvent the EventRecord with its message and where (event class and ID of a high-level event).
+AE_EVENT_ARGS = {"AEInstallEventHandler": "installed", "AERemoveEventHandler": "removed",
+                 "AEGetEventHandler": "looked up", "AECreateAppleEvent": "created"}
+
+
+def ae_detail(call, a1, a2, a3):
+    """the Apple Event a Pack8 entry is about: {'event': 'aevt/odoc', 'what': 'installed', ...} or {}"""
+    if call == "AEProcessAppleEvent":
+        return {"event": "%s/%s" % (ostype(a2), ostype(a3)), "what": "received", "detail": "%s/%s" % (ostype(a2), ostype(a3))}
+    if call in AE_EVENT_ARGS:                 # (..., class, ID, x) pushed first -> a3 = class, a2 = ID
+        out = {"event": "%s/%s" % (ostype(a3), ostype(a2)), "what": AE_EVENT_ARGS[call]}
+        out["detail"] = out["event"] + (" handler $%X" % a1 if call != "AECreateAppleEvent" else "")
+        return out
+    if call == "AESend":
+        return {"what": "sent", "detail": "send mode $%X" % a1}
+    return {}
+
+
 def decode_entry(raw):
     """32 bytes -> dict: seq, ticks, trap, call (the trap or the AE call), a5, ret, args, detail"""
     ticks, word, d0, a5, ret, a1, a2, a3, seq = struct.unpack(">IHHIIIIII", raw)
@@ -111,6 +130,7 @@ def decode_entry(raw):
     e["call"] = name
     if name == "Pack8":
         e["call"] = AE_SELECTORS.get(d0, "Pack8 selector $%04X" % d0)
+        e.update(ae_detail(e["call"], a1, a2, a3))
     elif name == "GetResource":
         e["detail"] = "%s %d" % (ostype(a1), struct.unpack(">h", struct.pack(">H", a2 & 0xFFFF))[0])
     elif name == "SysError":
