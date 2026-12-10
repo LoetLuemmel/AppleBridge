@@ -1,0 +1,11 @@
+*-------------------------------------------------------------------------------------------
+* wedge.a -- a DELIBERATELY broken boot INIT, for proving the recovery path (legacy PoC P2).
+* It loops forever: the boot stops at the extension parade with the CPU at 100 %. Build it
+* as 'ABCore Wedge', put it into Extensions, restart, then recover as mac/abcore/README.md
+* says. Never install it anywhere else.
+*-------------------------------------------------------------------------------------------
+        CASE    OBJ
+Wedge   PROC    EXPORT
+Spin    BRA.S   Spin
+        ENDPROC
+        END

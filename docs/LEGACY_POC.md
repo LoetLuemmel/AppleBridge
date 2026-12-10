@@ -86,10 +86,10 @@ and copies the record to `Preferences:AppleBridge Crashes:`.
 |---|---|
 | `MEMREAD:<addr>:<len>` | hex of up to 4096 bytes of RAM (up to Gestalt's RAM size: `MemTop` is not the top of RAM under System 7) or ROM; anything else refused before it is touched. No prefs switch: whoever reaches the bridge can already run any ToolServer command, so a read-only view adds no exposure |
 | `CORE` | presence, version, mask, counters, flags |
-| `CORE ARM <mask>` / `CORE DISARM` | set or clear patch bits |
-| `TRACE READ <from> <max>` | records after a sequence number |
-| `TRACE FILTER <A5>` | restrict to one process |
-| `CRASH READ [clear]` | the newest unread crash record |
+| `CORE:ARM:<mask hex>` / `CORE:DISARM` | set or clear patch bits, then the same report as `CORE`; `-5551` when the extension is not loaded |
+| `TRACE:READ:<from>:<max>` | records after a sequence number |
+| `TRACE:FILTER:<A5>` | restrict to one process |
+| `CRASH:READ[:CLEAR]` | the newest unread crash record |
 
 ## Safety rules
 

@@ -384,7 +384,7 @@ def _read_bytes(path):
 
 
 # Capabilities a client must not assume from the daemon build alone (MACSTATUS hostfeat=).
-HOST_FEATURES = ("cliptype", "setclock", "memread")
+HOST_FEATURES = ("cliptype", "setclock", "memread", "core")
 
 ROUTED_VERBS = ("PING", "STATUS-via-mac_status", "DISKINFO", "LISTDIR", "MONITOR",
                 "HOSTSHOT", "HOSTKEY:", "KEYSTAT",
@@ -392,7 +392,7 @@ ROUTED_VERBS = ("PING", "STATUS-via-mac_status", "DISKINFO", "LISTDIR", "MONITOR
                 "CLIPGET", "CLIPSET", "LAUNCH:", "QUIT:", "KEY:", "TYPE:",
                 "CLICK:", "REBOOT", "SHUTDOWN", "SWAPSELF", "QUITDAEMON",
                 "DELETE:", "MKDIR:", "TREE:", "TREE/", "NOTIFY:", "SETCLOCK:",
-                "PTRPLAY:", "PTRSTAT", "PTRSTOP", "MEMREAD:")
+                "PTRPLAY:", "PTRSTAT", "PTRSTOP", "MEMREAD:", "CORE")
 
 
 def looks_like_verb(cmd):
@@ -2850,6 +2850,9 @@ def run_control_server(server):
                         out = resp if resp is not None else "No response"
                     elif cmd.startswith("MEMREAD:"):
                         # MEMREAD:<addr hex>:<len hex> -> header line + hex bytes (legacy PoC P1, daemon 0.8d78)
+                        resp = server.send_raw(cmd)
+                    elif cmd == "CORE" or cmd.startswith("CORE:"):
+                        # CORE / CORE:ARM:<hex> / CORE:DISARM -> the ABCore control block (legacy PoC P2, daemon 0.8d79)
                         resp = server.send_raw(cmd)
                         out = resp if resp is not None else "No response"
                     elif cmd.startswith("SETCLOCK:"):

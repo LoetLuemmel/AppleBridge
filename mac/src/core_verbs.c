@@ -166,3 +166,77 @@ Boolean MemReadVerb(ABConn *conn, char *request, long requestLen)
     DisposeHandle(h);
     return true;
 }
+
+/*
+ * CORE, CORE:ARM:<mask hex>, CORE:DISARM - the ABCore control block (legacy PoC P2, mac/abcore/).
+ *
+ * The boot INIT publishes the block through Gestalt 'ABcr' (the selector's answer IS the block's address).
+ * CORE reports every field; ARM and DISARM write the 16-bit armed mask at +6 and report again. In P2 nothing
+ * reads the mask yet - the patches arrive in P3 - so arming is a no-op apart from the word itself.
+ * Layout: docs/LEGACY_POC.md, "Control block". An absent INIT answers -5551 (gestaltUndefSelectorErr).
+ */
+#define kCoreMagic 0x41424352L  /* 'ABCR' */
+
+static char *CvField(char *p, const char *name, unsigned long v)
+{
+    p = CvStr(p, name);
+    return CvHex(p, v);
+}
+
+Boolean CoreVerb(ABConn *conn, char *request, long requestLen)
+{
+    long resp = 0;
+    unsigned char *b;
+    unsigned long mask = 0;
+    long i;
+    char out[320];
+    char *p = out;
+    Handle h;
+
+    if (Gestalt('ABcr', &resp) != noErr || resp == 0) {
+        CvReply(conn, -5551, NULL, 0, "ABCore not installed (no Gestalt 'ABcr': extension missing, or Shift/Control held at boot)");
+        return true;
+    }
+    b = (unsigned char *)resp;
+    if (*(unsigned long *)b != kCoreMagic) {
+        CvReply(conn, -50, NULL, 0, "Gestalt 'ABcr' does not point at an ABCR block");
+        return true;
+    }
+    if (requestLen >= 9 && strncmp(request, "CORE:ARM:", 9) == 0) {
+        i = 9;
+        if (!CvParseHex(request, requestLen, &i, &mask) || mask > 0xFFFFUL) {
+            CvReply(conn, -50, NULL, 0, "CORE:ARM:<mask hex, at most FFFF>");
+            return true;
+        }
+        *(unsigned short *)(b + 6) = (unsigned short)mask;
+    } else if (requestLen >= 11 && strncmp(request, "CORE:DISARM", 11) == 0) {
+        *(unsigned short *)(b + 6) = 0;
+    } else if (requestLen > 4 && request[4] == ':') {
+        CvReply(conn, -50, NULL, 0, "CORE, CORE:ARM:<mask hex> or CORE:DISARM");
+        return true;
+    }
+    p = CvField(p, "block=", (unsigned long)resp);
+    p = CvField(p, ";version=", *(unsigned short *)(b + 4));
+    p = CvField(p, ";armed=", *(unsigned short *)(b + 6));
+    p = CvField(p, ";seq=", *(unsigned long *)(b + 8));
+    p = CvField(p, ";ring=", *(unsigned long *)(b + 12));
+    p = CvField(p, ";entries=", *(unsigned long *)(b + 16));
+    p = CvField(p, ";head=", *(unsigned long *)(b + 20));
+    p = CvField(p, ";dropped=", *(unsigned long *)(b + 24));
+    p = CvField(p, ";crashseq=", *(unsigned long *)(b + 28));
+    p = CvField(p, ";slots=", *(unsigned long *)(b + 32));
+    p = CvField(p, ";a5filter=", *(unsigned long *)(b + 36));
+    p = CvField(p, ";vbr=", *(unsigned long *)(b + 40));
+    p = CvField(p, ";flags=", *(unsigned long *)(b + 44));
+    p = CvField(p, ";orig=", *(unsigned long *)(b + 48));
+    *p++ = '\r';
+    h = NewHandle((Size)(p - out));
+    if (h == NULL) {
+        CvReply(conn, -108, NULL, 0, "no memory for the reply");
+        return true;
+    }
+    BlockMoveData(out, *h, (Size)(p - out));
+    CvReply(conn, 0, h, (long)(p - out), NULL);
+    DisposeHandle(h);
+    return true;
+}

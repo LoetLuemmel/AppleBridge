@@ -595,7 +595,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d78 ("memory read for the 68k layer") — the version the
+**Current daemon:** 0.8d79 ("ABCore control block") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect

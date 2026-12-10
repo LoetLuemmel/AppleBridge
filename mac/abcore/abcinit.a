@@ -1,0 +1,115 @@
+*-------------------------------------------------------------------------------------------
+* abcinit.a -- ABCore boot INIT (legacy PoC P2): publish the control block, patch nothing.
+*
+* A System 7 extension ('INIT' 0, type INIT, creator 'ABcr'), on the boot-INIT idiom of
+* mac/journal/msinit.a. At startup it
+*   1. skips the install if Shift or Control is held (KeyMap byte $17B, bits 0 and 3);
+*   2. skips it if Gestalt 'ABcr' already answers (a second copy of the extension);
+*   3. allocates in the SYSTEM heap: a 20-byte Gestalt stub followed by the 64-byte control
+*      block (docs/LEGACY_POC.md, "Control block"), and separately the trace ring
+*      (256 x 32 bytes) and two crash slots (2 x 1 KB), all cleared;
+*   4. fills in magic 'ABCR', layout version 1, armed mask 0, ring and slots, VBR (68010 and
+*      up; a 68000 has none and reads 0), flags (bit 0 virtual memory, bit 1 32-bit mode);
+*   5. flushes the instruction cache and registers the stub with NewGestalt('ABcr').
+* The stub is InstallStatsGestalt's (mac/src/main.c): it answers with the address of the
+* block that follows it, so Gestalt('ABcr') returns the control block itself.
+*
+* No trap is patched and no vector touched in P2. Position-independent, no A5 world,
+* preserves D0-D2/A0-A2, and bails with RTS on any failure: a boot INIT must never wedge
+* the boot. Trap words read from MPW's AIncludes (Gestalt.a, OSUtils.a) on mbp2013,
+* 2026-12-10: _Gestalt $A1AD, _NewGestalt $A3AD, FlushInstructionCache = moveq #1 + $A098.
+*-------------------------------------------------------------------------------------------
+
+        CASE    OBJ
+        STRING  ASIS
+
+tGestalt        EQU     $A1AD           ; D0=selector -> D0=err, A0=response
+tNewGestalt     EQU     $A3AD           ; D0=selector, A0=selector function -> D0=err
+tNewPtrSysClear EQU     $A71E           ; D0=size -> A0=ptr (system heap, cleared)
+tBlockMove      EQU     $A02E           ; A0=src, A1=dst, D0=count
+tHWPriv         EQU     $A098           ; D0=1: FlushInstructionCache
+KeyMap7         EQU     $17B            ; KeyMap+7: bit 0 Shift (key $38), bit 3 Control ($3B)
+CPUFlag         EQU     $12F            ; 0 = 68000
+MMU32Bit        EQU     $CB2            ; nonzero = 32-bit addressing now
+
+kStubLen        EQU     20
+kHdrLen         EQU     64
+kRingN          EQU     256             ; trace entries of 32 bytes
+kSlotLen        EQU     1024
+kSlots          EQU     2
+kDataLen        EQU     kRingN*32+kSlots*kSlotLen
+
+AbcInit         PROC    EXPORT
+        MOVEM.L D0-D2/A0-A2,-(SP)
+
+        MOVE.B  KeyMap7,D0               ; Shift or Control held: the operator's way out
+        AND.B   #$09,D0
+        BNE     Bail
+
+        MOVE.L  #'ABcr',D0               ; already installed?
+        DC.W    tGestalt
+        TST.W   D0
+        BEQ     Bail
+
+        MOVE.L  #kStubLen+kHdrLen,D0     ; A2 = stub + control block
+        DC.W    tNewPtrSysClear
+        MOVE.L  A0,D0
+        BEQ     Bail
+        MOVE.L  A0,A2
+
+        LEA     Stub(PC),A0              ; copy the Gestalt stub to the front
+        MOVE.L  A2,A1
+        MOVEQ   #kStubLen,D0
+        DC.W    tBlockMove
+
+        LEA     kStubLen(A2),A1          ; A1 = control block
+        MOVE.L  #'ABCR',(A1)
+        MOVE.W  #1,4(A1)                 ; layout version; armed mask stays 0
+
+        MOVE.L  #kDataLen,D0             ; ring + crash slots
+        DC.W    tNewPtrSysClear
+        LEA     kStubLen(A2),A1          ; reload: a trap need not keep A1
+        MOVE.L  A0,D0
+        BEQ.S   NoData                   ; no data block: published with ring 0, still usable
+        MOVE.L  A0,12(A1)                ; ring base
+        MOVE.L  #kRingN,16(A1)           ; ring entries
+        ADD.L   #kRingN*32,D0
+        MOVE.L  D0,32(A1)                ; crash slots base
+NoData
+        TST.B   CPUFlag
+        BEQ.S   NoVBR
+        DC.W    $4E7A,$0801              ; MOVEC VBR,D0 (68010 and up)
+        MOVE.L  D0,40(A1)
+NoVBR
+        TST.B   MMU32Bit
+        BEQ.S   Not32
+        BSET    #1,47(A1)                ; flags bit 1: 32-bit addressing
+Not32
+        MOVE.L  #'vm  ',D0
+        DC.W    tGestalt
+        TST.W   D0
+        BNE.S   NoVM
+        MOVE.L  A0,D0
+        BTST    #0,D0
+        BEQ.S   NoVM
+        LEA     kStubLen(A2),A1
+        BSET    #0,47(A1)                ; flags bit 0: virtual memory on
+NoVM
+        MOVEQ   #1,D0                    ; FlushInstructionCache: the stub was copied as data
+        DC.W    tHWPriv
+
+        MOVE.L  A2,A0                    ; NewGestalt('ABcr', stub)
+        MOVE.L  #'ABcr',D0
+        DC.W    tNewGestalt
+Bail
+        MOVEM.L (SP)+,D0-D2/A0-A2
+        RTS
+
+* ---- Gestalt selector function, 20 bytes (InstallStatsGestalt, mac/src/main.c) ----------
+*   LEA $12(PC),A0 / MOVEA.L 4(A7),A1 / MOVE.L A0,(A1) / MOVEA.L (A7)+,A0 / ADDQ.L #8,A7 /
+*   CLR.W (A7) / JMP (A0) / NOP  -- *response = the address 20 bytes on, result noErr
+Stub
+        DC.W    $41FA,$0012,$226F,$0004,$2288,$205F,$508F,$4257,$4ED0,$4E71
+        ENDPROC
+
+        END

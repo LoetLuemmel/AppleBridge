@@ -262,6 +262,16 @@ def test_sign_and_hex_helpers():
     assert (M.hx(0x18a), M.hx(-0x18a, signed=True)) == ("$18a", "-$18a")
 
 
+def test_movec_and_the_gestalt_family():
+    """Found by disassembling the first ABCore build (P2, 2026-12-10): movec came out as a comment and the INIT's
+    own traps had no names. The Gestalt words share OS trap number $AD and differ only in flag bits."""
+    assert one("4e7a0801").text == "movec vbr,d0"
+    assert one("4e7b9002").text == "movec a1,cacr"
+    assert one("4e7a0fff").text.startswith("dc.w")             # no such control register: not a guess
+    assert one("a1ad").text == "_Gestalt" and one("a3ad").text == "_NewGestalt" and one("a5ad").text == "_ReplaceGestalt"
+    assert one("a098").text == "_HWPriv"                       # the table lists it as $A198, with bit 8 set
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

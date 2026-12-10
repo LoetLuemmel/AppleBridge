@@ -90,6 +90,7 @@
 #define PROTO_SETCLOCK "SETCLOCK:"     /* host->daemon: set the Mac clock to <secs since 1904, local>; no number = read (0.8d75) */
 #define PROTO_NOTIFY  "NOTIFY:"        /* host->daemon: tell the person at the Mac something (Notification Manager), e.g. a new release (0.8d61) */
 #define PROTO_KEYSTAT "KEYSTAT"        /* host->daemon: what the last keystroke cost and why (retry counts, PostEvent errors, SysEvtMask) */
+#define PROTO_CORE    "CORE"          /* host->daemon: ABCore control block; CORE:ARM:<hex>, CORE:DISARM (legacy PoC P2) */
 #define PROTO_MEMREAD "MEMREAD:"      /* host->daemon: read RAM/ROM, <addr hex>:<len hex>, at most 4 KB (legacy PoC P1) */
 #define PROTO_MACUITREE "MACUITREE"    /* host->daemon: dump the live window/dialog UI tree (Toolbox ground truth) as JSON — read-only, no ToolServer */
 
@@ -219,6 +220,7 @@ Boolean DiskInfoVerb(ABConn *conn, char *request, long requestLen);
 /* MEMREAD (core_verbs.c, legacy PoC P1, docs/LEGACY_POC.md): read-only RAM (Gestalt RAM size) and ROM, at most 4 KB;
  * reply: a header line (addr, len, mmu, memtop, rom) and the bytes as hex. Anything else is refused untouched. */
 Boolean MemReadVerb(ABConn *conn, char *request, long requestLen);
+Boolean CoreVerb(ABConn *conn, char *request, long requestLen);
 
 /* TREE (fileio.c): the folder tree under a path, drawn like DOS `TREE /A`
  * (+--- / \--- / |), walked in the daemon with PBGetCatInfo — one request

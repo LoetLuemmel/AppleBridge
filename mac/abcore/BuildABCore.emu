@@ -1,0 +1,15 @@
+# Build ABCore -- the legacy-PoC boot INIT (mac/abcore/abcinit.a, creator 'ABcr').
+# Run inside MPW from MeinMac:MPW:AppleBridge: with the source at :abcore:abcinit.a.
+#
+#   Asm -model far             PC-relative refs (a code resource has no A5 world)
+#   -rt INIT=0                 output is a resource of type 'INIT', id 0
+#   -m AbcInit                 entry the System jumps to at boot (offset 0: it is the first PROC)
+#   -ra =resSysHeap,resLocked  load into the system heap and lock while it runs
+# No libraries: pure assembly, every trap a DC.W.
+#
+# Install: Duplicate :bin:ABCore into "System Folder:Extensions:" and restart. After the boot the
+# daemon's CORE verb must answer magic ABCR. Recovery: mac/abcore/README.md.
+Directory MeinMac:MPW:AppleBridge:
+Asm -model far :abcore:abcinit.a -o :obj:abcinit.a.o
+Link -rt INIT=0 -m AbcInit -ra =resSysHeap,resLocked :obj:abcinit.a.o -o :bin:ABCore
+SetFile -t INIT -c 'ABcr' :bin:ABCore

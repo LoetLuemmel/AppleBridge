@@ -7,7 +7,7 @@ Stdlib only. Motorola syntax, lower case, hex with `$`; registers d0-d7/a0-a7. A
 
 Coverage: the whole 68000 set; from the 020/030 what SC, THINK C and MPW libraries emit — 32-bit Bcc, extb.l,
 link.l, rtd, mul*.l / div*.l, chk.l, the full extension word (memory indirect, scaled index), bkpt. Bit fields,
-cas/cas2, cmp2/chk2, pack/unpk, moves/movec, the FPU and the MMU come out as dc.w with their class named.
+cas/cas2, cmp2/chk2, pack/unpk, moves, the FPU and the MMU come out as dc.w with their class named.
 
     d = Disasm(code, base=0x1000)
     for ins in d.range(0x1000, 0x1040): print(ins)
@@ -28,9 +28,22 @@ def load_traps(path=os.path.join(HERE, "mon_traps.json")):
     """-> {trap word: name}; empty when the table is missing (the disassembler then prints the bare word)."""
     try:
         t = json.load(open(path))["traps"]
-        return {int(v, 16): k for k, v in t.items()}
+        traps = {int(v, 16): k for k, v in t.items()}
     except (OSError, ValueError, KeyError):
         return {}
+    for w, n in _EXTRA_TRAPS.items():
+        traps.setdefault(w, n)
+    return traps
+
+
+# Words the Retro68 table lacks, read from MPW's own AIncludes (Gestalt.a) on mbp2013, 2026-12-10. The Gestalt
+# family shares OS trap number $AD and differs only in the flag bits, so each needs its exact word.
+_EXTRA_TRAPS = {0xA1AD: "Gestalt", 0xA3AD: "NewGestalt", 0xA5AD: "ReplaceGestalt", 0xA7AD: "GetGestaltProcPtr"}
+
+# MOVEC control registers (68010-68040)
+_CTRL_REGS = {0x000: "sfc", 0x001: "dfc", 0x002: "cacr", 0x003: "tc", 0x004: "itt0", 0x005: "itt1",
+              0x006: "dtt0", 0x007: "dtt1", 0x800: "usp", 0x801: "vbr", 0x802: "caar", 0x803: "msp",
+              0x804: "isp", 0x805: "mmusr", 0x806: "urp", 0x807: "srp"}
 
 
 def hx(v, signed=False):
@@ -311,7 +324,11 @@ class Disasm:
             return "move usp,a%d" % (op & 7), None, None, None
         if op in (0x4E7A, 0x4E7B):
             ext = c.w()
-            return "movec ; %s" % hx(ext), None, None, None
+            ctrl = _CTRL_REGS.get(ext & 0xFFF)
+            if ctrl is None:
+                raise _Bad
+            reg = "%s%d" % ("a" if ext & 0x8000 else "d", (ext >> 12) & 7)
+            return ("movec %s,%s" % (ctrl, reg) if op == 0x4E7A else "movec %s,%s" % (reg, ctrl)), None, None, None
         if (op & 0xFFC0) in (0x4E80, 0x4EC0):
             if not self._valid(op, control=True):
                 raise _Bad
@@ -521,8 +538,12 @@ class Disasm:
             name = self.traps.get(op & ~0x0400)
             flags = ",autopop" if name else ""
         if name is None and not op & 0x0800:                 # OS: bits 8-10 are flags
-            name = self.traps.get(0xA000 | (op & 0xFF))
-            flags = ",%s" % hx((op >> 8) & 7) if name else ""
+            num = op & 0xFF                                  # the table may list the word with a flag set
+            for f in range(8):                               # ($A198 HWPriv is $A098 with bit 8)
+                name = self.traps.get(0xA000 | (f << 8) | num)
+                if name:
+                    break
+            flags = ",%s" % hx((op >> 8) & 7) if name and op & 0x0700 else ""
         if name:
             return "_%s%s" % (name, flags), "aline", None, None
         return "_trap %s" % hx(op), "aline", None, None      # a trap the table lacks: still an instruction
