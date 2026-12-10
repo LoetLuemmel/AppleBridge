@@ -36,6 +36,7 @@ import aete  # noqa: E402  (an application's 'aete': its Apple Event vocabulary 
 import aete_registry  # noqa: E402  (which programs on a guest are scriptable; ranged resource reads)
 import aete_tools  # noqa: E402  (the registry as questions; a program's events as generated tools)
 import aete_graph  # noqa: E402  (the knowledge graph across programs: concept, path, handoffs)
+import osax_gen  # noqa: E402  (a Scripting Addition from a specification)
 import c89_lint  # noqa: E402  (name the C99 habits MPW's 1994 compiler rejects)
 import fb_export  # noqa: E402  (host-side framebuffer capture from a local Basilisk)
 import guest_remote  # noqa: E402  (the same tools on a guest's own machine, over SSH)
@@ -1061,6 +1062,28 @@ vocabulary (Get AETE, kept by mac_ae_call) replaces its file's. Next step: mac_a
             },
             "required": ["question"]
         }
+    },
+    {
+        "name": "mac_osax_build",
+        "description": """Generate, build and check a Scripting Addition (osax) on the guest - a new Apple Event
+command every program on the Mac understands, from a specification (host/osax_gen.py).
+
+`spec`: name (file, <= 31 chars), command (AppleScript words), class and id (4 chars each),
+desc, direct {type, desc, optional}, named [{name, keyword, type, desc, optional}], result
+{type, desc}, includes (extra headers), and body: the C body of
+  static OSErr Run(const OsaxArgs *in, OsaxResult *out, StringPtr msg)
+with in->direct / in-><named field> and in->has_<field>, out->value, PAppend/PAppendNum for
+Pascal strings; return errAEEventFailed and fill msg for an error the script reads. Types:
+TEXT (Str255), long, bool. C89 (MPW SC): declarations first. Everything else is generated:
+main FIRST (the Apple Event Manager enters at byte 0 - lesson 10's silent bug), no globals,
+the aete from the same spec, unknown parameters refused (-1715). Built with MPW via ToolServer;
+checked where MPW says nothing: the resource, main at offset 0, the aete read back.
+install=true copies it into Scripting Additions; it loads at the next restart (mac_reboot).""",
+        "inputSchema": {"type": "object", "properties": {
+            "spec": {"type": "object", "description": "The osax specification (see the description)."},
+            "folder": {"type": "string", "description": "Build folder on the guest (default MeinMac:AppleBridge Osax:)."},
+            "install": {"type": "boolean", "description": "Copy it into Scripting Additions (loads at the next restart)."}
+        }, "required": ["spec"]}
     },
     {
         "name": "mac_ae_call",
@@ -3412,6 +3435,84 @@ def restore_enabled() -> list:
     return lines
 
 
+OSAX_DIR = "MeinMac:AppleBridge Osax:"
+SCRIPTING_ADDITIONS = "MeinMac:System Folder:Extensions:Scripting Additions:"
+
+
+def mac_osax_build(spec: Dict[str, Any], folder: str = OSAX_DIR, install: bool = False) -> Dict[str, Any]:
+    """Phase 7 of the aete plan: a Scripting Addition from a specification (host/osax_gen.py), built on the guest
+    with MPW over ToolServer, checked where MPW is silent, and optionally installed. Lesson 10 built one by hand:
+    five builds, four wrong, two of them silently - the entry point and a rounding (2026-12-06)."""
+    try:
+        gen = osax_gen.generate(spec)
+    except (ValueError, TypeError) as e:
+        return {"success": False, "stage": "specification", "error": str(e)}
+    lint = c89_lint.check(gen["c"])                  # reports, does not block: the compiler is the verdict
+    conn = get_connection()
+    if not conn.is_connected():
+        return {"success": False, "error": "Mac not connected"}
+    d = folder if folder.endswith(":") else folder + ":"
+    sub = d + gen["base"] + ":"
+    for f in (d, sub):
+        conn.send_command("MKDIR:" + f.rstrip(":"), timeout=20)          # "exists" is fine
+    for fn, text in ((gen["base"] + ".c", gen["c"]), (gen["base"] + ".r", gen["r"]), ("BuildIt", gen["buildit"])):
+        w = mac_write_file(sub + fn, text)
+        if not w.get("success"):
+            return {"success": False, "stage": "write", "file": sub + fn, "error": w.get("error")}
+    conn.send_command(f"Directory '{sub}'", timeout=20)
+    steps = []
+    for label, cmd in osax_gen.build_steps(spec):
+        st, _out, err = conn.send_command(cmd, timeout=240)
+        steps.append({"step": label, "status": st})
+    logs = {}
+    for f in ("sc.err", "link.err", "rez.err"):
+        r = mac_read_file(sub + f)
+        logs[f] = (r.get("content") or "").strip() if r.get("success") else ""
+    res = {"name": gen["name"], "folder": sub, "class": gen["class"], "id": gen["id"], "resource": gen["resname"],
+           "steps": steps}
+    errors, warnings = [], []
+    for f, t in logs.items():
+        e, w = osax_gen.log_findings(t)
+        errors += [f"{f}: {x}" for x in e]
+        warnings += [f"{f}: {x}" for x in w]
+    if warnings:
+        res["warnings"] = warnings
+    if lint:
+        res["c89"] = {"findings": lint, "remedies": c89_lint.remedies(lint)}
+    path = sub + gen["name"]
+    got = _read_resources_ranged(conn, path, b"osax")
+    if not got or not got[1] or not got[1][0][1]:
+        return {"success": False, "stage": "build", **res, "errors": errors or ["no 'osax' resource was built"]}
+    code = got[1][0][1]
+    checks = {"entry_at_offset_0": osax_gen.entry_ok(code), "code_bytes": len(code),
+              "type": got[0].get("type"), "creator": got[0].get("creator")}
+    a = _read_resources_ranged(conn, path, b"aete")
+    m = aete.model(a[1][0][1]) if a and a[1] and a[1][0][1] else None
+    ev = (m or {}).get("suites", [{}])[0].get("events", [{}])[0] if m else {}
+    want = osax_gen.normalize(spec)
+    checks["aete_matches"] = bool(ev) and ev.get("code") == f"{gen['class']}/{gen['id']}" and ev.get("name") == \
+        want["command"] and [p["keyword"] for p in ev.get("named", [])] == [p["keyword"] for p in want["named"]]
+    res["checks"] = checks
+    if errors or not checks["entry_at_offset_0"] or not checks["aete_matches"]:
+        why = errors or (["the code does not begin with main (LINK A6): the Apple Event Manager would jump into "
+                          "a helper"] if not checks["entry_at_offset_0"] else
+                         ["the 'aete' read back does not match the specification"])
+        return {"success": False, "stage": "check", **res, "errors": why}
+    if install:
+        st, _o, err = conn.send_command(f"Duplicate -y '{path}' '{SCRIPTING_ADDITIONS}'", timeout=60)
+        if st != 0:
+            return {"success": False, "stage": "install", **res,
+                    "error": (err or f"Duplicate answered {st}").strip() + " - an osax the system has loaded is "
+                             "busy until a restart: rename it with a new name, or restart first"}
+        res["installed"] = SCRIPTING_ADDITIONS + gen["name"]
+        res["next"] = (f"restart the guest (mac_reboot): an osax is loaded at startup. Then call it through any "
+                       f"program, e.g. mac_send_apple_event('MACS', '{gen['class']}', '{gen['id']}') - the Finder "
+                       "does not handle it, so the system's osax does")
+    else:
+        res["next"] = "install=true to copy it into Scripting Additions; a restart loads it"
+    return {"success": True, **res}
+
+
 def mac_app_enable(program: str, alias: Optional[str] = None, disable: bool = False,
                    _remember: bool = True) -> Dict[str, Any]:
     """Register (or remove) one program's events as tools. Host only: reads the registry cache."""
@@ -4722,6 +4823,7 @@ TOOL_HANDLERS = {
     "mac_app_catalog": mac_app_catalog,
     "mac_aete_query": mac_aete_query,
     "mac_ae_call": mac_ae_call,
+    "mac_osax_build": mac_osax_build,
     "mac_app_enable": mac_app_enable,
     "mac_clipboard_get": mac_clipboard_get,
     "mac_clipboard_set": mac_clipboard_set,
