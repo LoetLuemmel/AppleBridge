@@ -388,7 +388,7 @@ ROUTED_VERBS = ("PING", "STATUS-via-mac_status", "DISKINFO", "LISTDIR", "MONITOR
                 "PROCLIST", "SCREENSHOT", "NBPLOOK", "AFPMOUNT", "AFPUNMOUNT",
                 "CLIPGET", "CLIPSET", "LAUNCH:", "QUIT:", "KEY:", "TYPE:",
                 "CLICK:", "REBOOT", "SHUTDOWN", "SWAPSELF", "QUITDAEMON",
-                "DELETE:", "MKDIR:", "TREE:", "TREE/", "NOTIFY:",
+                "DELETE:", "MKDIR:", "TREE:", "TREE/", "NOTIFY:", "SETCLOCK:",
                 "PTRPLAY:", "PTRSTAT", "PTRSTOP")
 
 
@@ -2837,6 +2837,11 @@ def run_control_server(server):
                         out = resp if resp is not None else "No response"
                     elif cmd == "MONITOR" or cmd.startswith("MONITOR:"):
                         # MONITOR:0|1 -> hide/show the daemon's Verbose window
+                        resp = server.send_raw(cmd)
+                        out = resp if resp is not None else "No response"
+                    elif cmd.startswith("SETCLOCK:"):
+                        # SETCLOCK:<secs since 1904, local> sets the Mac clock; SETCLOCK: alone reads it (0.8d75)
+                        log(f"verb: {cmd[:40]!r}")
                         resp = server.send_raw(cmd)
                         out = resp if resp is not None else "No response"
                     elif cmd.startswith("NOTIFY:"):

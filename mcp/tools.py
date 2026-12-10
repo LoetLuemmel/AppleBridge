@@ -1244,6 +1244,25 @@ connected means the shutdown was cancelled (a program refused to quit).""",
         }, "required": []}
     },
     {
+        "name": "mac_set_clock",
+        "description": """Set the classic Mac's clock to this host's time (daemon 0.8d75).
+
+The Mac keeps LOCAL time and no time zone, so the tool sends the host's local
+time as seconds since 1 January 1904; the daemon calls SetDateTime (no
+ToolServer). Reports how far the guest was off before (`drift_seconds`, guest
+minus host). read_only=true only reads and compares. Use it when a guest's
+files come out dated 1904 (lost PRAM, the Duo 2026-11-22) or after a long
+pause; it also sets years past 2019, which System 7's control panels refuse.
+For REAL hardware: under Basilisk II the guest clock is the host's clock, and
+SetDateTime refuses any other time with clkWrErr (-86) - read_only shows the
+drift there, which should be ~0.
+A `seconds` value sets that exact time instead of the host's.""",
+        "inputSchema": {"type": "object", "properties": {
+            "read_only": {"type": "boolean", "description": "Only read the guest clock and report the drift. Default false."},
+            "seconds": {"type": "integer", "description": "Set this Mac time (seconds since 1904-01-01, local) instead of the host's."}
+        }, "required": []}
+    },
+    {
         "name": "mac_update_daemon",
         "description": """Self-update the running AppleBridge daemon, over the bridge.
 
@@ -4249,6 +4268,61 @@ def mac_shutdown(wait_seconds: float = 60.0) -> Dict[str, Any]:
             "next": "mac_screenshot to see what holds it"}
 
 
+MAC_EPOCH_OFFSET = 2082844800          # seconds from 1904-01-01 to 1970-01-01
+_CLOCK_BUILD = (0, 8, 75)
+
+
+def _mac_now(t: Optional[float] = None) -> int:
+    """This host's LOCAL time as Mac seconds (since 1904-01-01, no time zone), the way a Mac keeps its clock."""
+    t = time.time() if t is None else t
+    lt = time.localtime(t)
+    return int(t) + (lt.tm_gmtoff or 0) + MAC_EPOCH_OFFSET
+
+
+def _mac_time_text(secs: int) -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(secs - MAC_EPOCH_OFFSET))
+
+
+def mac_set_clock(read_only: bool = False, seconds: Optional[int] = None) -> Dict[str, Any]:
+    """Set (or read) the guest clock over SETCLOCK (0.8d75)."""
+    try:
+        conn = get_connection()
+        if not conn.is_connected():
+            return {"success": False, "error": "Mac not connected"}
+        build = _daemon_build()
+        if _version_key(build) < _CLOCK_BUILD:
+            # an older daemon hands SETCLOCK to ToolServer, which answers STATUS:0 with nothing
+            return {"success": False, "build": build,
+                    "error": f"SETCLOCK needs daemon 0.8d75; this one is {build or 'unknown'} (mac_update_daemon)."}
+        if seconds is not None and not 0 <= int(seconds) <= 0xFFFFFFFF:
+            return {"success": False, "error": "seconds must lie in 0 .. 4294967295 (1904 .. 2040-02-06)"}
+        target = None if read_only else (int(seconds) if seconds is not None else _mac_now())
+        host_now = _mac_now()
+        status, stdout, stderr = conn.send_command("SETCLOCK:" + ("" if target is None else str(target)), timeout=15.0)
+        f = dict(kv.split("=", 1) for kv in (stdout or "").strip().split(";") if "=" in kv)
+        if "was" not in f:
+            return {"success": False, "status": status, "error": stderr or f"no clock in the reply: {stdout!r}"}
+        was, now = int(f["was"]), int(f["now"])
+        result = {"success": status == 0, "guest_was": _mac_time_text(was), "guest_now": _mac_time_text(now),
+                  "drift_seconds": was - host_now}
+        if target is not None:
+            result["set_to"] = _mac_time_text(target)
+            err = f.get("err", str(status))
+            result["error"] = None if status == 0 else f"SetDateTime answered {err}"
+            if err == "-86":
+                # clkWrErr: the chip did not read back what was written. Basilisk II's clock IS the host's clock and
+                # takes no other time (measured on dev2019, 2026-12-10: 2031 refused, the host's own time accepted)
+                result["error"] = ("clkWrErr (-86): the clock chip did not keep the time. Under Basilisk II the guest "
+                                   "clock follows the host's and refuses any other; on real hardware it means the chip "
+                                   "(or its battery) did not take it")
+            if status == 0 and abs(now - target) > 5:
+                result["success"] = False
+                result["error"] = f"the clock reads {_mac_time_text(now)} after setting {_mac_time_text(target)}"
+        return result
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
 def _macbinary_size_entries(b: bytes) -> Dict[int, tuple]:
     """{id: (file offset of the SIZE data, flags, preferred, minimum)} of a MacBinary's SIZE
     resources. A plain resource-map walk, no dependency; {} for anything that is not one."""
@@ -4484,6 +4558,7 @@ TOOL_HANDLERS = {
     "run_applescript": run_applescript,
     "mac_verbose_log": mac_verbose_log,
     "mac_reboot": mac_reboot,
+    "mac_set_clock": mac_set_clock,
     "mac_shutdown": mac_shutdown,
     "mac_update_daemon": mac_update_daemon,
     "mac_generate_compilable": mac_generate_compilable,
