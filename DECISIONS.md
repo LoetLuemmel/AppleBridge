@@ -366,3 +366,23 @@ Format — every entry carries all five fields, checked by
 - **Why not the alternatives:** a binary patch is per version of per program, needs the program disassembled first (`mac_debug`), changes a copyrighted binary, and a wrong patch crashes the guest (a generated program's wild write has, [[basilisk-crash-by-generated-program]]). It would buy events where the menus already reach the same command. A probe of unsafe events (open, quit, save, print, create, delete) would find more handlers at the price of acting on the user's documents: Note Pad's quit after one `odoc` is the measurement.
 - **Cost:** a menu command is not an Apple Event: it returns no result, goes to whatever is in front (the tool refuses another front program), may open a dialog that only the real mouse dismisses, and without a Command key needs Route B (the `ABMenuInit` boot extension; not installed on dev2019). Menus filled at run time (Font, Window) are not in the file.
 - **Revisit if:** a program is needed whose function is reachable neither by an event nor through a menu or dialog the tools can drive; or a menu path proves unreliable where a result value is essential. Try first a Scripting Addition that drives that program's menus (an event → menu bridge, D-032 extended), then a patch.
+
+## D-033 — one generic dispatcher; a tool per program only when asked for
+
+- **Date:** 2026-12-10
+- **Status:** active
+- **Decision:** An application's Apple Events are reached through **one** generic tool, `mac_ae_call(program, event, args)`, which resolves names against the program's dictionary (cached `aete`, or a live Get AETE). Tools per program — the article's "dynamic MCP generator", `filemaker_find_records()` — exist only when someone asks for them with `mac_app_enable`, and are generated from the same specification `mac_ae_call` uses. Discovery stays generic too: `mac_app_catalog`, `mac_aete_query` (including the cross-program concept/path/handoffs graph) and `mac_app_analyze` for programs without a dictionary.
+- **Evidence:** dev2019, 2026-12-10: 530 files carry an `aete` (352 of them applications), with 5,870 events between them; one generated tool per event would put thousands of entries into every session's tool list, which the MCP client caches until a restart. The phase 5–6 live checks (FileMaker count → 4, `whose` → 2 titles, the object path to "Spaghetti Bolognese", the FileMaker → Finder comment hand-off) ran entirely through `mac_ae_call` with no program enabled. The Finder's own events came from a live Get AETE, which a static generator would not have seen.
+- **Why not the alternatives:** generating everything makes the tool list the bottleneck (and every newly installed program a server restart); generating nothing would lose the one thing a per-program tool gives — a typed schema the client shows — for the program someone works with every day. Opt-in keeps both.
+- **Cost:** with the generic tool the agent spells event and argument names itself; an ambiguous or unknown name is refused with candidates instead of being guessed (an exact tool name is the only third match: "script" had silently resolved to "do script").
+- **Revisit if:** sessions keep enabling the same few programs (then enable them by default per guest), or the client gains lazy tool lists that make thousands of entries free.
+
+## D-034 — the aete parser stays Python on the host; no Rust
+
+- **Date:** 2026-12-10
+- **Status:** active
+- **Decision:** The article's phase 2 ("Rust AETE parser") is not built. `host/aete.py` parses `aete`/`aeut`, the registry, graph, OSAX generator and analyzer are Python, stdlib only (D-007), with the one optional dependency the decompressor already needs (Unicorn, for type-9 compressed resources).
+- **Evidence:** parsing is not where the time goes: the catalog of dev2019 (3,176 files, 352 dictionaries) is bounded by reading resource forks over the bridge in ranges, not by the parser; a dictionary parses in milliseconds. The parser has run since the first aete reader (PR #107, 2026-07-27) and through phases 1–8 of the aete plan (the last merged 2026-12-10) with no measured parser cost worth a second language.
+- **Why not the alternatives:** Rust would add a toolchain to every host install (D-018's installer is stdlib Python), a build step to CI, and a second language for one module whose bugs so far were format questions (flag counts, compressed aetes, inherited elements), not speed or memory.
+- **Cost:** none measured. A parser crash is a Python exception, caught and reported per file (`parsed: false`).
+- **Revisit if:** parsing shows up in a profile of a catalog or query (more than a tenth of the time), or a consumer outside this repo needs the parser as a library in a language other than Python.
