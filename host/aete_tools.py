@@ -328,6 +328,10 @@ def event_spec(program, event):
                   lambda sp: slug(sp["event"]) == slug(w),
                   lambda sp: sp["name"] == w):                # a generated tool's whole name, never a tail of it
         hit = [sp for sp in specs if match(sp)]
+        if len(hit) > 1 and len({sp["code"] for sp in hit}) == 1:
+            # one event listed in two suites - the running Finder has aevt/odoc in the Required and the Standard
+            # Suite (mbp2013, 2026-12-10). Not a choice between events: take the entry that declares the most.
+            return max(hit, key=lambda sp: len(sp["send"]["params"])), hit
         if len(hit) == 1:
             return hit[0], hit
         if len(hit) > 1:

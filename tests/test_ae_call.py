@@ -251,6 +251,20 @@ def test_versions_sharing_a_creator_are_told_apart_by_the_running_one():
         T._registry, T._proclist, T.get_connection, T.mac_send_apple_event = keep
 
 
+
+def test_one_event_in_two_suites_is_not_ambiguous():
+    # the running Finder lists aevt/odoc in the Required AND the Standard Suite (mbp2013, 2026-12-10)
+    m = copy.deepcopy(TOAST)
+    m["suites"].append({"code": "core", "name": "Standard Suite", "classes": [], "enums": [], "events": [
+        {"name": "open", "code": "aevt/odoc", "desc": "", "reply": None,
+         "direct": {"type": "alis", "optional": False, "desc": ""}, "named": []}]})
+    m["suites"].append({"code": "reqd", "name": "Required Suite", "classes": [], "enums": [], "events": [
+        {"name": "open", "code": "aevt/odoc", "desc": "", "reply": None,
+         "direct": {"type": "alis", "optional": False, "desc": ""}, "named": []}]})
+    sp, cands = A.event_spec(dict(_toast("Finder", "MeinMac:Finder"), model=m), "open")
+    assert sp is not None and sp["code"] == "aevt/odoc" and len(cands) == 2
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
