@@ -3179,3 +3179,22 @@ Measured on dev2019. The tool reads a file's `'aete'` and returns its events (ea
 * **An MPW tool run longer than the Apple Event timeout still runs; its reply arrives later.** A
   million-call `trapbench` came back empty, and the NEXT `mpw_execute` returned its result. Keep a
   measured run well under 30 s, and read a counter (ABCore's `seq`) instead of trusting an empty reply.
+
+## 2026-12-10 — Exception vectors after boot, and a hang the watchdog cannot see
+
+* **The Process Manager takes exception vectors 2–5 after the INITs.** A boot INIT that points them at its own
+  handler finds them re-pointed by the time anything runs (a BSR table in the system heap, $2D53A on mbp2013);
+  6 and 7 stay. Re-pointing them later from the daemon works for every process - unlike a trap patch, a vector is
+  not swapped per process (FaultLab's zero divide reached ABCore that way).
+* **Whatever you re-point, give back at shutdown.** Two armed restarts hung the 2013: grey desktop without a menu
+  bar in the shutdown (the handler chained to Process Manager code being torn down), and "Starting Up…" at the
+  first extension of the next boot (a WARM restart keeps RAM; a vector still pointed into the previous boot's
+  system heap). A Shutdown Manager procedure for every stage that restores the boot-time vectors fixed both.
+  A cold start never showed it - so test warm restarts, several in a row: the second failure needed the second try.
+* **hang_watch never kills a guest that was already hung when it started.** Its judge arms only after the bridge
+  has answered once; a guest wedged at boot, or one that hung while the watchdog was paused, stays "booting"
+  forever. Stop such a guest by hand (TERM, then KILL - a spinning 68K ignored TERM both times) and relaunch it
+  with `open <the .app>` on its host.
+* **Basilisk II raises no address error and no bus error.** A `jmp` to an odd address runs on from the even one
+  below; a read of an unmapped address returns something. Those two exception classes can only be tested on real
+  hardware.

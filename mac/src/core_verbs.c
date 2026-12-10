@@ -26,6 +26,8 @@
 #include <OSUtils.h>     /* GetMMUMode, SwapMMUMode */
 #include <Gestalt.h>
 #include <LowMem.h>
+#include <Folders.h>
+#include <Files.h>
 
 #define kMemReadMax 4096L
 
@@ -183,10 +185,56 @@ static char *CvField(char *p, const char *name, unsigned long v)
     return CvHex(p, v);
 }
 
-/* exactly CORE or CORE:..., or TRACE:... - kept out of ProcessRequest, which is at SC's size limit */
+/*
+ * Exception capture (legacy PoC P4). The INIT points vectors 2-7 at its handler at boot; anything that loads
+ * later may point one elsewhere. CrashLive answers which of them still lead to the handler (one bit per vector
+ * number, as +61); CrashHook, called when CORE:ARM sets bit 11, re-points every one that does not, keeping what
+ * was there as the original the handler chains to. Vector 2 is left to virtual memory when it is on.
+ */
+#define kCrashBit  0x0800UL
+#define kSlotLen   1024L
+
+static unsigned long CrashLive(unsigned char *b)
+{
+    unsigned long *vt, *vec, live = 0;
+    short v;
+    if (*(unsigned short *)(b + 4) < 3) return 0;
+    vt = *(unsigned long **)(b + 56);
+    if (vt == NULL || vt[0] == 0) return 0;
+    vec = (unsigned long *)*(unsigned long *)(b + 40);
+    for (v = 2; v <= 7; v++)
+        if (vec[v] == vt[0]) live |= 1UL << v;
+    return live;
+}
+
+static unsigned long CrashHook(unsigned char *b)
+{
+    unsigned long *vt, *vec;
+    short v;
+    if (*(unsigned short *)(b + 4) < 3 || *(unsigned char *)0x12F == 0) return 0;   /* CPUFlag: a 68000 */
+    vt = *(unsigned long **)(b + 56);
+    if (vt == NULL || vt[0] == 0) return 0;
+    vec = (unsigned long *)*(unsigned long *)(b + 40);
+    for (v = 2; v <= 7; v++) {
+        if (v == 2 && (b[47] & 1)) continue;               /* virtual memory owns the bus error */
+        if (vec[v] != vt[0]) {
+            vt[v - 1] = vec[v];                             /* the original first: never chain to garbage */
+            vec[v] = vt[0];
+        }
+    }
+    b[61] = (unsigned char)CrashLive(b);
+    return CrashLive(b);
+}
+
+static Boolean CrashVerb(ABConn *conn, char *request, long requestLen);
+
+/* exactly CORE or CORE:..., CRASH or CRASH:..., or TRACE:... - kept out of ProcessRequest, which is at SC's
+ * size limit */
 Boolean IsCoreVerb(char *request, long requestLen)
 {
     if (requestLen >= 6 && strncmp(request, PROTO_TRACE, 6) == 0) return true;
+    if (requestLen >= 5 && strncmp(request, PROTO_CRASH, 5) == 0)
+        return requestLen == 5 || request[5] == ':' || request[5] == '\r' || request[5] == '\n';
     if (requestLen < 4 || strncmp(request, PROTO_CORE, 4) != 0) return false;
     return requestLen == 4 || request[4] == ':' || request[4] == '\r' || request[4] == '\n';
 }
@@ -202,6 +250,8 @@ Boolean CoreVerb(ABConn *conn, char *request, long requestLen)
     Handle h;
     if (requestLen >= 6 && strncmp(request, "TRACE:", 6) == 0)
         return TraceVerb(conn, request, requestLen);
+    if (requestLen >= 5 && strncmp(request, PROTO_CRASH, 5) == 0)
+        return CrashVerb(conn, request, requestLen);
 
     if (Gestalt('ABcr', &resp) != noErr || resp == 0) {
         CvReply(conn, -5551, NULL, 0, "ABCore not installed (no Gestalt 'ABcr': extension missing, or Shift/Control held at boot)");
@@ -219,6 +269,7 @@ Boolean CoreVerb(ABConn *conn, char *request, long requestLen)
             return true;
         }
         *(unsigned short *)(b + 6) = (unsigned short)mask;
+        if (mask & kCrashBit) (void)CrashHook(b);
     } else if (requestLen >= 11 && strncmp(request, "CORE:DISARM", 11) == 0) {
         *(unsigned short *)(b + 6) = 0;
     } else if (requestLen > 4 && request[4] == ':') {
@@ -239,6 +290,11 @@ Boolean CoreVerb(ABConn *conn, char *request, long requestLen)
     p = CvField(p, ";vbr=", *(unsigned long *)(b + 40));
     p = CvField(p, ";flags=", *(unsigned long *)(b + 44));
     p = CvField(p, ";orig=", *(unsigned long *)(b + 48));
+    if (*(unsigned short *)(b + 4) >= 3) {
+        p = CvField(p, ";ramtop=", *(unsigned long *)(b + 52));
+        p = CvField(p, ";vectab=", *(unsigned long *)(b + 56));
+        p = CvField(p, ";hooked=", CrashLive(b));
+    }
     *p++ = '\r';
     h = NewHandle((Size)(p - out));
     if (h == NULL) {
@@ -346,4 +402,139 @@ Boolean TraceVerb(ABConn *conn, char *request, long requestLen)
     CvReply(conn, 0, h, (long)(p - *h), NULL);
     DisposeHandle(h);
     return true;
+}
+
+/*
+ * CRASH, CRASH:READ, CRASH:READ:CLEAR, CRASH:READ:<seq hex> - the ABCore crash slots (legacy PoC P4).
+ *
+ * CRASH reports the crash sequence number, the last one read and the last one saved to disk, and the vectors that
+ * lead to the handler. READ answers that header and the newest record (or the one numbered <seq>, while one of the
+ * two slots still holds it) as 16 lines of 128 hex digits - the 1 KB of docs/LEGACY_POC.md "Crash record". CLEAR
+ * marks it read. CrashService, called from the event loop, copies every new record to
+ * Preferences:AppleBridge Crashes:Crash <seq> <ticks> (1 KB, type 'ABcx'), so a record outlives a restart.
+ */
+static unsigned long gCrashRead = 0, gCrashSaved = 0, gCrashNext = 0;
+
+static unsigned char *CrashSlot(unsigned char *b, unsigned long seq)
+{
+    unsigned char *slot = *(unsigned char **)(b + 32);
+    if (slot == NULL || seq == 0) return NULL;
+    slot += (seq & 1) ? kSlotLen : 0;
+    if (*(unsigned long *)slot != 0x43525348UL || *(unsigned long *)(slot + 4) != seq) return NULL;   /* 'CRSH' */
+    return slot;
+}
+
+static Boolean CrashVerb(ABConn *conn, char *request, long requestLen)
+{
+    unsigned char *b, *slot = NULL;
+    unsigned long seq, want = 0;
+    Boolean read = false, clear = false;
+    long i;
+    short j, k;
+    Handle h;
+    char *p;
+
+    if ((b = CoreBlock(conn)) == NULL) return true;
+    if (*(unsigned short *)(b + 4) < 3) {
+        CvReply(conn, -50, NULL, 0, "this ABCore has no exception capture (layout version 3, daemon 0.8d81)");
+        return true;
+    }
+    seq = *(unsigned long *)(b + 28);
+    if (requestLen >= 10 && strncmp(request, "CRASH:READ", 10) == 0) {
+        read = true;
+        want = seq;
+        if (requestLen > 11 && request[10] == ':') {
+            if (requestLen >= 16 && strncmp(request + 11, "CLEAR", 5) == 0) clear = true;
+            else {
+                i = 11;
+                if (!CvParseHex(request, requestLen, &i, &want)) {
+                    CvReply(conn, -50, NULL, 0, "CRASH:READ, CRASH:READ:CLEAR or CRASH:READ:<seq hex>");
+                    return true;
+                }
+            }
+        }
+        slot = CrashSlot(b, want);
+    } else if (requestLen > 5 && request[5] == ':') {
+        CvReply(conn, -50, NULL, 0, "CRASH, CRASH:READ, CRASH:READ:CLEAR or CRASH:READ:<seq hex>");
+        return true;
+    }
+    h = NewHandle(200 + (read ? kSlotLen * 2L + 20 : 0));
+    if (h == NULL) {
+        CvReply(conn, -108, NULL, 0, "no memory for the reply");
+        return true;
+    }
+    HLock(h);
+    p = *h;
+    p = CvField(p, "crashseq=", seq);
+    p = CvField(p, ";read=", gCrashRead);
+    p = CvField(p, ";saved=", gCrashSaved);
+    p = CvField(p, ";armed=", (*(unsigned short *)(b + 6) & kCrashBit) ? 1UL : 0UL);
+    p = CvField(p, ";hooked=", CrashLive(b));
+    p = CvField(p, ";flags=", *(unsigned long *)(b + 44));
+    if (read) p = CvField(p, ";record=", slot != NULL ? want : 0UL);
+    *p++ = '\r';
+    if (slot != NULL) {
+        for (j = 0; j < 16; j++) {
+            for (k = 0; k < 64; k++) {
+                unsigned char c = slot[j * 64 + k];
+                *p++ = kHex[(c >> 4) & 15];
+                *p++ = kHex[c & 15];
+            }
+            *p++ = '\r';
+        }
+        if (clear && want > gCrashRead) gCrashRead = want;
+    }
+    HUnlock(h);
+    CvReply(conn, read && slot == NULL ? -1 : 0, h, (long)(p - *h), read && slot == NULL ? "no such crash record" : NULL);
+    DisposeHandle(h);
+    return true;
+}
+
+static void CrashSave(unsigned char *slot, unsigned long seq)
+{
+    short vRef, ref;
+    long dirID, newDir, n = kSlotLen;
+    FSSpec spec;
+    CInfoPBRec pb;
+    Str63 name;
+    char *q = (char *)name + 1;
+    OSErr err;
+
+    if (FindFolder(kOnSystemDisk, kPreferencesFolderType, kCreateFolder, &vRef, &dirID) != noErr) return;
+    err = DirCreate(vRef, dirID, "\pAppleBridge Crashes", &newDir);
+    if (err == dupFNErr) {
+        memset(&pb, 0, sizeof pb);
+        pb.dirInfo.ioNamePtr = (StringPtr)"\pAppleBridge Crashes";
+        pb.dirInfo.ioVRefNum = vRef;
+        pb.dirInfo.ioDrDirID = dirID;
+        if (PBGetCatInfo(&pb, false) != noErr || !(pb.dirInfo.ioFlAttrib & 0x10)) return;
+        newDir = pb.dirInfo.ioDrDirID;
+    } else if (err != noErr) return;
+    q = CvStr(q, "Crash ");
+    q = CvHex(q, seq);
+    *q++ = ' ';
+    q = CvHex(q, *(unsigned long *)(slot + 8));          /* Ticks: unique per boot, so a restart never overwrites */
+    name[0] = (unsigned char)(q - (char *)name - 1);
+    if (FSMakeFSSpec(vRef, newDir, name, &spec) != fnfErr) return;   /* already saved (or unusable) */
+    if (FSpCreate(&spec, 'ABrg', 'ABcx', 0) != noErr) return;
+    if (FSpOpenDF(&spec, fsWrPerm, &ref) != noErr) return;
+    (void)FSWrite(ref, &n, slot);
+    (void)FSClose(ref);
+}
+
+void CrashService(void)
+{
+    long resp = 0;
+    unsigned char *b, *slot;
+    unsigned long seq, s;
+    if ((long)(TickCount() - gCrashNext) < 0) return;
+    gCrashNext = TickCount() + 60;                       /* once a second is plenty: the slots hold two */
+    if (Gestalt('ABcr', &resp) != noErr || resp == 0) return;
+    b = (unsigned char *)resp;
+    if (*(unsigned long *)b != kCoreMagic || *(unsigned short *)(b + 4) < 3) return;
+    seq = *(unsigned long *)(b + 28);
+    if (seq == gCrashSaved) return;
+    for (s = (seq > gCrashSaved + 2 ? seq - 1 : gCrashSaved + 1); s <= seq; s++)
+        if ((slot = CrashSlot(b, s)) != NULL) CrashSave(slot, s);
+    gCrashSaved = seq;
 }

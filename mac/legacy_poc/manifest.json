@@ -27,7 +27,8 @@
    "observed_mbp2013": "2026-12-10: keys 1, 2, 3 and 5 each end the program silently - no alert, no error code; the daemon keeps answering; a harmless key leaves it running",
    "data_fork_bytes": 0,
    "rsrc_fork_bytes": 2632,
-   "sha256_rsrc_fork": "5ac20d14a476a35d73fd29f59990d0380336924bcf15c9db5fde6db86f566678"
+   "sha256_rsrc_fork": "5ac20d14a476a35d73fd29f59990d0380336924bcf15c9db5fde6db86f566678",
+   "observed_mbp2013_abcore": "2026-12-10, ABCore crash capture armed: key 1 -> zero divide, CODE 4 +$D8 divs.w; key 2 -> illegal instruction, CODE 4 +$EA. Key 3 (jmp $1001) raises NO address error under Basilisk II: it runs on from $1000 and ends in an illegal instruction in stack memory. Key 4 (bus error) is real hardware only. Key 5 raises no CPU exception: ~1700 NewHandle(10) from ROM in one tick, then the Process Manager's teardown (mac_trace)."
   }
  },
  "patches": []

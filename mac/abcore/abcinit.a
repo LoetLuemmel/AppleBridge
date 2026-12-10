@@ -1,5 +1,6 @@
 *-------------------------------------------------------------------------------------------
-* abcinit.a -- ABCore boot INIT (legacy PoC P2 + P3): the control block and the trap-trace recorder.
+* abcinit.a -- ABCore boot INIT (legacy PoC P2-P4): the control block, the trap-trace recorder and the
+* exception capture.
 *
 * A System 7 extension ('INIT' 0, type INIT, creator 'ABcr'), on the boot-INIT idiom of
 * mac/journal/msinit.a. At startup it
@@ -8,11 +9,24 @@
 *   3. copies the Blob below into the SYSTEM heap: a 20-byte Gestalt stub, the 64-byte control block
 *      (docs/LEGACY_POC.md, "Control block"), the recorder and one stub + slot per patched trap;
 *   4. allocates the trace ring (256 x 32 bytes) and two crash slots (2 x 1 KB), cleared;
-*   5. fills in magic 'ABCR', layout version 2, armed mask 0, ring, slots, VBR (68010 and up), flags
-*      (bit 0 virtual memory, bit 1 32-bit mode) and +48 = the slot table;
+*   5. fills in magic 'ABCR', layout version 3, armed mask 0, ring, slots, VBR (68010 and up), flags
+*      (bit 0 virtual memory, bit 1 32-bit mode, bit 2 vectors hooked), +48 = the slot table,
+*      +52 = the top of RAM, +56 = the vector table;
 *   6. flushes the instruction cache, points each patched trap at its stub (head patches: the real
-*      address is kept in the slot and every call goes on to it unchanged), and registers the Gestalt
-*      stub with NewGestalt('ABcr'). The stub answers with the address of the control block.
+*      address is kept in the slot and every call goes on to it unchanged);
+*   7. on a 68010 and up points exception vectors 2-7 at Crash (not vector 2 with virtual memory on:
+*      the VM owns the bus error), keeping each original in VecTab; and registers the Gestalt stub with
+*      NewGestalt('ABcr'). The stub answers with the address of the control block.
+*
+* EXCEPTION CAPTURE (Crash, P4). Bus error, address error, illegal instruction, zero divide, CHK and
+* TRAPV - never line-A or line-F. With mask bit 11 armed the handler writes a 1 KB record into the next
+* of two crash slots (docs/LEGACY_POC.md, "Crash record"), bumps the crash sequence number (+28) the
+* daemon watches, and in every case enters the ORIGINAL handler with the frame and every register as the
+* exception left them, so the system's own error handling still happens. One handler serves all six
+* vectors: the frame's format word (68010 and up) carries the vector offset that picks the original.
+* It calls no trap; it copies memory only inside [$400, RAM top); a fault inside it gives up that one
+* record (busy byte +60) and still chains. The daemon re-points a vector that something later took
+* over when bit 11 is armed (CORE:ARM).
 *
 * RECORDER (Common). Every call of a patched trap goes stub -> Common -> the real trap, with the stack
 * frame and every register as the caller left them. Common writes a 32-byte entry only when the trap's
@@ -37,6 +51,7 @@ tNewGestalt     EQU     $A3AD           ; D0=selector, A0=selector function -> D
 tNewPtrSysClear EQU     $A71E           ; D0=size -> A0=ptr (system heap, cleared)
 tBlockMove      EQU     $A02E           ; A0=src, A1=dst, D0=count
 tHWPriv         EQU     $A098           ; D0=1: FlushInstructionCache
+tShutDown       EQU     $A895           ; selector on the stack: 3 = ShutDwnInstall(proc, flags)
 tGetToolTrap    EQU     $A746           ; D0=trap -> A0=address
 tSetToolTrap    EQU     $A647           ; A0=address, D0=trap
 tGetOSTrap      EQU     $A346
@@ -46,6 +61,7 @@ CPUFlag         EQU     $12F            ; 0 = 68000
 MMU32Bit        EQU     $CB2            ; nonzero = 32-bit addressing now
 Ticks           EQU     $16A
 CurrentA5       EQU     $904
+CurApName       EQU     $910
 
 kStubLen        EQU     20
 kRingN          EQU     256             ; trace entries of 32 bytes
@@ -83,7 +99,7 @@ AbcInit         PROC    EXPORT
 
         LEA     kStubLen(A2),A1          ; A1 = control block
         MOVE.L  #'ABCR',(A1)
-        MOVE.W  #2,4(A1)                 ; layout version 2: recorder present; armed mask stays 0
+        MOVE.W  #3,4(A1)                 ; layout version 3: recorder + exception capture; mask stays 0
         LEA     Slots-Blob(A2),A0
         MOVE.L  A0,48(A1)                ; +48: the slot table (trap, bit, kind, stub, real)
 
@@ -142,6 +158,57 @@ PatchOS
 PatchNext
         ADDA.W  #kSlotSize,A1
         DBRA    D2,PatchOne
+
+        MOVEQ   #0,D1                    ; +52 the top of RAM: the larger of Gestalt's physical and logical
+        MOVE.L  #'ram ',D0               ; sizes. Not MemTop: at INIT time it read $BA00800 on mbp2013, past
+                                         ; RAM ($7C00000) and past the ROM (measured 2026-12-10)
+        DC.W    tGestalt
+        TST.W   D0
+        BNE.S   NoRam
+        CMP.L   A0,D1
+        BHS.S   NoRam
+        MOVE.L  A0,D1
+NoRam
+        MOVE.L  #'lram',D0
+        DC.W    tGestalt
+        TST.W   D0
+        BNE.S   NoLRam
+        CMP.L   A0,D1
+        BHS.S   NoLRam
+        MOVE.L  A0,D1
+NoLRam
+        MOVE.L  D1,kStubLen+52(A2)
+        LEA     VecTab-Blob(A2),A1
+        MOVE.L  A1,kStubLen+56(A2)       ; +56 the vector table: handler, then the originals of 2..7
+
+        TST.B   CPUFlag                  ; a 68000 frame carries no vector offset: leave the vectors
+        BEQ.S   NoVec
+        LEA     Crash-Blob(A2),A0
+        MOVE.L  A0,(A1)                  ; VecTab+0 = the handler
+        MOVEA.L kStubLen+40(A2),A0       ; VBR
+        MOVEQ   #8,D2                    ; vector offsets 8 (bus error) .. 28 (TRAPV)
+VecOne
+        CMP.W   #8,D2
+        BNE.S   VecDo
+        BTST    #0,kStubLen+47(A2)       ; virtual memory owns the bus error vector
+        BNE.S   VecNext
+VecDo
+        MOVE.L  0(A0,D2.W),-4(A1,D2.W)   ; the original first: the handler must never chain to 0
+        MOVE.L  0(A0,D2.W),20(A1,D2.W)   ; and again into InitOrig, for the shutdown procedure
+        MOVE.L  (A1),0(A0,D2.W)
+        MOVE.W  D2,D0
+        LSR.W   #2,D0
+        BSET    D0,kStubLen+61(A2)       ; +61 hooked vectors, one bit per vector number
+VecNext
+        ADDQ.W  #4,D2
+        CMP.W   #28,D2
+        BLS.S   VecOne
+        BSET    #2,kStubLen+47(A2)       ; flags bit 2: vectors hooked
+        PEA     ShutProc-Blob(A2)        ; ShutDwnInstall(ShutProc, every stage)
+        MOVE.W  #$000F,-(SP)             ; sdOnDrivers + sdOnUnmount + sdOnRestart + sdOnPowerOff
+        MOVE.W  #3,-(SP)                 ; selector: ShutDwnInstall
+        DC.W    tShutDown
+NoVec
 
         MOVE.L  A2,A0                    ; NewGestalt('ABcr', stub)
         MOVE.L  #'ABcr',D0
@@ -289,6 +356,180 @@ StNewP      MOVE.L  A0,-(SP)
 StNewCWin   MOVE.L  A0,-(SP)
             LEA     SlNewCWin(PC),A0
             BRA     Common
+
+* ---- exception capture (P4) ---------------------------------------------------------------
+* VecTab: +0 the handler's address, +4.. the original handlers of vectors 2..7, so the original of the
+* vector at offset V (8..28) is at VecTab + V - 4.
+VecTab      DC.L    0
+            DC.L    0,0,0,0,0,0
+InitOrig    DC.L    0,0,0,0,0,0          ; vectors 2..7 as the INIT found them (VecTab + 28)
+
+* ShutProc: a Shutdown Manager procedure, installed for every stage. Two restarts hung mbp2013 with the
+* capture armed (2026-12-10). In the shutdown: CORE:ARM had re-pointed vectors 2-5 over the Process Manager's
+* handlers, so VecTab chained to code the Process Manager tears down. In the next boot ("Starting Up...", at
+* the first extension): a warm restart keeps RAM, and a vector still pointing at this handler pointed into
+* the previous boot's system heap. So from the first stage on, the handler only chains, to what the INIT
+* found at boot, and every vector that still leads here is given that original back.
+ShutProc
+        MOVE.L  A2,-(SP)                 ; Pascal: A2 is the caller's
+        LEA     Hdr(PC),A0
+        BCLR    #3,6(A0)                 ; disarm the capture (mask bit 11)
+        MOVEA.L 40(A0),A2                ; VBR
+        ADDQ.L  #8,A2                    ; A2 = vector 2
+        LEA     VecTab+4(PC),A0
+        LEA     InitOrig(PC),A1
+        MOVEQ   #5,D0
+SpOne   TST.L   (A1)
+        BEQ.S   SpNext                   ; not hooked at boot (vector 2 with virtual memory on)
+        MOVE.L  (A1),(A0)                ; the handler chains to the boot-time original
+        MOVE.L  (A2),D1
+        CMP.L   VecTab(PC),D1
+        BNE.S   SpNext
+        MOVE.L  (A1),(A2)                ; and the vector no longer leads here
+SpNext  ADDQ.L  #4,A0
+        ADDQ.L  #4,A1
+        ADDQ.L  #4,A2
+        DBRA    D0,SpOne
+        MOVEA.L (SP)+,A2
+        RTS
+
+* Crash: entered from vectors 2-7 in supervisor mode with SR at (SP), PC at 2(SP), the format word at 6(SP).
+Crash
+        MOVE.L  A0,-(SP)                 ; the frame at 4(SP)
+        LEA     Hdr(PC),A0
+        BTST    #3,6(A0)                 ; mask bit 11 (the high byte of the mask word holds bits 8-15)
+        BEQ     Chain
+        TAS     60(A0)                   ; busy?
+        BEQ.S   Take
+        CLR.B   60(A0)                   ; a fault inside the recorder: lose this record, keep the next
+        BRA     Chain
+Take
+        MOVEM.L D0-D7/A0-A6,-(SP)        ; 60 bytes: the program's A0 at 60(SP), the frame at 64(SP)
+        LEA     Hdr(PC),A1
+        LEA     64(SP),A3                ; A3 = the exception frame
+        MOVE.L  32(A1),D0
+        BEQ     Done                     ; no crash slots
+        MOVEA.L D0,A2
+        MOVE.L  28(A1),D1
+        ADDQ.L  #1,D1                    ; this record's crash sequence number
+        BTST    #0,D1
+        BEQ.S   Slot0
+        ADDA.W  #kSlotLen,A2             ; odd numbers in the second slot
+Slot0
+        MOVE.L  #'CRSH',(A2)             ; +0
+        MOVE.L  D1,4(A2)                 ; +4 sequence number
+        MOVE.L  Ticks,8(A2)              ; +8
+        MOVE.W  6(A3),12(A2)             ; +12 format | vector offset
+        MOVE.B  CPUFlag,14(A2)           ; +14 CPU (0 = 68000 .. 4 = 68040)
+        CLR.B   15(A2)                   ; +15 copied: bit 0 code, bit 1 jump table
+        LEA     16(A2),A4
+        MOVEA.L SP,A5
+        MOVEQ   #7,D2
+CpD     MOVE.L  (A5)+,(A4)+              ; +16 D0-D7
+        DBRA    D2,CpD
+        MOVE.L  60(SP),(A4)+             ; +48 A0 as the program had it
+        ADDQ.L  #4,A5
+        MOVEQ   #5,D2
+CpA     MOVE.L  (A5)+,(A4)+              ; +52 A1-A6
+        DBRA    D2,CpA
+        MOVE.L  A3,(A4)+                 ; +76 the stack pointer at the exception (= the frame)
+        MOVE.W  (A3),(A4)+               ; +80 SR
+        MOVE.L  2(A3),(A4)+              ; +82 PC
+        MOVE.B  MMU32Bit,(A4)+           ; +86 addressing mode (0 = 24-bit)
+        CLR.B   (A4)+
+        MOVE.L  CurrentA5,(A4)+          ; +88
+        LEA     CurApName,A5             ; +92 the current program's name, 32 bytes
+        MOVEQ   #7,D2
+CpN     MOVE.L  (A5)+,(A4)+
+        DBRA    D2,CpN
+        MOVEA.L A3,A5                    ; +124 192 bytes from the frame: the frame, then the stack
+        MOVEQ   #47,D2
+CpS     MOVE.L  (A5)+,(A4)+
+        DBRA    D2,CpS
+        MOVE.L  2(A3),D0                 ; +316 64 bytes of code from PC-32, when that is RAM
+        BCLR    #0,D0
+        SUB.L   #32,D0
+        MOVEQ   #64,D3
+        BSR     InRange
+        BNE.S   NoCode
+        MOVEA.L D0,A5
+        MOVEQ   #15,D2
+CpC     MOVE.L  (A5)+,(A4)+
+        DBRA    D2,CpC
+        BSET    #0,15(A2)
+NoCode
+        LEA     380(A2),A4               ; +380 the first 512 bytes of the jump table (A5+32)
+        MOVE.L  CurrentA5,D0
+        ADD.L   #32,D0
+        BTST    #0,D0
+        BNE.S   NoJT
+        MOVE.L  #512,D3
+        BSR     InRange
+        BNE.S   NoJT
+        MOVEA.L D0,A5
+        MOVEQ   #127,D2
+CpJ     MOVE.L  (A5)+,(A4)+
+        DBRA    D2,CpJ
+        BSET    #1,15(A2)
+NoJT
+        LEA     892(A2),A4               ; +892 the A6 chain: up to 8 (frame, return address) pairs
+        MOVEQ   #0,D5
+        MOVE.L  56(SP),D0                ; A6 as the program had it
+Walk
+        BTST    #0,D0
+        BNE.S   WalkEnd
+        MOVEQ   #8,D3
+        BSR     InRange
+        BNE.S   WalkEnd
+        MOVEA.L D0,A5
+        MOVE.L  D0,(A4)+
+        MOVE.L  4(A5),(A4)+
+        ADDQ.W  #1,D5
+        CMP.W   #8,D5
+        BHS.S   WalkEnd
+        MOVE.L  (A5),D6
+        CMP.L   D0,D6
+        BLS.S   WalkEnd                  ; a caller's frame lies above its callee's
+        MOVE.L  D6,D0
+        BRA.S   Walk
+WalkEnd
+        MOVE.W  D5,956(A2)               ; +956 pairs taken
+        MOVE.L  D1,28(A1)                ; publish: the daemon watches the crash sequence number
+Done
+        MOVEM.L (SP)+,D0-D7/A0-A6
+        LEA     Hdr(PC),A0
+        CLR.B   60(A0)
+Chain                                    ; [program's A0][frame]
+        SUBQ.L  #4,SP                    ; [room][A0][frame]
+        MOVE.L  D0,-(SP)                 ; [D0][room][A0][frame]
+        MOVE.W  18(SP),D0                ; the frame's format word (frame + 6)
+        AND.W   #$0FFF,D0                ; vector offset, 8 .. 28
+        LEA     VecTab-4(PC),A0
+        MOVE.L  0(A0,D0.W),4(SP)         ; room = the original handler
+        MOVE.L  (SP)+,D0                 ; [orig][A0][frame]
+        MOVEA.L 4(SP),A0
+        MOVE.L  (SP)+,(SP)               ; [orig][frame]
+        RTS                              ; into the original, frame and registers as the exception left them
+
+* D0 = address, D3 = length -> Z set when [D0, D0+D3) lies in [$400, RAM top). In 24-bit mode D0 is
+* masked to 24 bits first. A1 = the control block. Clobbers D4.
+InRange
+        TST.B   MMU32Bit
+        BNE.S   Ir32
+        AND.L   #$00FFFFFF,D0
+Ir32
+        CMP.L   #$400,D0
+        BLO.S   IrBad
+        MOVE.L  D0,D4
+        ADD.L   D3,D4
+        BCS.S   IrBad
+        CMP.L   52(A1),D4
+        BHI.S   IrBad
+        MOVEQ   #0,D4
+        RTS
+IrBad
+        MOVEQ   #1,D4
+        RTS
 
 * ---- slot table: trap word, mask bit, kind, stub offset in the blob, real address ---------
 * Mask bits (CORE:ARM): 0 NewWindow, 1 DisposeWindow, 2 GetNewDialog, 3 GetResource, 4 MenuSelect,

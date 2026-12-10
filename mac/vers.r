@@ -6,7 +6,10 @@
  * the classic way to tell builds apart (replacing ad-hoc names like
  * "AppleBridge5"). One 'vers' file stamps the whole suite uniformly.
  *
- * This build: 0.8 development — d80 reads the ABCore trace ring (legacy PoC P3): TRACE:READ:<from>:<max> answers the
+ * This build: 0.8 development — d81 reads the ABCore crash slots (legacy PoC P4): CRASH:READ answers the newest
+ * 1 KB record the INIT's exception handler wrote (vectors 2-7), CORE:ARM with bit 11 re-points a vector something
+ * else took over, and every new record is copied to Preferences:AppleBridge Crashes: (2026-12-10).
+ * d80 reads the ABCore trace ring (legacy PoC P3): TRACE:READ:<from>:<max> answers the
  * entries the INIT's trap recorder wrote, TRACE:FILTER:<A5> restricts it to one program (2026-12-10).
  * d79 reads the ABCore control block (legacy PoC P2, mac/abcore/): CORE reports the
  * block the boot INIT publishes through Gestalt 'ABcr', CORE:ARM:<hex> / CORE:DISARM set its armed mask (2026-12-10).
@@ -227,16 +230,16 @@
 
 resource 'vers' (1) {
     0x00, 0x80,          /* 0.8.0 in BCD: major=0, minor=8, bugfix=0 */
-    development, 0x80,   /* development stage, non-release revision 68 (BCD) */
+    development, 0x81,   /* development stage, non-release revision 68 (BCD) */
     verUS,
-    "0.8d80",            /* short version -> Finder "Version" column + Get Info */
-    "AppleBridge 0.8d80 - ABCore trace recorder"  /* long -> Get Info */
+    "0.8d81",            /* short version -> Finder "Version" column + Get Info */
+    "AppleBridge 0.8d81 - ABCore crash capture"  /* long -> Get Info */
 };
 
 resource 'vers' (2) {
     0x00, 0x80,
-    development, 0x80,
+    development, 0x81,
     verUS,
-    "0.8d80",
+    "0.8d81",
     "AppleBridge"        /* the shared/suite version line */
 };
