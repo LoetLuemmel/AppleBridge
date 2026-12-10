@@ -11,6 +11,7 @@
 #include <applebridge.h>
 #include <mystring.h>
 #include <AppleEvents.h>
+#include <Aliases.h>     /* NewAliasMinimal: an 'F' node of type 'alis' */
 #include <Processes.h>
 #include <Memory.h>
 #include <Gestalt.h>
@@ -671,6 +672,8 @@ static OSErr SendGenericAE(ProcessSerialNumber *psn, OSType evtClass, OSType evt
  *   'R' type[4] count[4] (key[4] node)...   a record; type other than 'reco'
  *                                           is applied by AECoerceDesc
  *   'C' type[4] node              node coerced to type (AECoerceDesc)
+ *   'F' type[4] len[4] path       a file by its full path (0.8d77): 'fss ' an
+ *                                 FSSpec, 'alis' an alias, made on the guest
  * The request is count[4] (key[4] node)...: the event's parameters, '----' the
  * direct one. The reply's direct parameter comes back in the same notation,
  * hex-encoded, so the text control hop never sees a raw byte. */
@@ -742,6 +745,37 @@ static OSErr AedDecode(const unsigned char **pp, const unsigned char *end, AEDes
 		if (err == noErr) {
 			err = AECoerceDesc(&item, type, out);
 			AEDisposeDesc(&item);
+		}
+	} else if (tag == 'F') {
+		/* A file by its full path (0.8d77). System 7.6.1's Apple Event Manager
+		 * has no TEXT -> alias coercion (-1700; AppleScript coerces in its own
+		 * handlers), and an FSSpec built on the host would need the folder's
+		 * dirID. So the guest resolves the path: 'fss ' an FSSpec (a file that
+		 * does not exist yet is fine: a save destination), 'alis' a minimal
+		 * alias of an existing one (Toast's compare, 2026-12-10). */
+		Str255   path;
+		FSSpec   spec;
+		AliasHandle al;
+		if (end - p < 8) return paramErr;
+		type = (DescType)AedGet32(p); n = AedGet32(p + 4); p += 8;
+		if (n < 1 || n > 255 || end - p < n) return paramErr;
+		path[0] = (unsigned char)n;
+		BlockMove(p, path + 1, n);
+		p += n;
+		err = FSMakeFSSpec(0, 0, path, &spec);
+		if (type == typeAlias) {
+			if (err == noErr) {
+				err = NewAliasMinimal(&spec, &al);
+				if (err == noErr) {
+					HLock((Handle)al);
+					err = AECreateDesc(typeAlias, (Ptr)*al, GetHandleSize((Handle)al), out);
+					DisposeHandle((Handle)al);
+				}
+			}
+		} else {
+			if (err == fnfErr) err = noErr;
+			if (err == noErr)
+				err = AECreateDesc(typeFSS, (Ptr)&spec, sizeof(FSSpec), out);
 		}
 	} else
 		err = paramErr;
@@ -949,7 +983,10 @@ static BridgeResult ExecuteAE(OSType targetSig, OSType evtClass, OSType evtID,
 		err = SendDescAE(&psn, evtClass, evtID, directObj, doLen, waitTicks,
 						 &h, &len, &badTree, &handlerErr, handlerMsg);
 		if (err != noErr && badTree) {
-			strcpy(result->errData, "AEDESC: malformed descriptor tree - nothing was sent");
+			if (err == fnfErr || err == dirNFErr || err == nsvErr || err == bdNamErr)
+				strcpy(result->errData, "AEDESC: a file parameter's path does not resolve on the guest - nothing was sent");
+			else
+				strcpy(result->errData, "AEDESC: malformed descriptor tree - nothing was sent");
 			result->exitCode = err;
 			return kBridgeCommandErr;
 		}

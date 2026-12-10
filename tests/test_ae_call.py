@@ -178,6 +178,79 @@ def test_the_generated_tool_sends_the_identical_event():
     assert sent == via_call
 
 
+
+TOAST = {"suites": [{"code": "CDr3", "name": "Toast Suite", "events": [
+    {"name": "compare", "code": "CDr3/CmpF", "desc": "", "direct": None, "reply": {"type": "bool", "desc": ""},
+     "named": [{"keyword": "Cmpo", "name": "original", "type": "alis", "optional": False, "desc": ""},
+               {"keyword": "Cmpc", "name": "copy", "type": "alis", "optional": False, "desc": ""}]},
+    {"name": "set", "code": "core/setd", "desc": "", "reply": None,
+     "direct": {"type": "obj ", "optional": False, "desc": ""},
+     "named": [{"keyword": "data", "name": "to", "type": "****", "optional": False, "desc": ""}]}],
+    "classes": [{"name": "application", "code": "capp", "elements": [], "properties": [
+        {"name": "user interaction", "code": "AUia", "type": "AUia", "writable": True}]}],
+    "enums": [{"code": "AUia", "values": [{"code": "AUi1", "name": "allowed"},
+                                          {"code": "AUi2", "name": "not allowed"}]}]}],
+    "whole_suites": [], "complete": True}
+
+
+def _toast(name, path):
+    return {"path": path, "name": name, "creator": "CDr3", "type": "APPL", "model": TOAST, "copies": 1}
+
+
+def test_a_file_argument_is_a_path_the_guest_resolves():
+    sp, _ = A.event_spec(_toast("Toast Deluxe 4.1.3", "MeinMac:Toast"), "compare")
+    p = A.parameters(sp, {"original": "MeinMac:TD Original", "copy": "MeinMac:A Folder:TD Copy"}, TOAST)
+    assert p == 'Cmpo:file("MeinMac:TD Original"), Cmpc:file("MeinMac:A Folder:TD Copy")', p
+    aedesc.encode_params(aedesc.parse(p))
+    # notation still passes as written
+    p = A.parameters(sp, {"original": 'alias("MeinMac:X")', "copy": "MeinMac:Y"}, TOAST)
+    assert p.startswith('Cmpo:alias("MeinMac:X")'), p
+
+
+def test_set_takes_the_propertys_own_enumeration():
+    # Toast 4.1.3, dev2019 2026-12-10: "not allowed" went out as TEXT; the property is an enumeration
+    sp, _ = A.event_spec(_toast("Toast Deluxe 4.1.3", "MeinMac:Toast"), "set")
+    p = A.parameters(sp, A.normalize_args(sp, {"direct": {"property": "user interaction"}, "to": "not allowed"}),
+                     TOAST)
+    assert p.endswith("data:AUi2"), p
+    try:
+        A.parameters(sp, A.normalize_args(sp, {"direct": {"property": "user interaction"}, "data": "gelegentlich"}),
+                     TOAST)
+    except ValueError as e:
+        assert "declared values" in str(e)
+    else:
+        raise AssertionError("an undeclared value was accepted")
+
+
+def test_the_required_events_work_undeclared_and_open_takes_paths():
+    # Netscape 3.04's aete lists no quit; it quit at once when sent one (2026-12-10)
+    ns = _toast("Netscape", "MeinMac:Netscape")
+    sp, _ = A.event_spec(ns, "quit")
+    assert sp["code"] == "aevt/quit" and sp["send"]["creator"] == "CDr3"
+    sp, _ = A.event_spec(ns, "aevt/odoc")
+    p = A.parameters(sp, {"direct": ["MeinMac:a", "MeinMac:b"]}, TOAST)
+    assert p == "'----':[file(\"MeinMac:a\"), file(\"MeinMac:b\")]", p
+    assert A.event_spec(ns, "zaubern") == (None, [])
+
+
+def test_versions_sharing_a_creator_are_told_apart_by_the_running_one():
+    old, new = _toast("Toast CD-ROM Pro 3.0.3", "MeinMac:T3"), _toast("Toast Deluxe 4.1.3", "MeinMac:T4")
+    keep = (T._registry, T._proclist, T.get_connection, T.mac_send_apple_event)
+    sent = []
+    T._registry = lambda port=None: [old, new]
+    T.get_connection = lambda: None
+    T.mac_send_apple_event = lambda *a, **k: sent.append(a) or {"success": True, "reply": "true"}
+    try:
+        T._proclist = lambda conn: [("Finder", "FNDR", "MACS", False), ("Toast Deluxe 4.1.3", "APPL", "CDr3", True)]
+        r = T.mac_ae_call("CDr3", "compare", {"original": "MeinMac:a", "copy": "MeinMac:b"})
+        assert r["success"] and r["program"] == "Toast Deluxe 4.1.3", r
+        T._proclist = lambda conn: []
+        r = T.mac_ae_call("CDr3", "compare", {"original": "MeinMac:a", "copy": "MeinMac:b"})
+        assert not r["success"] and "by path" in r["error"] and "MeinMac:T3" in " ".join(r["candidates"]), r
+    finally:
+        T._registry, T._proclist, T.get_connection, T.mac_send_apple_event = keep
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

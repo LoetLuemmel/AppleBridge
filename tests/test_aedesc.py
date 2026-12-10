@@ -199,6 +199,27 @@ def test_mcp_reports_an_old_daemon_instead_of_an_empty_success():
     assert tools._decode_tree_reply(hexed, "", 0)["reply_value"] == "Memo"
 
 
+
+def test_a_file_by_its_path_is_an_F_node_the_guest_resolves():
+    # 0.8d77: System 7.6.1 has no TEXT -> alias coercion (-1700), so the daemon makes the FSSpec/alias itself
+    pairs = aedesc.parse('Cmpo:file("MeinMac:TD Original"), Cmpc:alias("MeinMac:Ordner:Kopie")')
+    assert pairs[0] == (b"Cmpo", ("F", b"fss ", b"MeinMac:TD Original"))
+    assert pairs[1] == (b"Cmpc", ("F", b"alis", b"MeinMac:Ordner:Kopie"))
+    wire = aedesc.encode_params(pairs)
+    assert wire[8:17] == b"Ffss " + struct.pack(">I", 19) and b"MeinMac:TD Original" in wire
+    # the reader the tests share understands the node too
+    assert aedesc.decode(wire[8:8 + 9 + 19]) == ("F", b"fss ", b"MeinMac:TD Original")
+
+
+def test_a_file_path_must_be_full_and_macroman():
+    for bad in ('x:file(":relativ")', 'x:file("ohne Doppelpunkt")', 'x:file(MeinMac)', 'x:alias("Vol:中")'):
+        try:
+            aedesc.parse(bad)
+        except aedesc.ParseError:
+            continue
+        raise AssertionError(f"accepted {bad}")
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
