@@ -48,8 +48,20 @@ def observed(entries):
     return out
 
 
-def diff(analysis, entries):
-    """-> the comparison: each Apple Event in one bucket, plus the resource side, plus findings in words"""
+def may_hold_own(gaps, first_own_seq):
+    """True when a run of lost trace entries may hold the program's own calls.
+
+    gaps: (seq before, seq after) pairs around overwritten entries; first_own_seq: the program's first entry that was
+    read. A gap ending at or after it may be the program's (FileMaker 3's aevt/oapp install, dev2019 2026-12-10); one
+    ending before it lies in other processes' traffic before the program ran."""
+    return first_own_seq is not None and any(after >= first_own_seq for _, after in gaps)
+
+
+def diff(analysis, entries, incomplete=False):
+    """-> the comparison: each Apple Event in one bucket, plus the resource side, plus findings in words.
+
+    incomplete: trace entries that may be this program's own were lost. Absence is then not evidence: what was not
+    seen goes to 'not_seen_entries_lost' instead of 'required_missing' / 'declared_never_installed'."""
     obs = observed(entries)
     declared = set((analysis.get("dictionary") or {}).get("declared_events") or ())
     aedt = {a["code"] for a in analysis.get("aedt") or ()}
@@ -68,6 +80,9 @@ def diff(analysis, entries):
         "received": obs["received"], "created": obs["created"], "sent": obs["sent"],
         "wildcard_handlers": wild,
     }
+    if incomplete:
+        ev["not_seen_entries_lost"] = sorted(set(ev["required_missing"]) | set(ev["declared_never_installed"]))
+        ev["required_missing"], ev["declared_never_installed"] = [], []
     file_menus = {m["id"] for m in analysis.get("menus") or () if isinstance(m.get("id"), int)}
     res = {
         "menus_loaded": obs["menus_loaded"],
@@ -105,6 +120,9 @@ def findings(analysis, ev, res, any_entries):
         out.append("declares %d event(s) it never installed a handler for while observed: %s (a handler may be "
                    "installed later, on first use)" % (len(ev["declared_never_installed"]),
                                                         ", ".join(ev["declared_never_installed"])))
+    if ev.get("not_seen_entries_lost"):
+        out.append("no install seen for %s - but trace entries were lost while it ran, so that is not evidence "
+                   "they are missing: observe again" % ", ".join(ev["not_seen_entries_lost"]))
     if ev["wildcard_handlers"]:
         out.append("installs wildcard handler(s) %s: it takes events no table can list%s"
                    % (", ".join(ev["wildcard_handlers"]), "; they cover %s" % ", ".join(ev["covered_by_wildcard"])
