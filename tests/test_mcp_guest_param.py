@@ -26,6 +26,8 @@ class FakeConn:
         return True
 
     def send_command(self, command, timeout=30.0):
+        if command == "MACSTATUS":                       # mac_reboot's look at the link, not a command sent
+            return 0, "", ""
         self.ports.append(C.current_port())
         return 0, "ok", ""
 
@@ -129,15 +131,15 @@ def test_mac_reboot_is_refused_for_a_guest_marked_restart_shutdown_and_sends_not
 
 @with_stubs
 def test_force_reboots_a_restart_shutdown_guest_and_is_not_passed_to_the_handler(conn):
-    r = T.call_tool("mac_reboot", {"guest": "c2", "force": True})
+    r = T.call_tool("mac_reboot", {"guest": "c2", "force": True, "wait_seconds": 0})
     assert r["success"] and conn.ports == [9031], (r, conn.ports)
-    r = T.call_tool("mac_reboot", {"guest": "far", "force": False})      # an ordinary guest: force is harmless
+    r = T.call_tool("mac_reboot", {"guest": "far", "force": False, "wait_seconds": 0})      # an ordinary guest: force is harmless
     assert r["success"] and conn.ports == [9031, 9011], (r, conn.ports)
 
 
 @with_stubs
 def test_an_ordinary_guest_reboots_as_before(conn):
-    assert T.call_tool("mac_reboot", {"guest": "far"})["success"] and conn.ports == [9011]
+    assert T.call_tool("mac_reboot", {"guest": "far", "wait_seconds": 0})["success"] and conn.ports == [9011]
 
 
 @with_stubs

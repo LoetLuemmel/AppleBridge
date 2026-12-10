@@ -1190,14 +1190,20 @@ max_bytes (>0) to fetch only the last N bytes.""",
 Sends the Finder restart Apple Event — the programmatic equivalent of
 Special > Restart. Use it to re-activate a freshly built/swapped daemon without a
 manual reboot. The bridge connection drops; the watchdog brings the daemon back
-up on boot. After calling this, poll mpw_execute (e.g. Echo) until it answers
-again before continuing.
+up on boot.
+
+The tool then WAITS (wait_seconds, default 150) and reports success only when a
+NEW daemon process is back on a new link (mac_status: a new link_id, a fresh
+uptime). An accepted request is not a restart: a program that refuses to quit
+cancels it ("did not go down"), and a guest that goes down and does not return
+in time says so too. wait_seconds=0 reports the request only.
 
 A guest whose row in host/guests.conf carries `restart=shutdown` (the odroid-c2
 container: a warm restart hangs it) is REFUSED here — use mac_shutdown, after which
 its supervisor cold-starts it. `force: true` overrides that, for when you know why.""",
         "inputSchema": {"type": "object", "properties": {
-            "force": {"type": "boolean", "description": "Restart even a guest marked restart=shutdown in host/guests.conf. Default false."}
+            "force": {"type": "boolean", "description": "Restart even a guest marked restart=shutdown in host/guests.conf. Default false."},
+            "wait_seconds": {"type": "number", "description": "How long to wait for the new daemon to connect. Default 150; 0 = do not wait."}
         }, "required": []}
     },
     {
@@ -1212,8 +1218,12 @@ corrupted disk image.
 
 Unlike mac_reboot, the daemon does NOT come back: the machine is off, and the bridge
 connection drops for good until the emulator is launched again. The connection
-dropping mid-shutdown is expected, not an error.""",
-        "inputSchema": {"type": "object", "properties": {}, "required": []}
+dropping mid-shutdown is expected, not an error. The tool waits (wait_seconds,
+default 60) until the link is down and reports success only then; a daemon still
+connected means the shutdown was cancelled (a program refused to quit).""",
+        "inputSchema": {"type": "object", "properties": {
+            "wait_seconds": {"type": "number", "description": "How long to wait for the link to go down. Default 60; 0 = do not wait."}
+        }, "required": []}
     },
     {
         "name": "mac_update_daemon",
@@ -3959,63 +3969,134 @@ def mac_verbose_log(max_bytes: int = 0) -> Dict[str, Any]:
         return {"success": False, "error": str(e)}
 
 
-def mac_reboot() -> Dict[str, Any]:
-    """Restart the emulated Mac via the daemon's REBOOT verb.
+# A request is not a restart (ledger, 2026-11-21): on the Duo an installer still open cancelled the shutdown after the
+# daemon had quit, so REBOOT answered "Reboot" and the Mac stayed up with neither watchdog nor bridge. Only the host
+# can tell what happened, and only by watching the link: did it go down, and did a NEW daemon process come back?
+# MACSTATUS is answered host-side, so it can be asked while the guest is away. Injectable for the tests.
+_sleep = time.sleep
+_clock = time.monotonic
 
-    A dropped connection IS the evidence here — the guest is going down, so the
-    socket must die. What is NOT evidence is a REPLY with a non-zero status: the
-    daemon answered, and it said no. That case used to read `status` and throw it
-    away, so a refused reboot reported success.
 
-    Found 2026-08-05 by an outside comment on the loop draft, which asked one
-    searchable question of the whole surface — *where does a `success: true`
-    arise from the absence of an exception rather than from the lower layer's
-    answer?* Three instances of that class had turned up that day by accident;
-    this is the fourth, and the first found by looking.
+def _link() -> Dict[str, Any]:
+    st = mac_status()
+    return {"up": bool(st.get("daemon_connected")), "link_id": st.get("link_id"),
+            "uptime": st.get("uptime_seconds")}
+
+
+def _restart_evidence(before: Dict[str, Any], now: Dict[str, Any], elapsed: float) -> bool:
+    """A different daemon process: a new link whose daemon has run for less time than the old one would have by
+    now (its uptime only grows). 20 s of slack for the tick clock against the host's. Without an uptime on either
+    side (an old daemon), a new link is all the evidence there is."""
+    if not now["up"] or now["link_id"] in (None, before["link_id"]):
+        return False
+    if before["uptime"] is None or now["uptime"] is None:
+        return True
+    return now["uptime"] + 20 < before["uptime"] + elapsed
+
+
+def _await_link(before: Dict[str, Any], wait: float, want: str) -> Dict[str, Any]:
+    """Poll the link until `want` ("down" or "restarted") is seen or `wait` seconds pass."""
+    t0, went_down, last = _clock(), False, before
+    while True:
+        elapsed = _clock() - t0
+        try:
+            last = _link()
+        except Exception:                                    # the control port itself: say nothing, keep looking
+            last = {"up": False, "link_id": None, "uptime": None}
+        went_down = went_down or not last["up"] or last["link_id"] != before["link_id"]
+        if want == "down" and not last["up"]:
+            return {"seen": True, "went_down": True, "seconds": round(elapsed, 1), "last": last}
+        if want == "restarted" and _restart_evidence(before, last, elapsed):
+            return {"seen": True, "went_down": True, "seconds": round(elapsed, 1), "last": last}
+        if elapsed >= wait:
+            return {"seen": False, "went_down": went_down, "seconds": round(elapsed, 1), "last": last}
+        _sleep(3.0)
+
+
+def mac_reboot(wait_seconds: float = 150.0) -> Dict[str, Any]:
+    """Restart the emulated Mac via the daemon's REBOOT verb, and CONFIRM it by the reconnect.
+
+    A dropped connection while sending IS evidence that the guest is going down. What is NOT evidence is a REPLY with
+    a non-zero status: the daemon answered, and it said no. That case used to read `status` and throw it away, so a
+    refused reboot reported success (found 2026-08-05 by an outside comment on the loop draft, which asked where a
+    `success: true` arises from the absence of an exception rather than from the lower layer's answer).
+
+    And an accepted request is not a restart either: `success` now means a NEW daemon process came back on a new
+    link within `wait_seconds` (0 = do not wait, report the request only).
     """
+    before = {"up": False, "link_id": None, "uptime": None}
     try:
         conn = get_connection()
         if not conn.is_connected():
             return {"success": False, "error": "Mac not connected"}
+        try:
+            before = _link()
+        except Exception:
+            pass
         status, stdout, stderr = conn.send_command("REBOOT", timeout=15.0)
         if status != 0:
             return {"success": False, "status": status,
                     "error": stderr or f"the daemon refused REBOOT (status {status})"}
-        return {
-            "success": True,
-            "message": stdout or "reboot triggered",
-            "note": "Mac is restarting; poll mpw_execute until it answers again.",
-        }
+        message = stdout or "reboot requested"
     except Exception as e:
         # The connection dropping mid-restart is expected, not a failure.
-        return {"success": True, "note": f"reboot triggered (connection dropped: {e})"}
+        message = f"reboot requested (connection dropped: {e})"
+    if not wait_seconds or wait_seconds <= 0:
+        return {"success": True, "confirmed": False, "message": message,
+                "note": "requested only (wait_seconds=0): mac_status shows a new link_id once it is back."}
+    w = _await_link(before, float(wait_seconds), "restarted")
+    if w["seen"]:
+        return {"success": True, "confirmed": True, "message": message,
+                "restarted_in_seconds": w["seconds"], "link_id": w["last"]["link_id"],
+                "daemon_uptime_seconds": w["last"]["uptime"]}
+    if not w["went_down"]:
+        return {"success": False, "confirmed": False, "message": message,
+                "error": f"the guest did not go down within {w['seconds']} s: the restart was cancelled "
+                         "(an application refused to quit, or a dialog is waiting)",
+                "next": "mac_screenshot to see what holds it"}
+    return {"success": False, "confirmed": False, "message": message,
+            "error": f"the guest went down but no new daemon came back within {w['seconds']} s",
+            "next": "mac_status / mac_screenshot: still booting, a login dialog, or a shutdown cancelled after the "
+                    "daemon had quit (Duo, 2026-11: the Mac stayed up with no bridge) look the same from here"}
 
 
-def mac_shutdown() -> Dict[str, Any]:
-    """Cleanly power off the emulated Mac via the daemon's SHUTDOWN verb.
+def mac_shutdown(wait_seconds: float = 60.0) -> Dict[str, Any]:
+    """Cleanly power off the emulated Mac via the daemon's SHUTDOWN verb, and CONFIRM the link went down.
 
-    The safe alternative to hard-killing the emulator process (which risks a
-    corrupted guest disk image): the daemon calls the Shutdown Manager's
-    ShutDwnPower, which flushes volumes and powers the machine off.
+    The safe alternative to hard-killing the emulator process (which risks a corrupted guest disk image): the daemon
+    calls the Shutdown Manager's ShutDwnPower, which flushes volumes and powers the machine off. `success` means the
+    link went down within `wait_seconds` (0 = report the request only).
     """
+    before = {"up": False, "link_id": None, "uptime": None}
     try:
         conn = get_connection()
         if not conn.is_connected():
             return {"success": False, "error": "Mac not connected"}
+        try:
+            before = _link()
+        except Exception:
+            pass
         status, stdout, stderr = conn.send_command("SHUTDOWN", timeout=15.0)
         # Same rule as mac_reboot: a dead socket is evidence, a refusal is not.
         if status != 0:
             return {"success": False, "status": status,
                     "error": stderr or f"the daemon refused SHUTDOWN (status {status})"}
-        return {
-            "success": True,
-            "message": stdout or "shutdown triggered",
-            "note": "Mac is powering off; the emulator will quit and the bridge "
-                    "connection will stay down until it is launched again.",
-        }
+        message = stdout or "shutdown requested"
     except Exception as e:
         # The connection dropping mid-shutdown is expected, not a failure.
-        return {"success": True, "note": f"shutdown triggered (connection dropped: {e})"}
+        message = f"shutdown requested (connection dropped: {e})"
+    if not wait_seconds or wait_seconds <= 0:
+        return {"success": True, "confirmed": False, "message": message,
+                "note": "requested only (wait_seconds=0)."}
+    w = _await_link(before, float(wait_seconds), "down")
+    if w["seen"]:
+        return {"success": True, "confirmed": True, "message": message, "down_in_seconds": w["seconds"],
+                "note": "the link is down; under Basilisk II the emulator quits on its own, and the bridge stays "
+                        "down until it is launched again."}
+    return {"success": False, "confirmed": False, "message": message,
+            "error": f"the daemon is still connected after {w['seconds']} s: the shutdown was cancelled "
+                     "(an application refused to quit, or a dialog is waiting)",
+            "next": "mac_screenshot to see what holds it"}
 
 
 def _macbinary_size_entries(b: bytes) -> Dict[int, tuple]:
