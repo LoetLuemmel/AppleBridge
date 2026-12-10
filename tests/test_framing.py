@@ -246,6 +246,42 @@ def test_the_drain_waits_for_a_late_reply_and_discards_it():
     assert srv.connected is True
 
 
+class ReplyAfter(LateReply):
+    """The late reply starts only after `delay` seconds (wall clock)."""
+    def __init__(self, chunks, delay):
+        super().__init__(chunks, after_calls=0)
+        self.start = time.monotonic() + delay
+
+    def recv(self, n, flags=0):
+        if time.monotonic() < self.start:
+            raise BlockingIOError()
+        return super().recv(n, flags)
+
+
+def test_a_reply_that_starts_late_is_still_waited_for():
+    # SE/30 right after a reboot, 2026-12-10: the daemon read the timed-out STAT
+    # ~7 s after it was sent. The old drain waited only the 0.4 s quiet window,
+    # called the link aligned, and sent CORE into the same buffer -> the daemon
+    # read "STATCORE", answered "Invalid command format" once, CORE got it.
+    srv = _srv(ReplyAfter([_frame(0, b"uptime=21")], delay=1.0), desynced="STAT")
+    assert srv._drain() is True
+    assert srv.desynced is None and srv.connected is True
+    assert srv.client_socket.chunks == [], "the late STAT reply must be consumed"
+
+
+def test_no_late_byte_at_all_drops_the_link_instead_of_sending_into_it():
+    real = host_server.RESYNC_FIRST_BYTE
+    host_server.RESYNC_FIRST_BYTE = 0.5
+    try:
+        srv = _srv(LateReply([], after_calls=10 ** 9), desynced="STAT")
+        t0 = time.monotonic()
+        assert srv._drain() is False
+        assert 0.4 < time.monotonic() - t0 < RESYNC_LIMIT
+        assert srv.connected is False and srv.desynced is None
+    finally:
+        host_server.RESYNC_FIRST_BYTE = real
+
+
 def test_a_stream_that_never_goes_quiet_drops_the_link():
     # Unrecoverable: continuing would hand every later command somebody else's
     # answer. The daemon redials with a clean stream.

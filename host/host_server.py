@@ -137,6 +137,16 @@ FRAME_DEBUG = os.environ.get("APPLEBRIDGE_FRAME_DEBUG") == "1"
 
 RESYNC_QUIET = 0.4      # seconds of silence that mean the late reply has all arrived
 RESYNC_BUDGET = 3.0     # seconds to spend realigning before dropping the link
+# A late reply that has not even STARTED may mean the daemon has not read the
+# request yet. Raw verbs travel without a terminator and the daemon takes one
+# request per recv, so the next request would land in the same buffer and the
+# daemon would see one unknown verb: "STAT" + "CORE" read as "STATCORE", one
+# "Invalid command format" for two requests, and the CORE caller got it.
+# Measured three times on a Macintosh SE/30 right after a reboot, 2026-12-10
+# (the daemon chain-launching ToolServer read the STAT ~7 s after it was sent).
+# So before anything new is sent, wait this long for the first late byte; if
+# none comes the link is dropped and the daemon redials with a clean stream.
+RESYNC_FIRST_BYTE = 8.0
 
 # Application-level heartbeat (design: /applebridge/designing-an-application-level-heartbeat/).
 # The host is the ACTIVE party: during idle it PINGs the daemon every
@@ -1031,8 +1041,10 @@ class AppleBridgeServer:
         # After an abandoned read, wait for the late reply rather than sweeping
         # only what has already landed — that sweep is what missed it before.
         resync = self.desynced
-        deadline = time.monotonic() + RESYNC_BUDGET if resync else None
-        quiet_until = time.monotonic() + RESYNC_QUIET if resync else None
+        # The budget and the quiet window start with the first late byte; until
+        # it comes, the wait is bounded by RESYNC_FIRST_BYTE instead.
+        first_byte_by = time.monotonic() + RESYNC_FIRST_BYTE if resync else None
+        deadline = quiet_until = None
         discarded = 0
         alive = True
         try:
@@ -1044,6 +1056,21 @@ class AppleBridgeServer:
                     if not resync:
                         break      # nothing pending -> healthy idle socket
                     now = time.monotonic()
+                    if quiet_until is None:
+                        if now >= first_byte_by:
+                            # Not one byte of the late reply: the daemon may
+                            # still hold the request unread, and whatever is
+                            # sent next would merge with it (RESYNC_FIRST_BYTE).
+                            self._mark_disconnected(
+                                f"no reply to {resync!r} even "
+                                f"{RESYNC_FIRST_BYTE:.0f}s after its timeout; the "
+                                f"daemon may not have read it, and a new request "
+                                f"would merge with it — dropped so the daemon "
+                                f"redials with a clean stream")
+                            self.desynced = None
+                            return False
+                        time.sleep(0.02)
+                        continue
                     if now >= quiet_until:
                         break      # silent long enough: the late reply is all in
                     if now >= deadline:
@@ -1072,6 +1099,8 @@ class AppleBridgeServer:
                     # sending is never tested against the deadline at all — an
                     # unbounded loop, which is how this was first written and
                     # what hung the test that now covers it.
+                    if deadline is None:
+                        deadline = time.monotonic() + RESYNC_BUDGET
                     if time.monotonic() >= deadline:
                         self._mark_disconnected(
                             f"link out of step after {resync!r} and still "
@@ -1635,7 +1664,16 @@ class AppleBridgeServer:
         # evidence about a version, so neither is allowed to decide one.
         resp = self._read_framed_response(HELLO_TIMEOUT, label="HELLO")
         kind = classify_hello_reply(resp)
-        if kind in (HELLO_STALE, HELLO_SILENT) and self.connected:
+        if kind == HELLO_SILENT and self.connected:
+            # Silence: keep reading, send nothing. A second HELLO would land in
+            # the same daemon buffer as an unread first one (RESYNC_FIRST_BYTE).
+            log("HELLO: silent reply — waiting longer for it before judging the version")
+            resp = self._read_framed_response(HELLO_TIMEOUT * HELLO_RETRY_FACTOR,
+                                              label="HELLO(retry)")
+            if resp:
+                self.desynced = None     # the late reply was read whole: aligned
+            kind = classify_hello_reply(resp)
+        if kind == HELLO_STALE and self.connected:
             log(f"HELLO: {kind} reply "
                 + (f"({(resp or '')[:24]!r}) " if kind == HELLO_STALE else "")
                 + "— draining and retrying once before judging the version")
