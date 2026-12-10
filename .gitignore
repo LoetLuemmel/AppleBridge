@@ -43,3 +43,5 @@ host/local.env.bak_*
 
 # Pixel references of the boot dialogs (guest_boot.py) — cut from this machine's frames, machine-specific
 host/refs/
+.claude/plan_progress.md
+.claude/.plan_guard_*
