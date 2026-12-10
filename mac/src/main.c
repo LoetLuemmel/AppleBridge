@@ -2766,6 +2766,48 @@ static void ShowAppHelp(void)
     ReleaseResource(h);
 }
 
+/* One LISTDIR row (name TAB type TAB creator TAB size TAB mdat) as console
+ * columns. The first version turned each tab into two spaces, so every column
+ * began wherever the field before it ended, and the date was raw seconds since
+ * 1904 (seen 2026-12-10). Folders show no size. A row that is not five fields is
+ * left to the caller. Returns the line length, or -1. */
+static short ListDirRow(const char *row, short len, char *line)
+{
+    short f[5], fl[5], nf = 0, k, q = 0, st = 0;
+    unsigned long n = 0;
+    DateTimeRec   d;
+    for (k = 0; k <= len; k++) {
+        if (k == len || row[k] == '\t') {
+            if (nf == 5) return -1;
+            f[nf] = st; fl[nf] = (short)(k - st); nf++;
+            st = (short)(k + 1);
+        }
+    }
+    if (nf != 5 || fl[0] > 31 || fl[1] != 4) return -1;
+    for (k = 0; k < fl[0]; k++) line[q++] = row[f[0] + k];         /* name */
+    ColPad(line, &q, 33);
+    for (k = 0; k < 4; k++) line[q++] = row[f[1] + k];             /* type */
+    ColPad(line, &q, 39);
+    for (k = 0; k < fl[2] && k < 4; k++) line[q++] = row[f[2] + k]; /* creator, empty for a folder */
+    ColPad(line, &q, 43);
+    for (k = 0; k < fl[3]; k++) n = n * 10 + (unsigned long)(row[f[3] + k] - '0');
+    if (row[f[1]] == 'f' && row[f[1] + 1] == 'l' && row[f[1] + 2] == 'd' && row[f[1] + 3] == 'r')
+        ColPad(line, &q, 54);
+    else
+        ColNum(line, &q, n, 11, 0);                                 /* size, right-aligned */
+    line[q++] = ' '; line[q++] = ' ';
+    n = 0;
+    for (k = 0; k < fl[4]; k++) n = n * 10 + (unsigned long)(row[f[4] + k] - '0');
+    SecondsToDate(n, &d);                                           /* modified */
+    ColNum(line, &q, (unsigned long)d.year, 4, '-');
+    line[q++] = (char)('0' + d.month / 10); line[q++] = (char)('0' + d.month % 10); line[q++] = '-';
+    line[q++] = (char)('0' + d.day / 10);   line[q++] = (char)('0' + d.day % 10);   line[q++] = ' ';
+    line[q++] = (char)('0' + d.hour / 10);  line[q++] = (char)('0' + d.hour % 10);  line[q++] = ':';
+    line[q++] = (char)('0' + d.minute / 10); line[q++] = (char)('0' + d.minute % 10);
+    line[q] = '\0';
+    return q;
+}
+
 /* The reply frame STATUS:n\rSTDOUT:len\r<out>\rSTDERR:len\r<err>\r\r, shown for
  * the verbs that do not print themselves (LISTDIR), and for every failure. */
 static void LocalShow(Boolean printOut)
@@ -2798,13 +2840,22 @@ static void LocalShow(Boolean printOut)
         return;
     }
     if (!printOut) return;
+    if (olen > 0) StatusMessage("Name                             Type  Crtr       Size  Modified");
     while (olen > 0 && i < gLocalLen) {
+        long rs = i;
         k = 0;
         while (olen > 0 && i < gLocalLen && b[i] != '\r' && b[i] != '\n') {
             if (k < LOG_W - 3) {
                 if (b[i] == '\t') { line[k++] = ' '; line[k++] = ' '; } else line[k++] = b[i];
             }
             i++; olen--;
+        }
+        if (i - rs < LOG_W - 70) {                     /* a LISTDIR row: line it up */
+            char row[LOG_W];
+            short rl = (short)(i - rs), j;
+            for (j = 0; j < rl; j++) row[j] = b[rs + j];
+            j = ListDirRow(row, rl, line + 0);
+            if (j >= 0) k = j;
         }
         if (olen > 0) { i++; olen--; }                 /* the line end */
         line[k] = '\0';

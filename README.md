@@ -594,7 +594,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d75 ("sets its clock") — the version the
+**Current daemon:** 0.8d76 ("LISTDIR in columns") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect
