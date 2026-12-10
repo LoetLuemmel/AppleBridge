@@ -4568,6 +4568,71 @@ static Boolean NotifyVerb(ABConn *conn, char *request, long requestLen)
     return true;
 }
 
+/* SETCLOCK:<seconds> - set the Mac's clock, without ToolServer (0.8d75).
+ *
+ * The Duo's PRAM had lost the time (2026-11-22): it said 2 January 1904, so every
+ * file it wrote was dated 1904, and the only way to fix it over the bridge was a
+ * copied MPW tool run through ToolServer. SetDateTime (OSUtils.h: OSErr, unsigned
+ * long) writes the low-memory Time and the clock chip and checks the chip took it;
+ * its range runs to 2040-02-06, past the System 7 control panels' 2019. The Mac
+ * keeps LOCAL time and no time zone: the host sends its own local seconds since
+ * 1904. "SETCLOCK:" without a number only reads the clock. Reply:
+ * was=<secs>;now=<secs>[;err=<OSErr>]. Seconds since 1904 passed 2^31 in 1972, so
+ * they are printed unsigned (StatDec's long would show 2026 as negative). */
+static char *StatUDec(char *p, unsigned long v)
+{
+    char tmp[12];
+    short n = 0;
+    do { tmp[n++] = (char)('0' + (short)(v % 10)); v /= 10; } while (v != 0);
+    while (n > 0) *p++ = tmp[--n];
+    return p;
+}
+
+static Boolean SetClockVerb(ABConn *conn, char *request, long requestLen)
+{
+    CommandResult res;
+    long   i = (long)strlen(PROTO_SETCLOCK);
+    unsigned long secs = 0, was = 0, now = 0;
+    short  digits = 0;
+    OSErr  err = noErr;
+    char   body[64];
+    char  *b = body;
+    Handle h;
+    short  len, k;
+
+    GetDateTime(&was);
+    while (i < requestLen && request[i] >= '0' && request[i] <= '9' && digits < 10) {
+        secs = secs * 10 + (unsigned long)(request[i] - '0');
+        i++;
+        digits++;
+    }
+    if (digits > 0) err = SetDateTime(secs);
+    GetDateTime(&now);
+
+    b = StatStr(b, "was=");  b = StatUDec(b, was);
+    b = StatStr(b, ";now="); b = StatUDec(b, now);
+    if (digits > 0) { b = StatStr(b, ";err="); b = StatDec(b, (long)err); }
+    len = (short)(b - body);
+    h = NewHandle(len + 1);
+    if (h != NULL) {
+        HLock(h);
+        for (k = 0; k < len; k++) (*h)[k] = body[k];
+        (*h)[len] = '\r';
+        HUnlock(h);
+    }
+    if (digits > 0) {
+        StatusMessage(err == noErr ? "clock set" : "clock NOT set");
+        if (err != noErr) NoteErr("clock");
+    }
+    res.exitCode = (err == noErr) ? 0 : (long)err;
+    res.outData  = h;
+    res.outLen   = (h != NULL) ? (len + 1) : 0;
+    res.errData[0] = '\0';
+    SendCommandResult(conn, &res);
+    if (h != NULL) DisposeHandle(h);
+    return true;
+}
+
 static void StatVerb(ABConn *conn)
 {
     char frame[576];
@@ -7161,6 +7226,16 @@ msinstall_reply:
         SetActivity("DISKINFO");
         ok = DiskInfoVerb(conn, request, requestLen);
         ShowDiskInfoRequest(request);   /* and on screen, not only to the host */
+        gLastTX = TickCount();
+        gTXCount++;
+        return ok;
+    }
+
+    /* SETCLOCK: verb: set (or with no number, read) the Mac's clock (0.8d75). */
+    if (strncmp(request, PROTO_SETCLOCK, strlen(PROTO_SETCLOCK)) == 0) {
+        Boolean ok;
+        SetActivity("SETCLOCK");
+        ok = SetClockVerb(conn, request, requestLen);
         gLastTX = TickCount();
         gTXCount++;
         return ok;

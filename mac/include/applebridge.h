@@ -87,6 +87,7 @@
 #define PROTO_PROCLIST "PROCLIST"      /* host->daemon: running processes (Process Manager, no ToolServer) */
 #define PROTO_DISKINFO "DISKINFO"      /* host->daemon: volume totals/free (PBHGetVInfo, no ToolServer) */
 #define PROTO_MONITOR "MONITOR"        /* host->daemon: hide/show the Verbose window (it covers the desktop) */
+#define PROTO_SETCLOCK "SETCLOCK:"     /* host->daemon: set the Mac clock to <secs since 1904, local>; no number = read (0.8d75) */
 #define PROTO_NOTIFY  "NOTIFY:"        /* host->daemon: tell the person at the Mac something (Notification Manager), e.g. a new release (0.8d61) */
 #define PROTO_KEYSTAT "KEYSTAT"        /* host->daemon: what the last keystroke cost and why (retry counts, PostEvent errors, SysEvtMask) */
 #define PROTO_MACUITREE "MACUITREE"    /* host->daemon: dump the live window/dialog UI tree (Toolbox ground truth) as JSON — read-only, no ToolServer */

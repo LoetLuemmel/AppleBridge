@@ -30,15 +30,15 @@ import host_server  # noqa: E402
 
 
 class Guest:
-    def __init__(self, build, replies=None):
-        self.build, self.sent, self.replies = build, [], replies or {}
+    def __init__(self, build, replies=None, hostfeat="cliptype,setclock"):
+        self.build, self.sent, self.replies, self.hostfeat = build, [], replies or {}, hostfeat
 
     def is_connected(self):
         return True
 
     def send_command(self, command, timeout=30.0):
         if command == "MACSTATUS":
-            return 0, f"host_connected=1;build={self.build}", ""
+            return 0, f"host_connected=1;hostfeat={self.hostfeat};build={self.build}", ""
         self.sent.append(command)
         for prefix, reply in self.replies.items():
             if command.startswith(prefix):
@@ -64,6 +64,15 @@ def test_an_older_daemon_is_never_sent_a_typed_form():
     r = with_guest(g, T.mac_clipboard_set, host_path=pict)
     assert not r["success"] and g.sent == [], (r, g.sent)
 
+
+
+def test_a_new_daemon_behind_an_old_host_server_is_not_sent_a_typed_form():
+    # an old CLIPSET route decodes CLIPSET:PICT:<b64> as base64 TEXT, colon and all: junk on the clipboard
+    g = Guest("0.8d74", hostfeat="")
+    r = with_guest(g, T.mac_clipboard_get, type="PICT")
+    assert not r["success"] and "host server" in r["error"] and g.sent == [], (r, g.sent)
+    plain = Guest("0.8d74", {"CLIPGET": (0, "abc", "")}, hostfeat="")
+    assert with_guest(plain, T.mac_clipboard_get)["text"] == "abc" and plain.sent == ["CLIPGET"]
 
 def test_an_older_daemon_refuses_a_long_text_instead_of_cutting_it():
     g = Guest("0.8d73")

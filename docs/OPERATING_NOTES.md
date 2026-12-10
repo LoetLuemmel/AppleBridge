@@ -3108,3 +3108,12 @@ Measured on dev2019. The tool reads a file's `'aete'` and returns its events (ea
   them in base64 (`CLIPGET:TEXT`, 0.8d74) instead of trusting a text reply.
 * **macOS 15 cannot render PICT.** `sips -s format png` answers with an image of the right size in
   ONE colour, without an error. `host/pict_decode.py` reads the bitmap opcodes itself.
+* **A Basilisk II guest's clock IS the host's clock.** `SetDateTime` to any other time answers
+  `clkWrErr` (-86) and the guest's `Date` does not move (dev2019, 0.8d75, 2026-12-10: 2031 refused,
+  the host's own time "accepted" because it changes nothing). `mac_set_clock` is for real hardware
+  (the Duo's PRAM said 1904); on an emulator `read_only` should show a drift of about 0 s.
+* **A daemon can be newer than the host server that serves it.** `mac_update_daemon` + `mac_reboot`
+  restart the guest, not its agent: the Duo on 0.8d75 behind its old host server answered `SETCLOCK`
+  with an empty `STATUS:0` - the verb went to ToolServer (2026-12-10). MACSTATUS now carries
+  `hostfeat=` (the verbs this host server routes), and the tools check it as well as the daemon build.
+  After updating a guest's daemon, restart that guest's agent too (`launchctl kickstart -k`).
