@@ -3267,3 +3267,11 @@ screen and the trace.
   boot took about five minutes to dial back). `MSINSTALL` adopted the block; (256,1) with the daemon's own click
   opened *About This Computer*. The 68K head patch on a PowerPC-native `MenuSelect` works through Mixed Mode, and
   Finder 9 follows the same 256 + bar-position rule.
+* **By name since the same evening:** `mac_menu_front(name=…)` or `command=<4CC>` with the Finder in front resolves
+  through `host/finder_menus.py`. Finder 8/9 (`fmn2`): the header number $203.. is in bar order, ID = 256 +
+  (n − $203). Finder 7.x (`fmnu`): its header numbers are not in bar order, so the ID comes from the live command
+  table (one MEMREAD pass over its partition, cached; ~5 s on mbp2013, 37 s for the G4's 1 MB). Some 7.x names are
+  run-time placeholders in the resource (About "p", Shut Down "S"): use `command=` there. Checked by firing on the G4
+  (Show Clipboard, Close Window by name) and by resolution on mbp2013's Finder 7.6.1, which gave the SE/30's IDs.
+* **`mac_reboot` waits per guest:** `boot=<seconds>` on a row of `host/guests.conf` (30..1800). An MCP server started
+  before the option existed rejects the whole table, so add it only after every session's MCP server has restarted.
