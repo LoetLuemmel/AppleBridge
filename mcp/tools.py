@@ -3868,6 +3868,7 @@ def _observe(path: str, seconds: float) -> Dict[str, Any]:
     The recorder's previous mask and filter are put back afterwards. Legacy PoC P5, D-038."""
     import time
     import core_records as CR
+    import behaviour_diff
     conn = get_connection()
     build = _daemon_build()
     if _version_key(build) < _OBSERVE_BUILD:
@@ -3920,12 +3921,20 @@ def _observe(path: str, seconds: float) -> Dict[str, Any]:
     mine = [e for e in entries if int(e["a5"][1:], 16) == a5]
     # ABCore's 'dropped' counts every wrap of the ring, read or not; a call the filter rejects takes no number.
     # So a LOST entry is a gap in the sequence numbers read.
-    lost = sum(b["seq"] - a["seq"] - 1 for a, b in zip(entries, entries[1:]) if b["seq"] > a["seq"] + 1)
+    gaps = [(a["seq"], b["seq"]) for a, b in zip(entries, entries[1:]) if b["seq"] > a["seq"] + 1]
     if entries and entries[0]["seq"] > core.get("seq", 0) + 1:
-        lost += entries[0]["seq"] - core.get("seq", 0) - 1
+        gaps.insert(0, (core.get("seq", 0), entries[0]["seq"]))
+    lost = sum(b - a - 1 for a, b in gaps)
+    # A gap that ends at or after the program's first entry we saw may hold the program's own calls - FileMaker 3's
+    # aevt/oapp install was lost exactly so on dev2019 (2026-12-10) and the report called the handler missing. Then
+    # an event NOT seen is not an event NOT installed; behaviour_diff says so instead of reporting absence.
+    incomplete = behaviour_diff.may_hold_own(gaps, mine[0]["seq"] if mine else None)
     if lost:
-        notes.append(f"{lost} trace entries were overwritten before they were read: the picture is incomplete")
-    return {"a5": "$%X" % a5, "seconds": seconds, "entries": mine, "notes": notes}
+        notes.append(f"{lost} trace entries were overwritten before they were read: the picture is incomplete"
+                     + (" - some of them may be this program's own" if incomplete else
+                        " (all before this program's first recorded call)"))
+    return {"a5": "$%X" % a5, "seconds": seconds, "entries": mine, "notes": notes, "incomplete": incomplete,
+            "gaps": gaps}
 
 
 def mac_app_analyze(program: str, probe: bool = False, menus: bool = True,
@@ -3960,7 +3969,7 @@ def mac_app_analyze(program: str, probe: bool = False, menus: bool = True,
         if "error" in o:
             res["observed"] = {"error": o["error"]}
         else:
-            d = behaviour_diff.diff(a, o["entries"])
+            d = behaviour_diff.diff(a, o["entries"], incomplete=o.get("incomplete", False))
             res["observed"] = {"a5": o["a5"], "seconds": o["seconds"], "entries": len(o["entries"]), **d,
                                **({"notes": o["notes"]} if o["notes"] else {}),
                                "still_running": "the program was left running: quit it before observing again"}

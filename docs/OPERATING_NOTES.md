@@ -3302,3 +3302,14 @@ fresh one per command); the control port serves one client at a time, accepted t
 out its 6 s read timeout before it read the real command. Other sessions on the same port waited too. Since
 2026-12-10 `connect()` only checks that the port accepts and closes at once. Symptom to recognise: a whole-second
 constant on top of every scripted command, independent of the guest.
+
+## 2026-12-10 — FileMaker 3 observed: "required handler missing" was a lost trace entry
+
+`mac_app_analyze(observe_seconds=)` on dev2019 reported FileMaker 3 as missing the required `aevt/oapp` handler
+while it received `oapp`. A second run with only GetResource and Pack8 armed showed the install (same handler as
+quit/odoc/pdoc). With the full trap set the program's first ~37 calls fall into the ring's overflow every time: the
+daemon's LAUNCH blocks the bridge, the launch writes more than 256 entries before the first read, and the lost
+stretch sits directly before the program's first entry that was read. Since this date the report says
+`not_seen_entries_lost` instead of `required_missing` / `declared_never_installed` whenever a lost stretch reaches the
+program (`behaviour_diff.may_hold_own`), and says that absence is not evidence. Observing again does not help with the
+same trap set: the loss is deterministic.

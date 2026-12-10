@@ -92,6 +92,36 @@ def test_nothing_recorded_says_so():
     assert B.diff(SIMPLETEXT, [])["findings"][0].startswith("nothing recorded")
 
 
+FILEMAKER = {"apple_events": True, "aedt": [], "menus": [],
+             "dictionary": {"declared_events": ["aevt/odoc", "aevt/pdoc", "aevt/quit", "core/getd"]}}
+
+
+def _fm_without_oapp():
+    # FileMaker 3 on dev2019, 2026-12-10: its oapp install fell into a lost stretch; quit/odoc/pdoc/getd were seen
+    return [entry(0xA816, 0x091F, 1, ost(i), ost(c), seq=n) for n, (c, i) in
+            enumerate([("aevt", "quit"), ("aevt", "odoc"), ("aevt", "pdoc"), ("core", "getd")], 10)]
+
+
+def test_absence_is_a_finding_only_when_nothing_was_lost():
+    ev = B.diff(FILEMAKER, _fm_without_oapp())["events"]
+    assert ev["required_missing"] == ["aevt/oapp"] and "not_seen_entries_lost" not in ev
+
+
+def test_lost_entries_turn_missing_into_not_seen():
+    d = B.diff(FILEMAKER, _fm_without_oapp(), incomplete=True)
+    ev = d["events"]
+    assert ev["required_missing"] == [] and ev["declared_never_installed"] == []
+    assert ev["not_seen_entries_lost"] == ["aevt/oapp"]
+    assert any("not evidence" in f for f in d["findings"])
+
+
+def test_only_a_gap_reaching_the_program_makes_the_picture_incomplete():
+    assert not B.may_hold_own([(100, 178)], 3157)          # lost before the program's first read entry
+    assert B.may_hold_own([(3150, 3157)], 3157)             # right before it: may be its own first calls
+    assert B.may_hold_own([(3200, 3280)], 3157)             # while it ran
+    assert not B.may_hold_own([(1, 9)], None) and not B.may_hold_own([], 5)
+
+
 def test_daemon_hooks_only_the_known_prologue_and_undoes_it():
     hook = VERBS[VERBS.index("static long AEHook("):VERBS.index("static void AEUnhook(")]
     assert "d[0] != 0x0C || d[1] != 0x00 || d[2] != 0x00 || d[4] != 0x64 || d[5] != 0x00" in hook
