@@ -304,7 +304,7 @@ def test_screenshot_reads_a_32bit_framebuffer_in_32bit_mode():
     assert "GetMMUMode() == false32b" in helper
     body = src.split("static void CopyScreen(")[1].split("\n}\n", 1)[1]
     assert "BlockMoveData((*pm)->baseAddr" not in body
-    assert body.count("CopyScreen(pm,") == 2
+    assert body.count("CopyScreen(pm,") == 3   # + the low-memory retry (0.8d83)
 
 
 def test_a_typed_tree_never_blocks_the_daemon():

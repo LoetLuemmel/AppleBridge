@@ -301,6 +301,15 @@ static short gPrevW = 0, gPrevH = 0, gPrevDepth = 0;
 static long  gPrevRB = 0;
 static long  gGen = 0;            /* generation of gPrevFrame (0 = none) */
 
+/* Give the retained frame back: the next full capture is sent whole and
+   becomes the new base. Used when memory runs short (2026-12-10). */
+static void DropPrevFrame(void)
+{
+    if (gPrevFrame != NULL) ShotFree(gPrevFrame);
+    gPrevFrame = NULL;
+    gPrevSize = 0;
+}
+
 /* Pack one row: <len:2><PackBits bytes>. Returns bytes written to dst. */
 static long PackRow(const unsigned char *src, unsigned char *dst, long n)
 {
@@ -421,6 +430,10 @@ BridgeResult CaptureScreenshot2(ScreenshotData *s, short rx, short ry,
         return kBridgeCommandErr;
     }
     cur = ShotAlloc(full ? fullSize : bandSize);
+    if (cur == NULL && gPrevFrame != NULL) {
+        DropPrevFrame();                  /* the delta base is a whole screen: give it back */
+        cur = ShotAlloc(full ? fullSize : bandSize);
+    }
     if (cur == NULL) { StatusMessage("FAIL: NewPtr screenshot"); return kBridgeCommandErr; }
     NoteScreenSource(pm);
     CopyScreen(pm, full ? 0L : (long)ry * rowBytes, cur, full ? fullSize : bandSize);
@@ -441,8 +454,40 @@ BridgeResult CaptureScreenshot2(ScreenshotData *s, short rx, short ry,
        row and 4 per delta run. */
     outCap = (long)rh * (subRB + subRB / 64 + 8) + 64;
     out = (unsigned char *)ShotAlloc(outCap);
+    if (out == NULL && gPrevFrame != NULL) {
+        /* No room for the output beside the retained frame (PowerBook Duo,
+           2026-12-10: every full capture after the first failed here). Give the
+           delta base back and send this frame whole; the next capture re-bases. */
+        DropPrevFrame();
+        if (wantDelta) {
+            wantDelta = false;
+            pack = (flags & SHOT2_PACK) != 0;
+            emit = pack ? PackRow : RawRow;
+            if (pack && (flags & SHOT2_UP)) {
+                xrow = (unsigned char *)NewPtr(subRB);
+                if (xrow == NULL) { ShotFree(cur); StatusMessage("FAIL: NewPtr up row"); return kBridgeCommandErr; }
+            }
+        }
+        /* The output is a little LARGER than a screen (PackBits' worst case),
+           so the freed frame alone does not fit it: give the current copy back
+           too, take the output first, then copy the screen again. */
+        ShotFree(cur);
+        out = (unsigned char *)ShotAlloc(outCap);
+        cur = ShotAlloc(full ? fullSize : bandSize);
+        if (cur == NULL) {
+            if (out != NULL) ShotFree((Ptr)out);
+            if (xrow != NULL) DisposePtr((Ptr)xrow);
+            StatusMessage("FAIL: NewPtr screenshot"); return kBridgeCommandErr;
+        }
+        CopyScreen(pm, full ? 0L : (long)ry * rowBytes, cur, full ? fullSize : bandSize);
+        base = (unsigned char *)cur + (full ? (long)ry * rowBytes : 0);
+    }
     NoteHeap();   /* current frame + output (+ the retained previous frame) are all live */
-    if (out == NULL) { ShotFree(cur); StatusMessage("FAIL: NewPtr shot buffer"); return kBridgeCommandErr; }
+    if (out == NULL) {
+        ShotFree(cur);
+        if (xrow != NULL) DisposePtr((Ptr)xrow);
+        StatusMessage("FAIL: NewPtr shot buffer"); return kBridgeCommandErr;
+    }
     if (wantDelta) {
         xrow = (unsigned char *)NewPtr(rowBytes);
         if (xrow == NULL) { ShotFree(cur); ShotFree((Ptr)out); StatusMessage("FAIL: NewPtr xor row"); return kBridgeCommandErr; }

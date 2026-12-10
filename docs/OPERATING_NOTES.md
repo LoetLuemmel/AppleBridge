@@ -3323,3 +3323,14 @@ and removes it; the diff subtracted removals from installs. Since then a handler
 installed at all, and `removed_after_install` names the ones taken out again. The ring overflow at launch was real
 too (and is gone at 1024), it just was not what produced this finding. Lesson: read the raw entries before naming
 a cause; "entries were lost" was plausible and was not checked against them.
+
+## 2026-12-10 — PowerBook Duo: every full screenshot after the first failed
+
+`FAIL: NewPtr shot buffer` in the Verbose log, every second full capture or every one after the first, while region
+captures kept working. The daemon retains the last full frame as the delta base (~1 MB at 1152x870); beside it the
+Duo had room for the new copy but not for the output buffer. Freeing the retained frame alone did not help: the
+output buffer is sized for PackBits' worst case and is a little LARGER than a screen, so it did not fit into the
+block just freed (measured: captures then succeeded only every other time). Since 0.8d83 a capture that runs short
+gives back the retained frame AND its own copy, takes the output buffer first, copies the screen again and sends
+the frame whole; the next capture re-bases. Tell-tale on any small-memory guest: full fails, region works, and the
+reply is immediate (no transfer), not a timeout.
