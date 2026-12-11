@@ -21,7 +21,9 @@ like any other:
 box, 7 popup menu, 8 icon, 9 picture, 10 scroll bar, 11 icon button, 12 picture button, 13 table, 14 subview,
 15 panorama, 16/19 line, 17/20 rectangle, 18 round rectangle. A static text, button, radio button or check box opens
 VA's inline title editor: type the title (`mac_type`) and press Enter (`mac_key enter`); until then the editor is
-the gopher and `nams`/`crea` answer -1708. **Tool 21, the polygon, is refused**: its drawing loop polls the mouse
+the gopher and `nams`/`crea` answer -1708. An edit text (3) opens the same editor, but there the first Enter
+did not close it, and after the second the typed text was gone (demo run 2026-12-11). Close it with Enter until
+`nams` answers again, then set the content with `text`. **Tool 21, the polygon, is refused**: its drawing loop polls the mouse
 without yielding while VA is in front, so the bridge starves, and neither a double-click nor a click on the start
 point ended it (2026-12-11); only a restart of the guest did.
 
