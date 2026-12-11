@@ -43,6 +43,13 @@ Result: Classic Mac app running in authentic 1990s environment
 - **Automate MPW workflows** - Compile, link, and execute remotely
 - **Debug with feedback** - Full command output capture via ToolServer
 - **Learn retro programming** - AI tutor for 68k assembly and Toolbox APIs
+- **Script any scriptable program** - FileMaker, the Finder, FoxPro: their Apple Events called
+  by the names in their own dictionary (`mac_ae_call`), no event codes to look up
+- **Reach programs without a dictionary** - every menu command chosen by its name
+  (`mac_app_analyze`, `mac_menu_front`)
+- **Work on software without source** - read memory, record a program's Toolbox calls, analyse
+  a crash with no debugger, fix a fault in a patched copy (the 68k layer)
+- **Run a whole lab** - many guests on one hub, each addressed by name (`guest="claudia"`)
 
 On my bootstrap way developing AppleBridge, I had the desire to have something like 'IP-Runner' ($WINDOWS) for AppleTalk.\
 And like in a ferry tail, I typed my wish and BANG! MacNetScan was born: https://macintoshgarden.org/apps/macnetscan
@@ -157,7 +164,9 @@ sequenceDiagram
    a guest behind NAT needs no inbound route. Carried by Open Transport, MacTCP or a serial
    line, chosen with `NET=`.
 4. **Apple Events** — the daemon ↔ ToolServer / MPW Shell. **Optional**: this is the command
-   tier. ToolServer returns output; MPW Shell runs the command and replies empty.
+   tier. ToolServer returns output; MPW Shell runs the command and replies empty. The same
+   layer reaches every other scriptable program on the guest (`mac_ae_call`), and that part
+   needs no ToolServer.
 
 Layers 1 and 4 are the ones you can leave out, and each is a *tier you do not have* rather
 than a broken install. Why OT *and* MCP is not one layer twice:
@@ -519,10 +528,10 @@ with no compiler is still fully driveable.
 
 | Group | Tools |
 |---|---|
-| **Command tier** (needs ToolServer) | `mpw_execute`, `mac_compile`, `mac_build`, `mac_generate_compilable`, `mac_read_file`, `mac_list_files`, `mac_send_apple_event` |
+| **Command tier** (needs ToolServer) | `mpw_execute`, `mac_compile`, `mac_build`, `mac_generate_compilable`, `mac_read_file`, `mac_list_files` |
 | **Move bytes, run, observe** | `mac_put_file`, `mac_get_file`, `mac_write_file`, `launch_app`, `mac_https_get`, `mac_screenshot`, `mac_fb_screenshot`, `mac_clipboard_get`, `mac_clipboard_set` (text, and since 0.8d74 pictures: PICT both ways, a PNG preview of what the guest copied) |
 | **Drive the guest** | `mac_type`, `mac_key`, `mac_click`, `mac_pointer`, `mac_menu`, `mac_menu_front`, `mac_host_click`, `mac_host_menu`, `mac_host_type`, `mac_host_move`, `mac_host_screenshot` |
-| **Application vocabulary** | `mac_app_catalog` — which programs on a guest are scriptable (walks a volume, reads each program's resource map; cached per guest); `mac_app_terminology` — an application's `aete` read as data: its events (with a ready `parameters` template for `mac_send_apple_event`), classes, properties and enumerations; no ToolServer; for a running program that loads terminology at run time (`scsz`, e.g. the Finder) it asks the program itself (Get AETE); `mac_aete_query` — the cached terminologies of a guest as questions (who understands an event or class, one program's object model, shared classes, script doors), no guest traffic; `mac_ae_call` — calls any catalogued program's event by its own terms (`mac_ae_call("FMP3", "count", {"direct": …, "each": "record"})`), arguments checked on the host, and for an event the file does not declare it asks the running program (the Finder's vocabulary lives there); `mac_aete_query` also answers across programs — one concept under its local names, the path to a class as a ready object reference, what one program can hand to another ([docs/AETE_KNOWLEDGE_GRAPH.md](docs/AETE_KNOWLEDGE_GRAPH.md)); `mac_osax_build` — a new Apple Event command for every program on the Mac: a Scripting Addition generated from a specification (only the C body is the caller's), built with MPW, checked where MPW says nothing (`main` at offset 0, the `aete` read back) and installed; `mac_app_analyze` — for a program **without** a dictionary: does it receive Apple Events (SIZE), which events does it handle undeclared (`aedt`, a safe probe), and every menu command by name, which `mac_menu_front(program, title, name)` then chooses (D-032); `mac_app_enable` — turns one program's events into tools of their own (`filemaker_count`, …) with typed input schemas and JSON object references, announced to the client at run time and registered again at the next server start |
+| **Application vocabulary** | `mac_send_apple_event` — an Apple Event by its codes, to any running program (the low-level door under `mac_ae_call`); `mac_app_catalog` — which programs on a guest are scriptable (walks a volume, reads each program's resource map; cached per guest); `mac_app_terminology` — an application's `aete` read as data: its events (with a ready `parameters` template for `mac_send_apple_event`), classes, properties and enumerations; no ToolServer; for a running program that loads terminology at run time (`scsz`, e.g. the Finder) it asks the program itself (Get AETE); `mac_aete_query` — the cached terminologies of a guest as questions (who understands an event or class, one program's object model, shared classes, script doors), no guest traffic; `mac_ae_call` — calls any catalogued program's event by its own terms (`mac_ae_call("FMP3", "count", {"direct": …, "each": "record"})`), arguments checked on the host, and for an event the file does not declare it asks the running program (the Finder's vocabulary lives there); `mac_aete_query` also answers across programs — one concept under its local names, the path to a class as a ready object reference, what one program can hand to another ([docs/AETE_KNOWLEDGE_GRAPH.md](docs/AETE_KNOWLEDGE_GRAPH.md)); `mac_osax_build` — a new Apple Event command for every program on the Mac: a Scripting Addition generated from a specification (only the C body is the caller's), built with MPW, checked where MPW says nothing (`main` at offset 0, the `aete` read back) and installed; `mac_app_analyze` — for a program **without** a dictionary: does it receive Apple Events (SIZE), which events does it handle undeclared (`aedt`, a safe probe), and every menu command by name, which `mac_menu_front(program, title, name)` then chooses (D-032); `mac_app_enable` — turns one program's events into tools of their own (`filemaker_count`, …) with typed input schemas and JSON object references, announced to the client at run time and registered again at the next server start |
 | **Network discovery** | `mac_appletalk_browse` |
 | **Toolbox reference** (no guest needed) | `mac_toolbox_lookup`, `mac_toolbox_search` — THINK C 7 headers, THINK Reference and Inside Macintosh through the Mac68k Reference API |
 | **Debug** (experimental; local x86_64 host, debug emulator build) | `mac_debug` — break in, break points (by address or trap name), registers, memory and 68K disassembly through cxmon inside Basilisk II, on a clone of the guest's disk — setup in [docs/MAC_DEBUG.md](docs/MAC_DEBUG.md) |
@@ -549,30 +558,63 @@ that note would advertise a capability the shipping configuration does not have.
 AppleBridge/
 ├── mac/                          # 68k guest software (C + 68K asm)
 │   ├── src/                      # daemon sources
-│   ├── config/                   # AppleBridgeConfig, the control panel
+│   ├── config/                   # AppleBridgeConfig, the configuration application
+│   ├── controlpanel/             # AppleBridge CP, the control panel
 │   ├── installer/                # AppleBridgeInstaller
+│   ├── watchdog/                 # AppleBridgeWatchdog, which starts and keeps the daemon
+│   ├── journal/                  # journaling driver and the menu/dialog patches
+│   ├── abcore/                   # ABCore, the boot extension of the 68k layer
 │   ├── examples/                 # annotated single-file examples (C and 68K asm)
+│   ├── vers.r                    # the one version number of the suite
 │   └── Makefile.68k              # MPW makefile
 ├── mcp/                          # Python MCP server (the MCP entry point)
 │   ├── server.py                 # `python -m mcp.server` (see .mcp.json)
 │   ├── tools.py                  # the 51 MCP tools
 │   └── mac_connection.py         # talks to host_server.py on :9001
-├── host/                         # Host server + utilities
+├── host/                         # Host server + utilities (Python stdlib)
 │   ├── host_server.py            # the bridge: :9000 daemon socket + :9001 control
+│   ├── install_bridge.py         # first install on a new host
 │   ├── start_stack.sh            # bring up the stack (+ launchd auto-start)
+│   ├── guests.conf.example       # many guests on one hub (install_guests.py)
+│   ├── guest_boot.py             # boot shepherd; hang_watch.py and dialog_watch.py beside it
+│   ├── bridge_doctor.py          # diagnosis across layers
+│   ├── aete*.py                  # application dictionaries: parser, registry, graph, tools
+│   ├── m68k_disasm.py            # 68K disassembler; crash_report.py, rsrc_patch.py beside it
 │   ├── encoding_convert.py       # UTF-8 ↔ MacRoman
 │   └── screenshot_decode.py      # Raw Mac pixmap → PNG (stdlib only)
+├── docs/                         # design notes, setup, operating notes
+├── tests/                        # host-edge tests (run_all.sh), no emulator needed
 └── examples/                     # reference guest apps (MinAsm, MinQDC)
 ```
 
 ## Documentation
 
-- **[ARCHITECTURE.md](ARCHITECTURE.md)** - Detailed explanation of the MCP + OpenTransport dual paradigm
+**Start here**
 - **[docs/SETUP.md](docs/SETUP.md)** - the detail behind the install: why the emulator's networking is configured this way, building the guest software from source, and the reference tables
-- **[docs/SCREENSHOT_V2.md](docs/SCREENSHOT_V2.md)** - how a look at the guest got 30× cheaper: region, PackBits and an XOR row delta in the daemon, an indexed PNG on the host, with the before/after measurements and the VNC assessment
-- **[docs/RUECKMELDUNG_2026-08-08_xavier.md](docs/RUECKMELDUNG_2026-08-08_xavier.md)** - dated feedback from the parallel (Jetson) session: four evidenced findings from one day's work, kept as delivered until each is incorporated or closed
 - **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)** - Common issues, fixes, and known limitations
+- **[docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)** - which System on which machine: what was measured, what is expected
+- **[docs/OPERATING_NOTES.md](docs/OPERATING_NOTES.md)** - what to verify before believing the bridge; the file to search when a command reports success and nothing happened
+
+**How it is built**
+- **[ARCHITECTURE.md](ARCHITECTURE.md)** - Detailed explanation of the MCP + OpenTransport dual paradigm
+- **[docs/ARCHITECTURE_LAYERS.md](docs/ARCHITECTURE_LAYERS.md)** - the four layers and why none of them is another one twice
+- **[docs/PROTOCOL_v0.2.md](docs/PROTOCOL_v0.2.md)** - the wire protocol: version negotiation and the optional token
+- **[docs/SERIAL_TRANSPORT.md](docs/SERIAL_TRANSPORT.md)** - a real Mac with no Ethernet, over a serial cable
+- **[docs/MULTI_GUEST.md](docs/MULTI_GUEST.md)** - many guests, one hub: a port pair per guest
+- **[docs/SELF_UPDATE.md](docs/SELF_UPDATE.md)** - how a running daemon replaces itself
+- **[docs/SCREENSHOT_V2.md](docs/SCREENSHOT_V2.md)** - how a look at the guest got 30× cheaper: region, PackBits and an XOR row delta in the daemon, an indexed PNG on the host, with the before/after measurements and the VNC assessment
+- **[docs/INPUT_MODIFIERS_AND_MENUS.md](docs/INPUT_MODIFIERS_AND_MENUS.md)** - key codes, modifiers and how a menu is reached
+
+**Beyond the build loop**
+- **[docs/AETE_KNOWLEDGE_GRAPH.md](docs/AETE_KNOWLEDGE_GRAPH.md)** - one model across a guest's scriptable programs
+- **[docs/LEGACY_POC.md](docs/LEGACY_POC.md)** - the 68k layer: memory, trap trace, crash capture, binary patches
+- **[docs/MAC_DEBUG.md](docs/MAC_DEBUG.md)** - machine-level debugging with cxmon in a debug Basilisk II
 - **[ASSEMBLY_TEMPLATE.md](ASSEMBLY_TEMPLATE.md)** - 68k assembly programming guide
+
+**Why, and where it stands**
+- **[DECISIONS.md](DECISIONS.md)** - every decision with its evidence and what would overturn it
+- **[Roadmap ledger](https://pit.390er.de/applebridge/applebridge-roadmap-ledger-progress-and-status-tracker/)** - progress and open work; where this README and the ledger disagree about status, the ledger wins
+- **[docs/RUECKMELDUNG_2026-08-08_xavier.md](docs/RUECKMELDUNG_2026-08-08_xavier.md)** - dated feedback from the parallel (Jetson) session: four evidenced findings from one day's work, kept as delivered until each is incorporated or closed
 
 ## Example Workflow
 
@@ -610,14 +652,29 @@ daemon itself reports, from `mac/vers.r`.
   Switch it off with `APPLEBRIDGE_UPDATE_CHECK=0` in `host/local.env`
 - Apple Events command execution (ToolServer returns output; MPW Shell does not)
 - Remote compilation and linking
+- **Any scriptable program by its own vocabulary**: the dictionaries (`aete`) of a guest's
+  programs read, catalogued and joined into one model; events called by name, turned into
+  tools of their own on request, and new commands added as generated Scripting Additions
+  ([docs/AETE_KNOWLEDGE_GRAPH.md](docs/AETE_KNOWLEDGE_GRAPH.md))
+- **Programs without a dictionary**: menus chosen by name in the front program, the Finder
+  included
+- **The 68k layer**: read-only memory with disassembly, a Toolbox trap recorder, crash capture
+  and patched copies of programs without source — on real hardware too
+  ([docs/LEGACY_POC.md](docs/LEGACY_POC.md))
+- **Many guests on one hub**: one host server per guest, each tool takes a `guest`
+  ([docs/MULTI_GUEST.md](docs/MULTI_GUEST.md))
+- **Unattended start**: a boot shepherd that reads the guest's screen and answers the login
+  and network dialogs, and a watch that relaunches a hung guest
+- Synthetic keyboard, mouse and menu input; clipboard both ways, text and pictures
 - 51 MCP tools for Claude Code — optional, on top of the control port
 - Encoding conversion (UTF-8/LF ↔ MacRoman/CR)
-- Screenshot capture: the emulated framebuffer, decoded to PNG on the host
+- Screenshot capture: the emulated framebuffer, compressed in the guest and decoded to PNG
+  on the host
 - Host server auto-start via launchd
 
 Validated on Basilisk II (System 7.0, 7.0.1, 7.5.3 and 7.6.1), SheepShaver (Mac OS 9),
-and real hardware — a Macintosh SE/30 over RS-422 and a PowerBook Duo 230 (System 7.5,
-12 MB) over MacTCP. The floor is System 7.0 on a 68020 ([D-029](DECISIONS.md)).
+and real hardware — a Macintosh SE/30 over RS-422, a PowerBook Duo 230 (System 7.5,
+12 MB) over MacTCP and a G4 under native Mac OS 9.2.2. The floor is System 7.0 on a 68020 ([D-029](DECISIONS.md)).
 
 ## Credits
 
