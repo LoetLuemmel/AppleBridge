@@ -402,7 +402,8 @@ ROUTED_VERBS = ("PING", "STATUS-via-mac_status", "DISKINFO", "LISTDIR", "MONITOR
                 "CLIPGET", "CLIPSET", "LAUNCH:", "QUIT:", "KEY:", "TYPE:",
                 "CLICK:", "REBOOT", "SHUTDOWN", "SWAPSELF", "QUITDAEMON",
                 "DELETE:", "MKDIR:", "TREE:", "TREE/", "NOTIFY:", "SETCLOCK:",
-                "PTRPLAY:", "PTRSTAT", "PTRSTOP", "MEMREAD:", "CORE", "TRACE:", "CRASH")
+                "PTRPLAY:", "PTRSTAT", "PTRSTOP", "MEMREAD:", "CORE", "TRACE:", "HANGKILL",
+                "CRASH")
 
 
 def looks_like_verb(cmd):
@@ -2978,6 +2979,8 @@ def run_control_server(server):
                           or cmd.startswith("MSDRIVE:")
                           # 0.8d67: the virtual mouse (gesture player on the REAL pointer)
                           or cmd.startswith("PTRPLAY:") or cmd == "PTRSTAT" or cmd == "PTRSTOP"
+                          # 2026-12-11: the dead-man switch for a hung application
+                          or cmd == "HANGKILL" or cmd.startswith("HANGKILL:")
                           or cmd == "CPINSTALL" or cmd == "CPARM" or cmd == "CPDISARM"
                           or cmd == "CPREAD" or cmd == "CPUNINSTALL"
                           or cmd == "CPJINSTALL" or cmd == "CPJUNINSTALL"

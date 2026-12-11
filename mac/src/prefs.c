@@ -51,6 +51,7 @@ void PrefsDefaults(AppPrefs *p)
     p->font[0] = '\0';             /* Monaco 9 */
     p->fontSize = 0;
     p->tsFront = 1;                /* ToolServer to the front for a command (TSFRONT=off: no) */
+    p->hangKill = 0;               /* the dead-man switch is off (HANGKILL= absent) */
     p->extra[0] = '\0';
     p->appCount = 0;
 }
@@ -132,6 +133,11 @@ static void ParseLine(AppPrefs *p, const char *line)
     } else if (strncmp(line, "CHROME=", 7) == 0) {
         /* CHROME=system7 selects the classic Macintosh frame; anything else is NeXT. */
         p->chrome = (strncmp(line + 7, "system7", 7) == 0 || strncmp(line + 7, "System7", 7) == 0) ? 1 : 0;
+    } else if (strncmp(line, "HANGKILL=", 9) == 0) {
+        /* HANGKILL=<seconds>; off, 0 or nonsense = off. Capped at 540: the switch counts ticks in a word. */
+        long v = 0; short k = 9;
+        while (line[k] >= '0' && line[k] <= '9' && v < 100000L) v = v * 10 + (line[k++] - '0');
+        p->hangKill = (short)(v > 540 ? 540 : v);
     } else if (strncmp(line, "TSFRONT=", 8) == 0) {
         /* TSFRONT=off (or 0) leaves the front process alone; anything else: ToolServer to the front. */
         p->tsFront = (strncmp(line + 8, "off", 3) == 0 || strncmp(line + 8, "Off", 3) == 0
@@ -316,6 +322,9 @@ OSErr SavePrefs(const AppPrefs *p)
     }
     if (p->tsFront == 0) {
         strcat(buf, "TSFRONT=off\r");
+    }
+    if (p->hangKill > 0) {
+        strcat(buf, "HANGKILL="); AppendNum(buf, p->hangKill); strcat(buf, "\r");
     }
     if (p->font[0]) {
         strcat(buf, "FONT="); strcat(buf, p->font);

@@ -35,6 +35,7 @@
 #include <Patches.h>
 #include <Traps.h>
 #include <prefs.h>
+#include <hangkill.h>   /* the dead-man switch for a hung application (HANGKILL=, 2026-12-11) */
 #include <auth.h>
 
 QDGlobals qd;
@@ -1467,6 +1468,8 @@ void ShowAlive(void)
  * repaint in the new colours, and - for a choice made in the menu - keep it as
  * CONSOLE= in the shared prefs (SaveWinPrefs touches only WIN= and CONSOLE=). */
 static short gPrefsConsoleSeen = 0;   /* CONSOLE= in the shared prefs as last read */
+static short gPrefsHangSeen = -1;      /* HANGKILL= as last applied; -1 = not yet */
+static long  gSelfA5 = 0L;             /* the daemon's own A5: the switch never counts it as hung */
 static short gPrefsChromeSeen = 0;    /* CHROME= likewise */
 static char  gPrefsFontSeen[PREFS_NAME_LEN];  /* FONT= as last read, name ... */
 static short gPrefsFontSizeSeen = 0;          /* ... and size */
@@ -4810,6 +4813,53 @@ ptr_reply:
     gLastTX = TickCount(); gTXCount++;
 }
 
+/* ---- the dead-man switch (HANGKILL=, 2026-12-11) ----------------------------------------------------------
+ * A front application that stops the machine multitasking for HANGKILL= seconds is Force-Quit from interrupt
+ * level (mac/src/hangtask.a, installed by mac/src/hangkill.c; measurements in mac/hangkill/README.md). Off by
+ * default: an application that legitimately computes that long without yielding would be ended too. */
+static void ApplyHangKill(short seconds)
+{
+    OSErr e = noErr;
+    Ptr blk = HangKillApply(seconds, false, gSelfA5, &e);
+    gPrefsHangSeen = seconds;
+    if (seconds > 0 && blk == NULL) StatusMessage("HANGKILL: could not install the dead-man switch");
+}
+
+static void HangKillVerb(ABConn *conn, const char *request)
+{
+    char body[240], frame[320];
+    char *b = body, *f = frame;
+    Ptr blk;
+    SetActivity("HANGKILL");
+    if (request[8] == ':') {
+        long v = 0; short k = 9;
+        while (request[k] >= '0' && request[k] <= '9' && v < 100000L) v = v * 10 + (request[k++] - '0');
+        (void)HangKillApply((short)(v > kHK_MaxSecs ? kHK_MaxSecs : v), false, gSelfA5, 0L);
+    }
+    blk = HangKillFind();
+    if (blk == NULL) {
+        b = StatStr(b, "state=absent prefs="); b = StatDec(b, gPrefs.hangKill);
+    } else {
+        short en = *(short *)(blk + kHK_Enabled);
+        b = StatStr(b, en == 1 ? "state=armed" : en == 2 ? "state=observe" : "state=off");
+        b = StatStr(b, " limit=");  b = StatDec(b, *(short *)(blk + kHK_Limit) / 60);
+        b = StatStr(b, " prefs=");  b = StatDec(b, gPrefs.hangKill);
+        b = StatStr(b, " phase=");  b = StatDec(b, *(short *)(blk + kHK_State));
+        b = StatStr(b, " fires=");  b = StatDec(b, *(long *)(blk + kHK_Fires));
+        b = StatStr(b, " last=");   b = StatDec(b, *(long *)(blk + kHK_FireTick));
+        b = StatStr(b, " now=");    b = StatDec(b, TickCount());
+        b = StatStr(b, " maxstall="); b = StatDec(b, *(short *)(blk + kHK_Max));
+        b = StatStr(b, " click=");  b = StatDec(b, *(short *)(blk + kHK_ClickH));
+        b = StatStr(b, ",");        b = StatDec(b, *(short *)(blk + kHK_ClickV));
+        b = StatStr(b, " blk=");    b = StatHex(b, (unsigned long)blk);
+    }
+    *b = '\0';
+    f = StatStr(f, "STATUS:0\rSTDOUT:"); f = StatDec(f, (long)(b - body)); *f++ = '\r';
+    f = StatStr(f, body); f = StatStr(f, "\rSTDERR:0\r\r");
+    ABSend(conn, frame, (long)(f - frame));
+    gLastTX = TickCount(); gTXCount++;
+}
+
 /* "AEDESC:53706c44:636f7265:67657464:145:1200" -> "AEDESC SplD core/getd 145 B",
  * in place (the result is never longer). Anything that does not parse is left
  * as it was: this is only the console's echo, never the command itself. */
@@ -6747,6 +6797,13 @@ msinstall_reply:
         return true;
     }
 
+    /* HANGKILL / HANGKILL:<seconds>: the dead-man switch's state, or a limit for this session (the prefs
+     * file's value comes back when HANGKILL= in it changes). */
+    if (strcmp(request, "HANGKILL") == 0 || strncmp(request, "HANGKILL:", 9) == 0) {
+        HangKillVerb(conn, request);
+        return true;
+    }
+
     /* PTRPLAY / PTRSTAT / PTRSTOP: the virtual mouse, in its own function (SC's code generator gave up on
      * ProcessRequest with the block inline: "Internal error compiling ProcessRequest", 2026-12-05). */
     if (strncmp(request, "PTRPLAY:", 8) == 0 || strcmp(request, "PTRSTAT") == 0 || strcmp(request, "PTRSTOP") == 0) {
@@ -7627,6 +7684,8 @@ static Boolean MaybeHotSwapTransport(ABConn **connP, Boolean *connectedP)
         gPrefs.fontSize = np.fontSize;
         ApplyLogFont();
     }
+    /* HANGKILL= the same way: armed, re-armed with a new limit, or disarmed when the file changes. */
+    if (np.hangKill != gPrefsHangSeen) { gPrefs.hangKill = np.hangKill; ApplyHangKill(np.hangKill); }
     if (np.transport == gPrefs.transport) return false;   /* NET= unchanged */
 
     /* NET= changed -> hot-swap the stack. */
@@ -7764,6 +7823,8 @@ int main(void)
     }
     gPrefsConsoleSeen = gPrefs.console;
     gPrefsChromeSeen = gPrefs.chrome;
+    gSelfA5 = *(long *)0x0904;          /* CurrentA5: ours, here in the daemon's own context */
+    ApplyHangKill(gPrefs.hangKill);
     strcpy(gPrefsFontSeen, gPrefs.font);
     gPrefsFontSizeSeen = gPrefs.fontSize;
     /* What the last update renamed aside is not running now: remove it, so it
