@@ -147,6 +147,6 @@ if __name__ == "__main__":
     out = []
     for i in range(PAIRS):
         out.append(run("insp", +1)); out.append(run("insp", -1))
-    for i in range(PAIRS):                       # blocks, not interleaved: an AE move of a static text leaves
-        out.append(run("ae", +1)); out.append(run("ae", -1))   # VA's editor record behind (found 2026-12-11)
+    for i in range(PAIRS):                       # blocks, not interleaved: before v10 an AE move left VA's
+        out.append(run("ae", +1)); out.append(run("ae", -1))   # editor record behind (found and fixed 2026-12-11)
     json.dump(out, open(os.path.join(os.path.dirname(__file__), "bench_result.json"), "w"), indent=1)
