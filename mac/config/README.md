@@ -44,6 +44,11 @@ closes with its close box or **File ▸ Quit**.
   `CONSOLE=classic|dark`, which colours only the text area, and it **takes effect within
   seconds**: the running daemon re-reads the prefs and redraws its window. The daemon
   only reads `CHROME=`; this panel and AppleBridge CP write it.
+- **Hung Applications** — a checkbox, **Quit a hung application after**, and three radios (**30 s** /
+  **60 s** / **120 s**), written as `HANGKILL=<seconds>` (unticked: the key is dropped, the switch is off).
+  The daemon re-reads it within ~5 s and arms or disarms its dead-man switch, which Force-Quits a front
+  application that has stopped the machine multitasking for that long (`mac/hangkill/README.md`). Off by
+  default: an application that legitimately computes that long without yielding would be ended too.
 - **Helper Applications** — a list (one row per `APP=` line, its file name) with
   **Add…** and **Remove** beside it. Add… explains what it wants, then opens Standard
   File and refuses AppleBridge's own programs and anything that is not an application;

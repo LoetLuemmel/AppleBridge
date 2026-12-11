@@ -233,16 +233,16 @@
 
 resource 'vers' (1) {
     0x00, 0x80,          /* 0.8.0 in BCD: major=0, minor=8, bugfix=0 */
-    development, 0x84,   /* development stage, non-release revision 68 (BCD) */
+    development, 0x85,   /* development stage, non-release revision 68 (BCD) */
     verUS,
-    "0.8d84",            /* short version -> Finder "Version" column + Get Info */
-    "AppleBridge 0.8d84 - an Apple Event reply's own keywords reach the host"  /* long -> Get Info */
+    "0.8d85",            /* short version -> Finder "Version" column + Get Info */
+    "AppleBridge 0.8d85 - a hung application is Force-Quit (HANGKILL=)"  /* long -> Get Info */
 };
 
 resource 'vers' (2) {
     0x00, 0x80,
-    development, 0x84,
+    development, 0x85,
     verUS,
-    "0.8d84",
+    "0.8d85",
     "AppleBridge"        /* the shared/suite version line */
 };

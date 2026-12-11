@@ -637,7 +637,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d84 ("an Apple Event reply's own keywords reach the host") — the version the
+**Current daemon:** 0.8d85 ("a hung application is Force-Quit (HANGKILL=)") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect

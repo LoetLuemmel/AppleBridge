@@ -65,6 +65,10 @@ typedef struct {
                            * front alone. A LINK in a background ToolServer took 20-37 s, in front
                            * 0.4 s: ToolServer only runs when the front process yields, and with
                            * idlewait the emulator sleeps through the gaps (dev2019, 2026-12-09). */
+    short   hangKill;     /* HANGKILL= : seconds a front application may stop the machine multitasking
+                           * before the daemon's dead-man switch Force-Quits it (mac/src/hangtask.a).
+                           * 0 (the default, key absent, or HANGKILL=off) = off. Re-read live with
+                           * NET=; set in AppleBridgeConfig (2026-12-11). */
     char    extra[PREFS_EXTRA_LEN]; /* KEY=value lines no case below recognised, each ending in a
                                      * newline, written back verbatim by SavePrefs. Without this a
                                      * program built before a key existed DELETES it on its next

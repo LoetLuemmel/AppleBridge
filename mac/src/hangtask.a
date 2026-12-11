@@ -1,0 +1,218 @@
+;  hangtask.a - the dead-man switch for a hung application (2026-12-11). Linked into the daemon (HANGKILL=) and
+;  into the hkarm test tool (mac/hangkill/hkarm.c). Measurements: mac/hangkill/README.md.
+;
+;  System 7 has no call that ends another process (mac/killtest/README.md). What it has is Force Quit, and Force
+;  Quit ends whichever process reads Command-Option-Escape first. Fired while the daemon is healthy, that process
+;  is the daemon, and the guest freezes. So the switch fires only when the machine has stopped multitasking,
+;  which is what a hung front application looks like and what a standing modal dialog does not:
+;
+;    - a jGNE filter ($029A, global where a runtime trap patch is not) counts the events every process fetches;
+;    - a VBL task watches CurrentA5 ($0904): a change between two ticks is a context switch;
+;    - a tick with neither, while the daemon is not the current process (CurrentA5 != SelfA5), counts as stalled.
+;      After Limit stalled ticks in a row it holds Command-Option-Escape and then clicks the Force Quit button
+;      at (ClickH, ClickV), which the daemon computes from the screen size: the dialog is not in any window list
+;      and its loop polls the hardware, so there is nothing to read it from at interrupt time.
+;
+;  The block is copied verbatim into the system heap and is position-independent; the Vertical Retrace Manager
+;  passes the block (its first field is the VBLTask) in A0.
+;
+;     +0   VBLTask   qLink(4) qType(2) vblAddr(4) vblCount(2) vblPhase(2)
+;     +14  Magic     long  'HKL3'
+;     +18  Enabled   word  0 off, 1 armed, 2 observe only (counts, never fires)
+;     +20  Limit     word  stalled ticks before it fires
+;     +22  State     word  0 watch, 1 keys held, 2 waiting for the dialog, 3 button down, 4 cooling down
+;     +24  Cnt       long  events fetched (the jGNE filter)
+;     +28  LastCnt   long
+;     +32  Stall     word  stalled ticks in a row
+;     +34  Timer     word
+;     +36  SelfA5    long  the daemon's A5 (0: none)
+;     +40  Fires     long  how often it fired
+;     +44  jReal     long  the filter it chains to (never 0: the RTS below when there was none)
+;     +48  ClickH    word  where the Force Quit button is (global)
+;     +50  ClickV    word
+;     +52  DlgWait   word  ticks from the key to the click
+;     +54  Max       word  the longest stall seen (ticks), for tuning
+;     +56  LastA5    long  CurrentA5 at the previous tick
+;     +60  FireTick  long  Ticks when it last fired
+;     +64  FireA5    long  CurrentA5 then: the process it ended
+;     +68  Switches  long  context switches seen
+;     +72  PrevTick  long  the fire before (Ticks)
+;     +76  PrevA5    long  ...and its CurrentA5
+;     +80  jStub     the jGNE filter
+;     ...  RTS, the VBL routine
+;
+;  Low memory: MBState $0172, KeyMap $0174, Ticks $016A, CurrentA5 $0904, MTemp $0828, RawMouse $082C,
+;  CrsrNew $08CE, CrsrCouple $08CF.
+
+            CASE    ON
+_PostEvent  OPWORD  $A02F
+_PPostEvent OPWORD  $A12F
+
+kCount      EQU     10
+kEnabled    EQU     18
+kLimit      EQU     20
+kState      EQU     22
+kCnt        EQU     24
+kLastCnt    EQU     28
+kStall      EQU     32
+kTimer      EQU     34
+kSelfA5     EQU     36
+kFires      EQU     40
+kJReal      EQU     44
+kClickH     EQU     48
+kClickV     EQU     50
+kDlgWait    EQU     52
+kMax        EQU     54
+kLastA5     EQU     56
+kFireTick   EQU     60
+kFireA5     EQU     64
+kSwitches   EQU     68
+kPrevTick   EQU     72
+kPrevA5     EQU     76
+kStub       EQU     80
+
+kCmdOpt     EQU     $0900           ; cmdKey | optionKey
+kEscMsg     EQU     $351B           ; key code $35, char $1B
+
+HangTask    PROC    EXPORT
+            ENTRY   HangTaskAddr, HangTaskSize, HangTaskOffs
+            EXPORT  HangTaskAddr, HangTaskSize, HangTaskOffs
+HKBlock     DCB.B   kStub,0
+
+;  The jGNE filter: one count, then the filter it replaced. Touches A0 and the condition codes only; the Event
+;  Manager's A1 (the event) and D0 (the result) pass through.
+HKJStub     LEA     HKBlock,A0
+            ADDQ.L  #1,kCnt(A0)
+            MOVEA.L kJReal(A0),A0
+            JMP     (A0)
+HKRts       RTS
+
+HKVbl       MOVEM.L D0-D4/A0-A2,-(SP)
+            MOVEA.L A0,A2
+            MOVE.W  #1,kCount(A2)           ; run again next tick
+            MOVE.L  $0904,D1                ; CurrentA5 now
+            MOVE.L  kLastA5(A2),D2
+            MOVE.L  D1,kLastA5(A2)
+            MOVE.W  kState(A2),D0
+            BEQ.S   HKWatch
+            SUBQ.W  #1,kTimer(A2)
+            BGT     HKOut
+            CMPI.W  #1,D0
+            BEQ     HKKeyUp
+            CMPI.W  #2,D0
+            BEQ     HKDown
+            CMPI.W  #3,D0
+            BEQ     HKUp
+            CLR.W   kState(A2)              ; 4: cooled down, watch again
+            BRA     HKAlive
+
+HKWatch     TST.W   kEnabled(A2)
+            BEQ     HKAlive
+            CMP.L   D2,D1
+            BEQ.S   HKW0
+            ADDQ.L  #1,kSwitches(A2)
+            BRA.S   HKAlive                 ; a context switch: the machine multitasks
+HKW0        CMP.L   kSelfA5(A2),D1
+            BEQ.S   HKAlive                 ; the daemon itself runs: not someone else's hang
+            MOVE.L  kCnt(A2),D0
+            CMP.L   kLastCnt(A2),D0
+            BNE.S   HKAlive                 ; an event was fetched
+            ADDQ.W  #1,kStall(A2)
+            MOVE.W  kStall(A2),D0
+            CMP.W   kMax(A2),D0
+            BLE.S   HKW1
+            MOVE.W  D0,kMax(A2)
+HKW1        CMP.W   kLimit(A2),D0
+            BLT     HKOut
+            CMPI.W  #1,kEnabled(A2)
+            BNE     HKOut                   ; Enabled 2: observe only, never fire
+            ADDQ.L  #1,kFires(A2)           ; fire: hold Command-Option-Escape
+            MOVE.L  kFireTick(A2),kPrevTick(A2)
+            MOVE.L  kFireA5(A2),kPrevA5(A2)
+            MOVE.L  $016A,kFireTick(A2)
+            MOVE.L  D1,kFireA5(A2)
+;  State first: the Process Manager catches Command-Option-Escape INSIDE this PPostEvent and runs its dialog
+;  there, so the call does not return until the dialog is gone. The next ticks re-enter this task, and must find
+;  it already in state 1 and go on to the click, not fire a second time (measured 2026-12-11: two fires on
+;  consecutive ticks while State was still set after the post).
+            MOVE.W  #1,kState(A2)
+            MOVE.W  #4,kTimer(A2)
+            MOVEQ   #1,D3
+            BSR     HKKeys
+            MOVEA.W #3,A0                   ; keyDown
+            MOVE.L  #kEscMsg,D0
+            _PPostEvent
+            TST.W   D0
+            BNE     HKOut
+            MOVE.W  #kCmdOpt,20(A0)         ; evtQModifiers
+            BRA     HKOut
+HKAlive     MOVE.L  kCnt(A2),kLastCnt(A2)
+            CLR.W   kStall(A2)
+            BRA     HKOut
+
+HKKeyUp     MOVEQ   #0,D3
+            BSR     HKKeys
+            MOVEA.W #4,A0                   ; keyUp
+            MOVE.L  #kEscMsg,D0
+            _PPostEvent
+            TST.W   D0
+            BNE.S   HKK1
+            MOVE.W  #kCmdOpt,20(A0)
+HKK1        MOVE.W  kClickV(A2),D1          ; place the pointer on the button now; press after DlgWait
+            MOVE.W  kClickH(A2),D2
+            MOVE.W  D1,$0828                ; MTemp
+            MOVE.W  D2,$082A
+            MOVE.W  D1,$082C                ; RawMouse
+            MOVE.W  D2,$082E
+            MOVE.B  $08CF,$08CE             ; CrsrNew = CrsrCouple
+            MOVE.W  #2,kState(A2)
+            MOVE.W  kDlgWait(A2),kTimer(A2)
+            BRA.S   HKOut
+
+HKDown      MOVE.B  #$00,$0172              ; MBState: down
+            MOVEA.W #1,A0                   ; mouseDown
+            MOVEQ   #0,D0
+            _PostEvent
+            MOVE.W  #3,kState(A2)
+            MOVE.W  #6,kTimer(A2)
+            BRA.S   HKOut
+
+HKUp        MOVE.B  #$80,$0172              ; MBState: up
+            MOVEA.W #2,A0                   ; mouseUp
+            MOVEQ   #0,D0
+            _PostEvent
+            MOVE.W  #4,kState(A2)
+            MOVE.W  #600,kTimer(A2)         ; ten seconds before it watches again
+HKOut       MOVEM.L (SP)+,D0-D4/A0-A2
+            RTS
+
+;  Set (D3 = 1) or clear (D3 = 0) the KeyMap bits of Escape, Command and Option, as GetKeys reads them.
+HKKeys      MOVEQ   #$35,D0
+            BSR.S   HKBit
+            MOVEQ   #$37,D0
+            BSR.S   HKBit
+            MOVEQ   #$3A,D0
+HKBit       MOVE.W  D0,D4
+            LSR.W   #3,D4
+            LEA     $0174,A0
+            ADDA.W  D4,A0
+            ANDI.W  #7,D0
+            TST.W   D3
+            BEQ.S   HKClr
+            BSET    D0,(A0)
+            RTS
+HKClr       BCLR    D0,(A0)
+            RTS
+HangTaskEnd
+
+;  For C: &HangTask is a jump-table entry, not the code. These lie after HangTaskEnd and are not copied.
+HangTaskAddr LEA    HKBlock,A0
+            MOVE.L  A0,D0
+            RTS
+HangTaskSize MOVE.L #HangTaskEnd-HKBlock,D0
+            RTS
+;  (rts offset * 65536) + vbl offset; the filter is at kStub.
+HangTaskOffs MOVE.L #(HKRts-HKBlock)*65536+(HKVbl-HKBlock),D0
+            RTS
+            ENDP
+            END

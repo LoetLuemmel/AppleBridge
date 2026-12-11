@@ -78,6 +78,11 @@ static ControlHandle gOTRadio, gMacTCPRadio, gSerialRadio;  /* networking-servic
 static ControlHandle gPortARadio, gPortBRadio;              /* serial port: modem (A) / printer (B) */
 static ControlHandle gBaudRadio[4];                         /* 9600 / 19200 / 38400 / 57600 */
 static ControlHandle gSys7Radio, gNeXTRadio;               /* the daemon console's frame (CHROME=) */
+/* The dead-man switch (HANGKILL=, 2026-12-11): a checkbox and its limit. Off by default, because an
+ * application that legitimately computes that long without yielding would be ended too. */
+static ControlHandle gHangBox, gHangRadio[3];
+static const short   kHangVals[3] = { 30, 60, 120 };
+static short         gHangLast = 60;                      /* the limit a re-ticked box returns to */
 static const long    kBaudVals[4] = { 9600L, 19200L, 38400L, 57600L };
 
 /* ---- the AppleBridge logo, top right (2026-12-01) ----------------------
@@ -479,7 +484,7 @@ static void SaveHostIP(void)
  * Add.../Remove beside the list). Autostart is a checkbox, because it is a
  * state, not two commands. */
 #define kW            460
-#define kH            452
+#define kH            492
 #define kMargin       12
 #define kGeneva       3
 #define rAboutAlert   303
@@ -488,7 +493,8 @@ static void SaveHostIP(void)
 #define kGHost_T      128
 #define kGNet_T       190
 #define kGLook_T      296
-#define kGHelp_T      336
+#define kGHang_T      336
+#define kGHelp_T      376
 
 static Boolean IsColorPort(void)
 {
@@ -681,6 +687,10 @@ static void DrawContent(void)
     DrawGroup(&r, "\pConsole Look");
     Note(250, kGLook_T + 22, "\pChanges the console window at once.");
 
+    /* Hung applications (HANGKILL=) */
+    SetRect(&r, kMargin, kGHang_T, kW - kMargin, kGHang_T + 32);
+    DrawGroup(&r, "\pHung Applications");
+
     /* Helper applications */
     SetRect(&r, kMargin, kGHelp_T, kW - kMargin, kH - kMargin);
     DrawGroup(&r, "\pHelper Applications");
@@ -708,6 +718,14 @@ static void SyncTransportRadios(void)
         SetControlValue(gBaudRadio[i], gPrefs.serialBaud == kBaudVals[i] ? 1 : 0);
     SetControlValue(gSys7Radio, gPrefs.chrome == 1 ? 1 : 0);
     SetControlValue(gNeXTRadio, gPrefs.chrome == 1 ? 0 : 1);
+    if (gPrefs.hangKill > 0) gHangLast = gPrefs.hangKill;
+    SetControlValue(gHangBox, gPrefs.hangKill > 0 ? 1 : 0);
+    for (i = 0; i < 3; i++) {
+        /* the nearest offered value is marked; a hand-edited 45 shows as 60 until a radio is clicked */
+        short pick = gHangLast <= 45 ? 0 : gHangLast <= 90 ? 1 : 2;
+        SetControlValue(gHangRadio[i], i == pick ? 1 : 0);
+        HiliteControl(gHangRadio[i], gPrefs.hangKill > 0 ? 0 : 255);
+    }
     hi = (gPrefs.transport == kTransportSerial) ? 0 : 255;
     HiliteControl(gPortARadio, hi);
     HiliteControl(gPortBRadio, hi);
@@ -771,6 +789,18 @@ static void MakeControls(void)
     gSys7Radio = NewControl(gWin, &r, "\pSystem 7", true, 0, 0, 1, 2, 0);
     SetRect(&r, 122, kGLook_T + 10, 200, kGLook_T + 26);
     gNeXTRadio = NewControl(gWin, &r, "\pNeXT", true, 0, 0, 1, 2, 0);
+
+    /* Hung applications: a checkbox and its limit, one row. */
+    SetRect(&r, 22, kGHang_T + 10, 236, kGHang_T + 26);
+    gHangBox = NewControl(gWin, &r, "\pQuit a hung application after", true, 0, 0, 1, 1 /*checkBoxProc*/, 0);
+    {
+        static unsigned char *hangLbl[3] = { "\p30 s", "\p60 s", "\p120 s" };
+        short i;
+        for (i = 0; i < 3; i++) {
+            SetRect(&r, (short)(244 + i * 62), kGHang_T + 10, (short)(244 + i * 62 + 60), kGHang_T + 26);
+            gHangRadio[i] = NewControl(gWin, &r, hangLbl[i], true, 0, 0, 1, 2, 0);
+        }
+    }
 
     /* Helper applications: a real list with a scroll bar, Add.../Remove beside it. */
     SetRect(&gListBox, 24, kGHelp_T + 14, 320, kH - kMargin - 20);
@@ -905,6 +935,18 @@ static void HandleClick(EventRecord *ev)
                 }
                 else if (ctl == gSys7Radio || ctl == gNeXTRadio) {
                     gPrefs.chrome = (ctl == gSys7Radio) ? 1 : 0;
+                    SyncTransportRadios();
+                    SavePrefs(&gPrefs);
+                }
+                else if (ctl == gHangBox) {
+                    /* The daemon re-reads HANGKILL= within ~5 s and arms or disarms the switch. */
+                    gPrefs.hangKill = GetControlValue(gHangBox) ? 0 : gHangLast;
+                    SyncTransportRadios();
+                    SavePrefs(&gPrefs);
+                }
+                else if (ctl == gHangRadio[0] || ctl == gHangRadio[1] || ctl == gHangRadio[2]) {
+                    gHangLast = (ctl == gHangRadio[0]) ? kHangVals[0] : (ctl == gHangRadio[1]) ? kHangVals[1] : kHangVals[2];
+                    if (gPrefs.hangKill > 0) gPrefs.hangKill = gHangLast;
                     SyncTransportRadios();
                     SavePrefs(&gPrefs);
                 }
