@@ -1,6 +1,7 @@
 """Visual Architect's view editor as VA itself sees it: one record per pane (docs/LEGACY_POC.md, 2026-12-11).
 
-The front editor is gGopher (A5-21066, class A5-31644). Its record list (+$A8, a TCL CList: +$C count, +$16 items)
+The view editor is the view of class A5-31644 in the window's tree (usually also gGopher, A5-21066, but not while
+an inline text editor or a dialog has the focus). Its record list (+$A8, a TCL CList: +$C count, +$16 items)
 holds a record per pane: +$14 the pane's handle, +$18 a long, +$1C the identifier (Pstring, "Stat9"), +$3C/+$44 two
 rects, +$4C the selection flag. The pane: +$1C visible (an undone Duplicate/Clear hides its panes for Redo),
 +$28/+$2A width/height, +$2C/+$30 hEncl/vEncl, +$70 a control's ControlHandle, +$AC a text's TEHandle.
@@ -20,19 +21,37 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "host"))
 from guest_mem import GuestMem  # noqa: E402
 
 G_GOPHER = -21066
+EDITOR = -31644
 CWINDOW = -17694
 CCONTROL, CABSTRACTTEXT = -23662, -36452
+PANE_INFO = -44198   # -> object, +$14 -> handle of 12-byte entries {id, pane handle, info handle}; info +$20 = identifier
 
 
 class VAState:
-    def __init__(self, mem, a5):
-        self.mem, self.a5 = mem, a5
+    def __init__(self, mem, a5, window=None):
+        self.mem, self.a5, self.window = mem, a5, window
 
     @classmethod
     def connect(cls, window, guest=None, port=None):
         mem = GuestMem.connect(guest=guest, port=port)
         obj = mem.deref(mem.l(window + 0x98))            # a TCL window's refCon is its object
-        return cls(mem, mem.l(obj) - CWINDOW)
+        return cls(mem, mem.l(obj) - CWINDOW, window)
+
+    def editor(self):
+        """the view editor's handle: from the window's view tree, else gGopher if it is one"""
+        m = self.mem
+        if self.window:
+            from tcl_objects import walk_views
+            for v in walk_views(m, self.a5, m.l(self.window + 0x98)):
+                if v["class"] == EDITOR:
+                    return v["handle"]
+        g = m.l(self.a5 + G_GOPHER)
+        return g if g and m.l(m.deref(g)) == self.a5 + EDITOR else 0
+
+    def gopher_class(self):
+        self.mem.fresh()
+        g = self.mem.l(self.a5 + G_GOPHER)
+        return self.mem.l(self.mem.deref(g)) - self.a5 if g else None
 
     def _is(self, cls_ptr, wanted, levels=14):
         m = self.mem
@@ -60,7 +79,7 @@ class VAState:
     def panes(self):
         m = self.mem
         m.fresh()
-        g = m.l(self.a5 + G_GOPHER)
+        g = self.editor()
         if not g:
             return []
         lst = m.l(m.deref(g) + 0xA8)
@@ -68,6 +87,7 @@ class VAState:
             return []
         lo = m.deref(lst)
         n, items = m.l(lo + 0xC), m.deref(m.l(lo + 0x16))
+        names = self._identifiers({m.l(m.deref(m.l(items + 4 * i)) + 0x14) for i in range(n if 0 <= n < 1000 else 0)})
         out = []
         for i in range(n if 0 <= n < 1000 else 0):
             rec = m.deref(m.l(items + 4 * i))
@@ -76,10 +96,28 @@ class VAState:
             if not p:
                 continue
             cls_ptr = m.l(p)
-            out.append({"name": m.pstr(rec + 0x1C), "class": cls_ptr - self.a5, "id": m.sl(p + 0x20),
+            out.append({"name": names.get(ph) or m.pstr(rec + 0x1C), "class": cls_ptr - self.a5, "id": m.sl(p + 0x20),
                         "h": m.sl(p + 0x2C), "v": m.sl(p + 0x30), "width": m.sw(p + 0x28), "height": m.sw(p + 0x2A),
                         "visible": bool(m.b(p + 0x1C)), "selected": bool(m.b(rec + 0x4C)),
                         "text": self._text(p, cls_ptr), "handle": ph})
+        return out
+
+    def _identifiers(self, panes):
+        """pane handle -> identifier from VA's pane info table: the name Identifier (331) and the inspector write,
+        and the one VA saves. The editor record's +$1C is only rebuilt from it when the document is opened again."""
+        m = self.mem
+        out = {}
+        o = m.l(self.a5 + PANE_INFO)
+        th = m.l(m.deref(o) + 0x14) if o else 0
+        t = m.deref(th) if th else 0
+        if not t:
+            return out
+        size = m.l(t - 8) - 12 - (m.b(t - 9) & 0x0F)   # 32-bit heap header: physical size, minus itself and the correction
+        for e in range(t, t + min(size, 12 * 2000) - 11, 12):
+            ph, ih = m.l(e + 4), m.l(e + 8)
+            info = m.deref(ih) if ph in panes and ih else 0
+            if info and m.b(info + 0x20):
+                out[ph] = m.pstr(info + 0x20)
         return out
 
     def geometry(self):

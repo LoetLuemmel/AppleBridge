@@ -5,7 +5,7 @@
   'ABrg'/'size'  same parameters, dh/dv = change of width/height -> the pane's virtual ChangeSize
   'ABrg'/'save'  '----' WindowPtr of any of the document's windows -> the document's virtual DoSave()
   'ABrg'/'text'  '----' WindowPtr, 'name' or 'pane', 'text' string -> the pane's SetTitle (control) / SetTextString
-  'ABrg'/'cmnd'  '----' a TCL command number -> gGopher->DoCommand(n), as the menu: Clear 21, Duplicate 320, Undo 16...
+  'ABrg'/'cmnd'  '----' a TCL command number -> gGopher->DoCommand(n), as the menu; reply 1/0 = new undo task (v20)
   'ABrg'/'selc'  '----' a pane's identifier ("" = none) -> that pane alone selected in the front editor
 Hand-assembled 68k, appended to CODE 22 as a cave; CODE 22 $5442 (inside TCL's AEInstallEventHandler call) jumps to it.
 Usage: build_patch.py VA.bin [-d]  -> patch.json next to this file, for mac_binary_patch / host/rsrc_patch.py.
@@ -189,16 +189,47 @@ def build():
     # to it the same way. DoCommand's selector is A5-17140, the one slot that VA's application, document, director and
     # view classes all override. The command does its own Undo and changed-flag bookkeeping. -1708 when there is no
     # gopher. A command that opens a modal dialog runs it inside this handler: the reply waits until it is closed.
+    # Reply '----' (long): 1 if the command left a new undo task in the document (or was Undo itself, or the document
+    # changed), 0 if it changed nothing undoable. VA keeps its undo task in the document (class A5-43756, found up the
+    # supervisor chain +$C from gGopher): +$28 the task, +$2C the undone flag (measured 2026-12-11: Bold replaces +$28,
+    # Place 590 leaves it, Undo/Redo toggle +$2C). Undo (16) after a command that changed nothing would revert the
+    # command BEFORE it, so it is refused (-1708, reason in 'errs') while the document still holds the task the no-op
+    # saw; 'forc' (long, not 0) undoes anyway. Any later task (a menu command, crea) lifts the refusal.
     a.label("CM")
     a.w(0x4E56, 0xFFE0, 0x48E7, 0x1F38)
     a.w(0x43EE, 0xFFF4, 0x203C); a.l(L("----")); a.pc16(0x6100, "getl"); a.w(0x3600); a.pc16(0x6600, "CMd")
+    a.w(0x42AE, 0xFFF0, 0x43EE, 0xFFF0, 0x203C); a.l(L("forc")); a.pc16(0x6100, "getl")   # optional 'forc' -> -$10
     a.w(0x363C, 0xF954, 0x202D, 0xADB6); a.pc16(0x6700, "CMd")       # d3 = -1708 ; move.l gGopher(a5),d0 ; beq
-    a.w(0x2F2E, 0xFFF4, 0x2F00)                                      # push the command ; push the gopher
+    a.w(0x2E00); a.pc16(0x6100, "CMdoc")                             # d7 = the gopher ; d0 = its document
+    a.w(0x2C00, 0x7A00, 0x4A86); a.bs(0x67, "CM1")                   # d6 = document ; d5 = its task before
+    a.w(0x2046, 0x2050, 0x2A28, 0x0028)
+    a.label("CM1"); a.w(0x0CAE, 0x0000, 0x0010, 0xFFF4); a.bs(0x66, "CMrun")   # Undo?
+    a.w(0x4AAE, 0xFFF0); a.bs(0x66, "CMrun")                         # 'forc'
+    a.pc16(0x41FA, "CMst"); a.w(0x4A90); a.bs(0x67, "CMrun")         # the last cmnd a no-op ...
+    a.w(0xBC90); a.bs(0x66, "CMrun"); a.w(0xBAA8, 0x0004); a.bs(0x66, "CMrun")   # ... in this document, same task
+    a.w(0x4267, 0x2F2E, 0x000C, 0x2F3C); a.l(L("errs")); a.w(0x2F3C); a.l(L("TEXT"))
+    a.pc16(0x487A, "CMmsg"); a.w(0x4878, 112, 0x303C, 0x0A0F, PACK8, 0x544F)    # AEPutParamPtr(reply, 'errs')
+    a.w(0x363C, 0xF954); a.bra("CMd")
+    a.label("CMrun"); a.w(0x2F2E, 0xFFF4, 0x2F07)                    # push the command ; push the gopher
     a.label("CMjsr"); a.w(0x4EB9, 0x0000, 0x0000)  # jsr abs.l: operand = A5-17140 (DoCommand's selector), set by the cave
-    a.w(0x508F, 0x7600)
+    a.w(0x508F, 0x202D, 0xADB6); a.pc16(0x6100, "CMdoc")             # the document now
+    a.w(0x2200, 0x7801, 0xBC81); a.bs(0x66, "CMch")                  # d4 = 1 ; another document: acted
+    a.w(0x4A86); a.bs(0x67, "CMch")
+    a.w(0x2046, 0x2050, 0xBAA8, 0x0028); a.bs(0x66, "CMch")          # a new task: acted
+    a.w(0x0CAE, 0x0000, 0x0010, 0xFFF4); a.bs(0x67, "CMch")          # Undo/Redo itself: acted
+    a.w(0x7800); a.pc16(0x41FA, "CMst"); a.w(0x2086, 0x2145, 0x0004); a.bs(0x60, "CMput")   # no-op: remember doc, task
+    a.label("CMch"); a.pc16(0x41FA, "CMst"); a.w(0x4290)
+    a.label("CMput"); a.w(0x2D44, 0xFFEC, 0x4267, 0x2F2E, 0x000C, 0x2F3C); a.l(L("----")); a.w(0x2F3C); a.l(L("long"))
+    a.w(0x486E, 0xFFEC, 0x4878, 0x0004, 0x303C, 0x0A0F, PACK8, 0x544F, 0x7600)   # reply '----' = d4
     a.label("CMd"); a.pc16(0x6000, "Mdone")
+    a.label("CMdoc")      # d0 = a handle -> d0 = the document (class A5-43756) up the supervisor chain (+$C), or 0
+    a.w(0x7408, 0x4A80, 0x671A, 0x2040, 0x2050, 0x220D, 0x0481, 0x0000, 0xAAEC, 0xB290, 0x670A, 0x2028, 0x000C,
+        0x51CA, 0xFFE6, 0x7000, 0x4E75)
+    a.label("CMst"); a.l(0); a.l(0)                                   # the no-op's document and task (0 = none)
+    a.label("CMmsg"); a.w(*[21870, 25711, 8306, 25958, 30067, 25956, 14880, 29800, 25888, 27745, 29556, 8291, 28014, 25632, 25448, 24942, 26469, 25632, 28271, 29800, 26990, 26412, 8307, 28448, 21870, 25711, 8311, 28533, 27748, 8306, 25974, 25970, 29728, 29800, 25888, 25455, 28013, 24942, 25632, 25189, 26223, 29285, 8297, 29742, 8231, 26223, 29283, 10016, 12576, 30062, 25711, 25971, 8289, 28281, 30561, 31022])
     # ---------------- 'selc'  '----' a pane's identifier (string, as the inspector shows it, e.g. "Stat9") -> that pane
-    # alone is selected in the front editor; "" deselects all. The editor is gGopher (class A5-31644), whose record list
+    # alone is selected in the front editor; "" deselects all; 'add ' (long, not 0) adds it to the selection instead,
+    # for the commands that act on several panes (Align 360-369). The editor is gGopher (class A5-31644), whose record list
     # (+$A8) holds one record per pane: +$14 the pane, +$1C its identifier, +$4C the selection flag. Each record goes
     # through VA's own Select(Boolean) (JT A5+$293A: sets the flag, redraws the handles, tells the editor). The TCL id
     # cannot be the key here: Duplicate copies it, the identifier it renumbers. Hidden panes (an undone Duplicate or
@@ -206,6 +237,7 @@ def build():
     # changes; no gopher or no record list: -1708.
     a.label("SL")
     a.w(0x4E56, 0xFEE0, 0x48E7, 0x1F38)
+    a.w(0x42AE, 0xFFF0, 0x43EE, 0xFFF0, 0x203C); a.l(L("add ")); a.pc16(0x6100, "getl")   # optional 'add ' -> -$10
     a.w(0x4267, 0x2F2E, 0x0010, 0x2F3C); a.l(L("----")); a.w(0x2F3C); a.l(L("TEXT"))
     a.w(0x486E, 0xFFFC, 0x486E, 0xFEE1, 0x4878, 0x00FF, 0x486E, 0xFFF8)
     a.w(0x303C, 0x0E11, PACK8, 0x361F); a.pc16(0x6600, "SLd")
@@ -215,14 +247,118 @@ def build():
     a.w(0x2040, 0x2050, 0x2A28, 0x000C, 0x2868, 0x0016)              # d5 = n ; a4 = items handle
     a.w(0x7E00, 0x7600, 0x4A2E, 0xFEE0); a.bs(0x67, "SL2")           # d7 = 0 ; d3 = 0 ; "" -> deselect all
     a.w(0x7C00, 0x43EE, 0xFEE0); a.pc16(0x6100, "byname")            # any window ; d7 = the pane
-    a.w(0x2E00, 0x363C, 0xF940); a.pc16(0x6700, "SLd"); a.w(0x7600)  # none: -1728
+    a.w(0x363C, 0xF940, 0x2E00); a.pc16(0x6700, "SLd"); a.w(0x7600)  # none: -1728 (the move.l sets Z, not the code)
     a.label("SL2"); a.w(0x7800)
     a.label("SL3"); a.w(0xB885); a.pc16(0x6C00, "SLd")
     a.w(0x2054, 0x2004, 0xE588, 0x2230, 0x0800); a.bs(0x67, "SL4")
     a.w(0x2041, 0x2050, 0xBEA8, 0x0014)                              # this record's pane == the match ?
-    a.w(0x57C0, 0x0200, 0x0001, 0x1F00, 0x2F01, 0x4EAD, 0x293A, 0x5C8F)   # Select(record, that)
+    a.w(0x57C0, 0x0200, 0x0001); a.bs(0x66, "SLcall")                # this one: select it
+    a.w(0x4AAE, 0xFFF0); a.bs(0x66, "SL4")                           # 'add ': leave the others as they are
+    a.label("SLcall"); a.w(0x1F00, 0x2F01, 0x4EAD, 0x293A, 0x5C8F)  # Select(record, that)
     a.label("SL4"); a.w(0x5284); a.bra("SL3")
     a.label("SLd"); a.pc16(0x6000, "Mdone")
+    # ---------------- 'crea'  '----' tool number, 'h   ', 'v   ' (the editor's frame) -> the editor's own
+    # DoClick(hitPt, 0, 0) with that tool set (+$A4), the mouse button up: what a click with a palette tool does.
+    # Reply '----': the new pane's identifier (the editor's last record). Tools measured 2026-12-11: 2 static text,
+    # 3 edit text, 4 button, 5 radio, 6 check box (these four leave VA's inline title editor open: type the title,
+    # then Enter), 7 popup, 8 icon, 9 picture, 10 scroll bar, 11 icon button, 12 picture button, 13 table,
+    # 14 subview, 15 panorama, 16/19 line, 17/20 rectangle, 18 round rectangle. Tool 21 is the polygon: its loop
+    # (33:$e2e) polls OSEventAvail for clicks without yielding until a double-click or a click on its first point, which
+    # starved the bridge, so it is refused (-1708), as are 1 (the arrow) and anything outside 2..20. gGopher must be
+    # VA's view editor (class A5-31644), or -1708 and nothing is written. DoClick's selector: A5-18184.
+    a.label("CR")
+    a.w(0x4E56, 0xFFE0, 0x48E7, 0x1F38)
+    for loc, key in ((0xFFF4, "----"), (0xFFF0, "h   "), (0xFFEC, "v   ")):
+        a.w(0x43EE, loc, 0x203C); a.l(L(key)); a.pc16(0x6100, "getl"); a.w(0x3600); a.pc16(0x6600, "CRd")
+    a.w(0x363C, 0xF954, 0x202E, 0xFFF4, 0x5580, 0x0C80); a.l(18)       # d3 = -1708 ; tool - 2 in 0..18 ?
+    a.pc16(0x6200, "CRd")                                            # bhi (unsigned: also below 2)
+    a.w(0x202D, 0xADB6); a.pc16(0x6700, "CRd")                       # gGopher
+    a.w(0x2640, 0x2053, 0x220D, 0x0481); a.l(31644)                  # a3 = it ; d1 = A5-31644 (VA's editor class)
+    a.w(0xB290); a.pc16(0x6600, "CRd")                               # its class pointer == that ?
+    a.w(0x316E, 0xFFF6, 0x00A4)                                      # the tool word
+    a.w(0x42A7, 0x4267, 0x3F2E, 0xFFF2, 0x3F2E, 0xFFEE, 0x2F0B)     # when 0, modifiers 0, Point {v, h}, this
+    a.label("CRjsr"); a.w(0x4EB9, 0x0000, 0x0000)  # jsr abs.l: operand = A5-18184 (DoClick's selector), set by the cave
+    a.w(0x4FEF, 0x000E, 0x7600)
+    # the reply: the identifier of the editor's last record, the pane just made
+    a.w(0x2053, 0x2028, 0x00A8); a.pc16(0x6700, "CRd")               # editor (a3 still) -> record list
+    a.w(0x2040, 0x2050, 0x2028, 0x000C); a.pc16(0x6700, "CRd")       # n
+    a.w(0x5380, 0xE588, 0x2068, 0x0016, 0x2050, 0x2070, 0x0800, 0x2050)   # the last record
+    a.w(0x4267, 0x2F2E, 0x000C, 0x2F3C); a.l(L("----")); a.w(0x2F3C); a.l(L("TEXT"))
+    a.w(0x4868, 0x001D, 0x7000, 0x1028, 0x001C, 0x2F00)              # its identifier's characters, length
+    a.w(0x303C, 0x0A0F, PACK8, 0x544F)                               # AEPutParamPtr(reply, ...) ; drop its result
+    a.label("CRd"); a.pc16(0x6000, "Mdone")
+    # ---------------- 'nams'  no parameters -> per visible pane of the front view editor, in VA's record order:
+    # identifier (TEXT), class-A5, hEncl, vEncl, width, height, selected (0/1), text (TEXT: a control's title through
+    # its own GetTitle, A5-23678; a text pane's through GetTextHandle, A5-36536; "" for anything else). What a client
+    # without RAM access needs before move/size/text/selc by name. Name and text are copied to a stack buffer first:
+    # AEPutPtr may allocate and move the record's block. Not the editor (class A5-31644) in front: -1708.
+    a.label("NM")
+    a.w(0x4E56, 0xFEF8, 0x48E7, 0x1F38)                               # link a6,#-$108: buffer -$108, list -8
+    create_list(a, "NMdone")
+    a.w(0x363C, 0xF954, 0x202D, 0xADB6); a.pc16(0x6700, "NMput")     # d3 = -1708 ; gGopher
+    a.w(0x2040, 0x2050, 0x220D, 0x0481); a.l(31644)
+    a.w(0xB290); a.pc16(0x6600, "NMput")                             # VA's editor?
+    a.w(0x2028, 0x00A8); a.pc16(0x6700, "NMput")                     # record list
+    a.w(0x2040, 0x2050, 0x2A28, 0x000C, 0x2868, 0x0016, 0x7800)      # d5 = n ; a4 = items ; d4 = 0
+    a.label("NMl"); a.w(0xB885); a.pc16(0x6C00, "NMok")
+    a.w(0x2054, 0x2004, 0xE588, 0x2030, 0x0800); a.pc16(0x6700, "NMn")   # d0 = record handle
+    a.w(0x2440, 0x2052, 0x2028, 0x0014); a.pc16(0x6700, "NMn")       # a2 = record ; d0 = pane handle
+    a.w(0x2640, 0x2253, 0x4A29, 0x001C); a.pc16(0x6700, "NMn")       # a3 = pane ; visible?
+    a.w(0x2052); a.pc16(0x6100, "ident"); a.pc16(0x6100, "nmcpy"); a.pc16(0x6100, "nmtxt")   # its identifier
+    for wds in ((0x2053, 0x2010, 0x908D), (0x2053, 0x2028, 0x002C), (0x2053, 0x2028, 0x0030),
+                (0x2053, 0x3028, 0x0028, 0x48C0), (0x2053, 0x3028, 0x002A, 0x48C0),
+                (0x2052, 0x7000, 0x1028, 0x004C)):
+        a.w(*wds); a.pc16(0x6100, "putl")                            # class, h, v, width, height, selected
+    a.w(0x422E, 0xFEF8)                                              # text: "" unless the pane has one
+    a.w(0x2053, 0x2050, 0x220D, 0x0481, 0x0000, 0x5C6E)              # a0 = its class ; d1 = CControl
+    a.w(0x240D, 0x0482, 0x0000, 0x8E64, 0x7C0B)                      # d2 = CAbstractText ; 12 levels
+    a.label("NMc"); a.w(0xB1C1); a.bs(0x67, "NMctl")
+    a.w(0xB1C2); a.bs(0x67, "NMte")
+    a.w(0x3010); a.bs(0x6A, "NMpos")
+    a.w(0x2068, 0x0002); a.bra("NMnx")
+    a.label("NMpos"); a.w(0x48C0, 0x5280, 0xE780, 0x2070, 0x0802)
+    a.label("NMnx"); a.w(0x2008); a.bs(0x67, "NMput2")
+    a.pc16(0x51CE, "NMc"); a.bra("NMput2")
+    a.label("NMctl"); a.w(0x486E, 0xFEF8, 0x2F0B)
+    a.label("NMjc"); a.w(0x4EB9, 0x0000, 0x0000)   # jsr abs.l: operand = A5-23678 (GetTitle's selector), set by the cave
+    a.w(0x508F); a.bra("NMput2")
+    a.label("NMte"); a.w(0x2F0B)
+    a.label("NMjt"); a.w(0x4EB9, 0x0000, 0x0000)   # jsr abs.l: operand = A5-36536 (GetTextHandle's selector), by the cave
+    a.w(0x588F, 0x2040, 0x2008); a.bs(0x67, "NMput2")                # a0 = the text handle
+    a.w(0xA025, 0x2200, 0x0C81); a.l(255); a.bs(0x63, "NMsz")        # _GetHandleSize ; at most 255
+    a.w(0x223C); a.l(255)
+    a.label("NMsz"); a.w(0x1D41, 0xFEF8, 0x2050, 0x43EE, 0xFEF9, 0x2001, 0xA02E)   # length ; BlockMove the text
+    a.label("NMput2"); a.pc16(0x6100, "nmtxt")
+    a.label("NMn"); a.w(0x5284); a.bra("NMl")
+    a.label("NMok"); a.w(0x7600)
+    a.label("NMput"); finish(a, "NM")
+    # nmcpy(a0 = Pstring) -> the stack buffer -$108(a6) ; nmtxt: the buffer as TEXT into the list at -8(a6)
+    # ---------------- ident(a0 = an editor record) -> a0 = the pane's identifier (Pstring); nothing else changes
+    # The record's +$1C is VA's copy, written when the pane is made. Identifier 331 (and the inspector) rename the
+    # pane in its info block instead: VA keeps a table (A5-44198 -> object, +$14 -> handle) of 12-byte entries
+    # {id, pane handle, info handle}, and the info block holds the class name at +$00 and the identifier at +$20.
+    # That is the name VA generates code with, so it is the name the bridge answers to. +$1C when the pane is not in
+    # the table or its identifier is empty (measured on mbp2013, 2026-12-11).
+    a.label("ident")
+    a.w(0x48E7, 0xE040)                                              # movem.l d0-d2/a1,-(sp)
+    a.w(0x2228, 0x0014, 0x43E8, 0x001C)                              # d1 = pane handle ; a1 = +$1C (default)
+    a.w(0x200D, 0x0480); a.l(44198)                                  # d0 = A5-44198
+    a.w(0x2040, 0x2010); a.pc16(0x6700, "idd")                       # the table's owner
+    a.w(0x2040, 0x2050, 0x2028, 0x0014); a.pc16(0x6700, "idd")       # +$14: the table's handle
+    a.w(0x2040, 0xA025, 0x4A80); a.pc16(0x6F00, "idd")               # _GetHandleSize
+    a.w(0x2050)                                                      # a0 = the entries
+    a.label("idl"); a.w(0x0C80); a.l(12); a.pc16(0x6D00, "idd")      # fewer than 12 bytes left: not there
+    a.w(0xB2A8, 0x0004); a.pc16(0x6700, "idf")                       # this pane?
+    a.w(0x41E8, 0x000C, 0x0480); a.l(12); a.bra("idl")
+    a.label("idf"); a.w(0x2028, 0x0008); a.pc16(0x6700, "idd")       # its info handle
+    a.w(0x2040, 0x2010); a.pc16(0x6700, "idd")
+    a.w(0x2040, 0x4A28, 0x0020); a.pc16(0x6700, "idd")               # an empty identifier: keep +$1C
+    a.w(0x43E8, 0x0020)                                              # a1 = info +$20
+    a.label("idd"); a.w(0x2049, 0x4CDF, 0x0207, 0x4E75)               # a0 = a1 ; movem.l (sp)+,d0-d2/a1
+    a.label("nmcpy"); a.w(0x43EE, 0xFEF8, 0x7000, 0x1010, 0x5240, 0xA02E, 0x4E75)
+    a.label("nmtxt")
+    a.w(0x4267, 0x486E, 0xFFF8, 0x42A7, 0x2F3C); a.l(L("TEXT"))
+    a.w(0x486E, 0xFEF9, 0x7000, 0x102E, 0xFEF8, 0x2F00, 0x303C, 0x0A08, PACK8, 0x548F, 0x4E75)
     # ---------------- 'save'  '----' WindowPtr of any window of the document -> the document's virtual DoSave()
     a.label("SV")
     a.w(0x4E56, 0xFFE0, 0x48E7, 0x1F38)
@@ -260,7 +396,7 @@ def build():
     a.w(0x2054, 0x2004, 0xE588, 0x2230, 0x0800); a.bs(0x67, "bnn")
     a.w(0x2041, 0x2050, 0x2268, 0x0014, 0x2409, 0x2251, 0x4A29, 0x001C); a.bs(0x67, "bnn")   # a0 record, d2 pane, visible?
     a.w(0x4A86); a.bs(0x67, "bnc"); a.w(0xBCA9, 0x0010); a.bs(0x66, "bnn")
-    a.label("bnc"); a.w(0x7000, 0x2247, 0x1011, 0x45E8, 0x001C)
+    a.label("bnc"); a.w(0x7000, 0x2247, 0x1011); a.pc16(0x6100, "ident"); a.w(0x2448)   # a2 = its identifier
     a.label("bnq"); a.w(0xB509); a.pc16(0x56C8, "bnq"); a.bs(0x66, "bnn")
     a.w(0x2602); a.bs(0x60, "bnr")
     a.label("bnn"); a.w(0x5284); a.bra("bnl")
@@ -295,6 +431,8 @@ A = build(); H = A.done(); offW, offP, offM, offJ, offS = A.lab["W"], A.lab["P"]
 offSV, offSVj, offC = A.lab["SV"], A.lab["SVjsr"], A.lab["Cjsr"]
 offT, offTc, offTt = A.lab["T"], A.lab["Tjc"], A.lab["Tjt"]
 offCM, offCMj, offSL = A.lab["CM"], A.lab["CMjsr"], A.lab["SL"]
+offCR, offCRj = A.lab["CR"], A.lab["CRjsr"]
+offNM, offNMc, offNMt = A.lab["NM"], A.lab["NMjc"], A.lab["NMjt"]
 def cave():
     a = Asm()
     a.w(0x2F0A, 0x203C); a.l(len(H)); a.w(0xA11E, 0x2448, 0x200A); a.pc16(0x6700, "skip")
@@ -312,8 +450,14 @@ def cave():
     a.w(0x200D, 0x0480, 0x0000, 0x8EBE, 0x2080)       # SetTextString's selector A5-36542
     a.pc16(0x41FA, "H"); a.w(0xD0FC, offCMj + 2)
     a.w(0x200D, 0x0480, 0x0000, 0x42F4, 0x2080)       # DoCommand's selector A5-17140
+    a.pc16(0x41FA, "H"); a.w(0xD0FC, offCRj + 2)
+    a.w(0x200D, 0x0480, 0x0000, 0x4708, 0x2080)       # DoClick's selector A5-18184
+    a.pc16(0x41FA, "H"); a.w(0xD0FC, offNMc + 2)
+    a.w(0x200D, 0x0480, 0x0000, 0x5C7E, 0x2080)       # GetTitle's selector A5-23678
+    a.pc16(0x41FA, "H"); a.w(0xD0FC, offNMt + 2)
+    a.w(0x200D, 0x0480, 0x0000, 0x8EB8, 0x2080)       # GetTextHandle's selector A5-36536
     a.pc16(0x41FA, "H"); a.w(0x224A, 0x203C); a.l(len(H)); a.w(0xA02E)
-    for cls, eid, off, rc in (("ABrg", "wins", offW, 0), ("ABrg", "pans", offP, 0), ("ABrg", "move", offM, 0), ("ABrg", "size", offM, 1), ("ABrg", "save", offSV, 0), ("ABrg", "text", offT, 0), ("ABrg", "cmnd", offCM, 0), ("ABrg", "selc", offSL, 0)):
+    for cls, eid, off, rc in (("ABrg", "wins", offW, 0), ("ABrg", "pans", offP, 0), ("ABrg", "move", offM, 0), ("ABrg", "size", offM, 1), ("ABrg", "save", offSV, 0), ("ABrg", "text", offT, 0), ("ABrg", "cmnd", offCM, 0), ("ABrg", "selc", offSL, 0), ("ABrg", "crea", offCR, 0), ("ABrg", "nams", offNM, 0)):
         a.w(0x4267, 0x2F3C); a.l(L(cls)); a.w(0x2F3C); a.l(L(eid))
         a.w(0x486A, off)                 # pea off(a2)
         a.w(0x4878, rc)                  # pea rc.w = refcon (move 0, size 1)

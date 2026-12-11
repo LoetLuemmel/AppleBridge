@@ -356,6 +356,51 @@ instruction it replaced. Builder and table of events: `mac/legacy_poc/va_abrg/`.
   - quit needs no dialog, and the reopened file has exactly that layout;
   - an unknown name answers −1728, and the old `pane` id still works.
 
+- **New panes, a pane list and code generation (v15–v18, 2026-12-11).** `ABrg/crea` stands in for the tool palette:
+  it writes the tool number into the editor's tool word (+$A4) and calls the editor's virtual `DoClick`
+  (A5−18184) with a synthetic click at (h, v), so VA builds the pane its own way. It answers the new record's
+  identifier. Tools 2–20 each made their pane in 0.1–0.3 s. The polygon (tool 21) is refused: its drawing loop polls
+  `OSEventAvail` without yielding while VA is in front, which starved the bridge. A double-click did not end it,
+  and neither did a click on the start point; the guest had to be restarted. `ABrg/nams` lists the front editor's
+  visible panes by identifier, with class, geometry, selection and text, read through each pane's own `GetTitle`
+  (A5−23678) or `GetTextHandle` (A5−36536). A client therefore no longer needs RAM access to address panes by name:
+  one event, 0.12 s. `selc` gained `'add '`, so Align and its relatives (360–369) can act on several panes. Measured
+  on mbp2013:
+  - Align Right moved Stat11 to Stat9's right edge, and Undo put it back.
+  - A text field made with `crea` 3 (Edit13) and Generate All (`cmnd` 303) produced `CDialogText *fMain_Edit13` and
+    `kMain_Edit13` in the generated sources.
+  - Removing it again (`selc` + Clear), restoring the title, `save` and 303 regenerated all seven files in about
+    5 s. The bridge stayed up, and one yielding alert (the TPM project check) was clicked with `mac_pointer`.
+
+  Two alerts do not yield and drop the bridge: the polygon loop, and "Project must be saved", which shows when 303
+  runs on an unsaved document. The second is avoided by sending `save` first.
+
+- **The command table (part A, 2026-12-11).** All `#` numbers of VA's `MENU` resources were sorted by whether the
+  menu bar reaches them, and one or more members of each family were tested by `cmnd`. Each command was checked by a
+  framebuffer hash and `nams` before it ran, after it ran and after Undo; the table is in
+  `mac/legacy_poc/va_abrg/README.md`. Style, Size, Font, Align, Edit and the Options toggles act, and all but Size
+  and Font are undone exactly. Place and Fit are orphans: their menus hang in no menu of the menu bar, and the
+  commands do nothing. Three traps:
+  - Undo after a no-op undoes the command before it. A blind test run unravelled the layout this way and ended
+    with VA spinning in front of the bridge, so the emulator had to be restarted.
+  - A font change resizes the pane to fit its text, and Undo restores only the font.
+  - Renaming through Identifier (331) updates a per-pane info block, not the editor record's +$1C copy that the
+    name-addressed events read.
+
+- **Renamed panes keep answering (v19, 2026-12-11).** Identifier (331) writes the new name into VA's per-pane info
+  block (reached from A5−44198 → +$14, entries {id, pane handle, info handle}, identifier at +$20). That block is what VA
+  saves, and the editor record's +$1C copy is only rebuilt from it when the document is opened again. Every
+  name-addressed event now resolves through the info block, so a pane renamed by 331 answers to its new name at once
+  (Butn3 → OkButton: `selc`, `move` and `size` act, and the old name answers −1728). The same build fixes `selc`
+  answering 0 for an unknown name, which was a v12 flag bug that also deselected everything.
+
+- **The Undo trap is guarded (v20, 2026-12-11).** VA's undo task lives in the document (A5−43756): +$28 the task,
+  +$2C undone. `cmnd` answers 1 when the command left a new task, 0 when it did not. Undo right after a 0 is refused
+  (−1708, reason in `'errs'`, `'forc'` overrides), because it would revert the command before it. The trap that
+  once left VA spinning in front of the bridge is now an error message. With the new answer bit, Style 30–37 and
+  Align 360–369 were swept member by member: all act and are undone. Style also resizes the pane, and Undo does not
+  always put the size back (like Font and Size).
+
 What the fixtures do **without** the recorder, measured on `mbp2013` (2026-12-10), sets the baseline the layer has to
 beat. FaultLab keys 1, 2, 3 and 5 each end the program silently: no alert, no error code, and the daemon keeps
 answering, so the agent learns only that a window has gone. LostSqrt kills the emulator process itself: Basilisk II
