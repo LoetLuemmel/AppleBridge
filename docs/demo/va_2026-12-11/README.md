@@ -1,4 +1,4 @@
-# Visual Architect by Apple Event: live demo on mbp2013 (2026-12-11)
+# Visual Architect by Apple Event: live demo on mbp2013 (2026-12-11), layout to running program
 
 Visual Architect 1.0 (THINK/Symantec C++ 7, no source code) was driven only through the Apple Events patched into
 it (copy `VA ABrg 20`, D-036, events in `mac/legacy_poc/va_abrg/README.md`). Every step ran on a fresh copy of the
@@ -106,13 +106,53 @@ character by character, the type-ahead started over), Return, `GenerateTCLApp`, 
 
 The check box ID 536870915 is 0x20000003: pane 3 with bit 29 set. VA writes it that way, and the cause was not investigated.
 
+## Part 3: compile, build and run (later the same evening)
+
+Part 2 stopped at the source. Part 3 takes a layout through THINK Project Manager to a program that runs on the guest,
+again on throwaway copies (`VABuild ƒ`, `VAB2 ƒ`), with the say-hello button kept so the result has something to do.
+
+| Step | How | Time | Result |
+|---|---|---|---|
+| Layout | `crea` name field, edit field, check box; Align Left/Top, Bold; `save` | | `07_layout_for_build.png` |
+| Generate All | `cmnd 303` (first time: TPM alert, macro file by keyboard) | 2.7 s after the macro file | 6 files rewritten |
+| Compile | `KAHL/MAKE` with `CFLG:4` ("Use Disk") | 34.6 s | `CMPD true`, no `CERR` |
+| Run in TPM | `KAHL/RUN` | 60.5 s, status 0 | **nothing started**: no new process (same as on dev2019 in August) |
+| Build Application | Project menu by `mac_pointer` (197,187), Return in its save dialog | 7 s | `SayHello`, 578 KB |
+| Memory | `Rez -a size.r` (SIZE 600K → 1.5M preferred) | | as the project's notes require after every build |
+| Launch | `launch_app` | | `08_built_app_running.png`: the window with the new panes |
+| Use it | `mac_pointer`: tick the check box, click Say Hello | | `09_say_hello_clicked.png`: "Hello from AppleBridge! Built by remote control." |
+
+Two findings from this part make the next run hands-free:
+
+- **`make()` before the first Generate All removes both prompts.** On a copy that THINK Project Manager had compiled
+  once (`KAHL/MAKE`), VA generated straight away: no "wrong THINK Project Manager file" alert, no macro file dialog,
+  answer 0, files rewritten. Without that compile, a fresh copy got both prompts every time.
+- **Titles need no typing.** After `crea 3` the edit text is only *selected*, so typed characters went nowhere and
+  the first Enter *opened* the title editor. That was the "two Enters, title lost" of part 2. The robust recipe:
+  1. Close the editor that `crea` 2/4/5/6 open with Enter, checking with `nams` that it closed.
+  2. Set the title with `text`.
+  3. Select the pane, press Enter twice, and VA sizes it to the title.
+
+  This came out exact 12/12 (three rounds of four panes, 1.1–4.6 s per pane), see `10_titles_without_typing.png`.
+
+Both recipes and the build steps are in `mac/legacy_poc/va_abrg/va_client.py` (`VA.crea(tool, h, v, title)`,
+`VA.make()`, `VA.generate_all()`, `build_application()`), with tests in `tests/test_va_client.py`. A second pass
+through the helper, on a fresh copy: `make` 41.7 s, Generate All without a prompt, `build_application` 12.5 s,
+launch.
+
+What still takes a pointer gesture: Build Application (a menu item that TPM's aete does not offer, while `KAHL/RUN`
+starts nothing) and the clicks inside the built program.
+
 ## What happened along the way
 
 - **The static text also opens the inline editor** (the README says so; an earlier version of the demo script did not
   wait for it). The first attempt typed the edit field's title into the static text, and `crea 3` was refused with
   −1708 because the editor was still the gopher. The script now waits after `crea` and presses Enter until `nams`
   answers again.
-- **The edit text needed two Enters, and its typed title was lost.** Its content was then set with `text`. Recorded
-  in `mac/legacy_poc/va_abrg/README.md`.
+- **The edit text needed two Enters, and its typed title was lost.** Its content was then set with `text`. The cause
+  was found in part 3: `crea 3` opens no title editor, so the typed text went nowhere, the first Enter opened the
+  editor on the selected pane, and the second closed it empty.
 - **Known traps avoided:** no polygon, `save` before 303, no Undo after Style/Font, the TPM alert answered by click.
-- **Tidy-up:** VA and THINK Project Manager were quit (nothing left unsaved), and both demo copies were deleted.
+- **Tidy-up:** VA, THINK Project Manager and the built program were quit, and all four copies were deleted.
+  Quit VA *before* deleting its document: a `quit` sent to VA in the background with unsaved changes waits until
+  VA comes to the front, because it has to ask "Save changes?".
