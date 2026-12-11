@@ -45,3 +45,6 @@ host/local.env.bak_*
 host/refs/
 .claude/plan_progress.md
 .claude/.plan_guard_*
+
+# Build output of mac/legacy_poc/va_abrg/build_patch.py, regenerated from a VA copy
+mac/legacy_poc/va_abrg/patch.json
