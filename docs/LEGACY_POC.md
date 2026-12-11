@@ -296,9 +296,17 @@ instruction it replaced. Builder and table of events: `mac/legacy_poc/va_abrg/`.
   `ChangeSize(&{0, 0, dv, dh}, TRUE)`; the selector is A5−$4CE2, found by walking the button's method-table chain
   (count, then (code, selector) pairs, then the superclass) to the entry whose code is `CPane::ChangeSize` (JT
   A5+$426A). `size(pane 1, +40, +20)` redrew the button at 159×60 with its title re-centred, and `pans` read 159×60.
-- **Saving.** VA writes the *live* panes: after an AE move plus one mouse edit and Cmd-S, the reopened copy showed the
-  button where the event had put it. The events do not mark the document as changed, though. "Save" stays disabled
-  until an ordinary edit is made.
+- **Saving (v8–v9).** `ABrg/save` walks from the window's object up the supervisor chain (+$C) to VA's document
+  (class A5−43756). It calls the document's virtual `DoSave()`, whose selector A5−23014 (−$59E6) was found by a
+  fingerprint: TCL's `CDocument` declares `DoSave`, `DoSaveAs` and `DoRevert` in sequence, with bodies return
+  FALSE, return FALSE and empty. A document without a file answers −43, because VA's `DoSave` would otherwise open
+  Save As.
+- **What gets saved.** v8 wrote the file, but the reopened file had the old layout. VA writes a view only if its
+  view editor (the window's director, class A5−32380, flag +$33) is marked as changed, which a mouse edit does and
+  an AE `move` did not. This is why the earlier v7 test (AE move, then a mouse edit, then Cmd-S) did keep the move.
+  Since v9, `move` and `size` call the director's virtual `SetChanged(TRUE)` (A5−$5A88). Measured on mbp2013 with no
+  mouse at all: `move` +100/+20, `size` +30/0, `save`, quit, reopen, and `pans` read the button at (129,104),
+  149×40. VA's own Save menu item stays disabled, because it follows the document's flag, not the editor's.
 
 What the fixtures do **without** the recorder, measured on `mbp2013` (2026-12-10), sets the baseline the layer has to
 beat. FaultLab keys 1, 2, 3 and 5 each end the program silently: no alert, no error code, and the daemon keeps
