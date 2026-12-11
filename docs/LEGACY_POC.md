@@ -341,6 +341,20 @@ instruction it replaced. Builder and table of events: `mac/legacy_poc/va_abrg/`.
   at (40,30); retitle the button, size it 100×30 and place it at (40,80); save. Reopening the file shows exactly
   that layout. A pane that was still selected keeps its old selection frame on screen until VA redraws it; this is
   display only, as the pane and the record are right.
+- **Commands, selection and names (v12–v14, 2026-12-11).** Instead of one event per menu command, `ABrg/cmnd` sends
+  any TCL command number to `gGopher` (A5−21066) through its virtual `DoCommand` (A5−17140). VA's own Edit-menu Apple
+  Events already do the same (CODE 22 +562a…). The command does its own Undo and changed-flag bookkeeping. VA's Undo
+  keeps the panes of an undone Duplicate or Clear hidden (CView `visible`, +$1C) for Redo; the next command frees them.
+  `ABrg/selc` selects one pane through VA's own `Select(Boolean)` (JT A5+$293A), found as the setter of the record's
+  flag at +$4C. Two measurements moved the key from the TCL id to VA's identifier (record +$1C): Duplicate copies the
+  id, and a reopen renumbers all ids by load order (Stat9 went from 5 to 2). So `move`/`size`/`text` now take `name`
+  as well. "New Item" (344) belongs to the menu and class editors; a new pane is made by duplicating one of its kind.
+  Measured on mbp2013, by Apple Event alone and by name:
+  - delete three stray empty texts (`selc` + Clear) and duplicate a text and a button, then delete the button copy;
+  - retitle "OK" and "Cancel", label the copy "Name:", size and place all three, deselect, `save`: 16 events, each
+    0.09–0.18 s, all answering 0;
+  - quit needs no dialog, and the reopened file has exactly that layout;
+  - an unknown name answers −1728, and the old `pane` id still works.
 
 What the fixtures do **without** the recorder, measured on `mbp2013` (2026-12-10), sets the baseline the layer has to
 beat. FaultLab keys 1, 2, 3 and 5 each end the program silently: no alert, no error code, and the daemon keeps

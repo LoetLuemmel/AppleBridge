@@ -1,10 +1,12 @@
-"""Visual Architect 1.0 (THINK/Symantec C++ 7, creator BobF) gets six Apple Events it never had (Weg 2, D-036):
+"""Visual Architect 1.0 (THINK/Symantec C++ 7, creator BobF) gets eight Apple Events it never had (Weg 2, D-036):
   'ABrg'/'wins'  -> [title, WindowPtr, refCon] per visible window
   'ABrg'/'pans'  -> per TCL window: title, then per view (depth-first): depth, class-A5, id, hEncl, vEncl, width, height
-  'ABrg'/'move'  '----' WindowPtr, 'pane' id, 'dh  ', 'dv  ' -> the pane's own virtual Offset(dh, dv, redraw)
+  'ABrg'/'move'  '----' WindowPtr, 'name' identifier or 'pane' id, 'dh  ', 'dv  ' -> the pane's virtual Offset
   'ABrg'/'size'  same parameters, dh/dv = change of width/height -> the pane's virtual ChangeSize
   'ABrg'/'save'  '----' WindowPtr of any of the document's windows -> the document's virtual DoSave()
-  'ABrg'/'text'  '----' WindowPtr, 'pane' id, 'text' string -> the pane's SetTitle (control) / SetTextString (text)
+  'ABrg'/'text'  '----' WindowPtr, 'name' or 'pane', 'text' string -> the pane's SetTitle (control) / SetTextString
+  'ABrg'/'cmnd'  '----' a TCL command number -> gGopher->DoCommand(n), as the menu: Clear 21, Duplicate 320, Undo 16...
+  'ABrg'/'selc'  '----' a pane's identifier ("" = none) -> that pane alone selected in the front editor
 Hand-assembled 68k, appended to CODE 22 as a cave; CODE 22 $5442 (inside TCL's AEInstallEventHandler call) jumps to it.
 Usage: build_patch.py VA.bin [-d]  -> patch.json next to this file, for mac_binary_patch / host/rsrc_patch.py.
 Measured 2026-12-11 on mbp2013 (docs/LEGACY_POC.md)."""
@@ -22,6 +24,17 @@ def emit_title(a, src):                  # title of window a2 into list; src: re
     a.w(0x486C, 0x0001, 0x7000, 0x1014, 0x2F00, 0x303C, 0x0A08, PACK8, 0x548F)
     a.w(0x2047, 0x1006, 0xA06A)          # movea.l d7,a0 ; move.b d6,d0 ; _HSetState
 
+def getname(a, p):                     # optional 'name' (TEXT) -> Pstring at -$220(a6), length 0 when absent
+    a.w(0x422E, 0xFDE0, 0x4267, 0x2F2E, 0x0010, 0x2F3C); a.l(L("name")); a.w(0x2F3C); a.l(L("TEXT"))
+    a.w(0x486E, 0xFFFC, 0x486E, 0xFDE1, 0x4878, 0x00FF, 0x486E, 0xFFF8, 0x303C, 0x0E11, PACK8, 0x301F)
+    a.bs(0x66, p + "nn")
+    a.w(0x202E, 0xFFF8, 0x0C80, 0x0000, 0x00FF, 0x6302, 0x70FF, 0x1D40, 0xFDE0)
+    a.label(p + "nn")
+def lookup(a, p, done):                 # a3 = window object -> d0 = the pane: by 'name' if given, else by 'pane' id
+    a.w(0x284B, 0x4A2E, 0xFDE0); a.bs(0x67, p + "id")             # a4 = window object ; name given?
+    a.w(0x2C2E, 0xFFF4, 0x43EE, 0xFDE0); a.pc16(0x6100, "byname"); a.bs(0x60, p + "got")
+    a.label(p + "id"); a.w(0x7800, 0x200B); a.pc16(0x6100, "find")
+    a.label(p + "got"); a.w(0x4A80); a.pc16(0x6700, done)
 def prologue(a):
     a.w(0x4E56, 0xFFF8, 0x48E7, 0x1E3C)  # link a6,#-8 ; movem.l d3-d6/a2-a5?,-(a7)  (mask below)
 def build():
@@ -73,9 +86,12 @@ def build():
     a.label("wret"); a.w(0x4CDF, 0x18E0, 0x4E75)
     # ---------------- 'move'  '----' WindowPtr, 'pane' id, 'dh  ', 'dv  '  -> CPane::Offset(pane, dh, dv, true)
     a.label("M")
-    a.w(0x4E56, 0xFFE0, 0x48E7, 0x1F38)
-    for loc, key in ((0xFFF4, "----"), (0xFFF0, "pane"), (0xFFEC, "dh  "), (0xFFE8, "dv  ")):
+    a.w(0x4E56, 0xFDE0, 0x48E7, 0x1F38)                             # link a6,#-$220 ; identifier at -$220
+    for loc, key in ((0xFFF4, "----"), (0xFFEC, "dh  "), (0xFFE8, "dv  ")):
         a.w(0x43EE, loc, 0x203C); a.l(L(key)); a.pc16(0x6100, "getl"); a.w(0x3600); a.pc16(0x6600, "Mdone")
+    getname(a, "M"); a.w(0x4A2E, 0xFDE0); a.bs(0x66, "Mhn")         # 'name' given: 'pane' is not needed
+    a.w(0x43EE, 0xFFF0, 0x203C); a.l(L("pane")); a.pc16(0x6100, "getl"); a.w(0x3600); a.pc16(0x6600, "Mdone")
+    a.label("Mhn")
     a.w(0x363C, 0xF940)                  # d3 = errAENoSuchObject (-1728) until found
     a.w(0x2478, 0x09D6)
     a.label("Mvl"); a.w(0x200A); a.pc16(0x6700, "Mdone")
@@ -86,7 +102,7 @@ def build():
     a.w(0x202A, 0x0098); a.pc16(0x6700, "Mdone")
     a.w(0x2640, 0x2013); a.pc16(0x6700, "Mdone")
     a.w(0x2040, 0xB5E8, 0x0010); a.pc16(0x6600, "Mdone")
-    a.w(0x284B, 0x7800, 0x200B); a.pc16(0x6100, "find"); a.w(0x4A80); a.pc16(0x6700, "Mdone")   # a4 = window object
+    lookup(a, "M", "Mdone")
     a.w(0x2640, 0x4AAE, 0x0008); a.pc16(0x6600, "Ssz")   # movea.l d0,a3 ; refcon 1 = 'size'
     a.w(0x1F3C, 0x0001, 0x2F2E, 0xFFE8, 0x2F2E, 0xFFEC, 0x2F0B)   # push redraw, dv, dh, this
     a.label("Mjsr"); a.w(0x4EB9, 0x0000, 0x0000)   # jsr abs.l: operand = A5-$4CE4 (Offset's selector), set by the cave
@@ -130,9 +146,11 @@ def build():
     # walking the pane's class chain; anything else -1708. VA keeps no copy of the text in its editor record (measured
     # 2026-12-11: an inspector edit changed only the pane's TERec), so only the director is marked changed afterwards.
     a.label("T")
-    a.w(0x4E56, 0xFEE0, 0x48E7, 0x1F38)                               # link a6,#-$120 ; Str255 buffer at -$120
-    for loc, key in ((0xFFF4, "----"), (0xFFF0, "pane")):
-        a.w(0x43EE, loc, 0x203C); a.l(L(key)); a.pc16(0x6100, "getl"); a.w(0x3600); a.pc16(0x6600, "Tdone")
+    a.w(0x4E56, 0xFDE0, 0x48E7, 0x1F38)                               # link a6,#-$220 ; text at -$120, identifier at -$220
+    a.w(0x43EE, 0xFFF4, 0x203C); a.l(L("----")); a.pc16(0x6100, "getl"); a.w(0x3600); a.pc16(0x6600, "Tdone")
+    getname(a, "T"); a.w(0x4A2E, 0xFDE0); a.bs(0x66, "Thn")
+    a.w(0x43EE, 0xFFF0, 0x203C); a.l(L("pane")); a.pc16(0x6100, "getl"); a.w(0x3600); a.pc16(0x6600, "Tdone")
+    a.label("Thn")
     a.w(0x4267, 0x2F2E, 0x0010, 0x2F3C); a.l(L("text")); a.w(0x2F3C); a.l(L("TEXT"))   # AEGetParamPtr(evt, 'text', 'TEXT',
     a.w(0x486E, 0xFFFC, 0x486E, 0xFEE1, 0x4878, 0x00FF, 0x486E, 0xFFF8)              #   &type, buf+1, 255, &size)
     a.w(0x303C, 0x0E11, PACK8, 0x361F); a.pc16(0x6600, "Tdone")
@@ -146,7 +164,7 @@ def build():
     a.w(0x202A, 0x0098); a.pc16(0x6700, "Tdone")
     a.w(0x2640, 0x2013); a.pc16(0x6700, "Tdone")
     a.w(0x2040, 0xB5E8, 0x0010); a.pc16(0x6600, "Tdone")
-    a.w(0x284B, 0x7800, 0x200B); a.pc16(0x6100, "find"); a.w(0x4A80); a.pc16(0x6700, "Tdone")   # a4 = window object
+    lookup(a, "T", "Tdone")
     a.w(0x2640, 0x2053, 0x2050)                                        # a3 = pane ; a0 = its class
     a.w(0x220D, 0x0481, 0x0000, 0x5C6E)                                # d1 = A5-23662 (CControl)
     a.w(0x240D, 0x0482, 0x0000, 0x8E64, 0x7A0B)                        # d2 = A5-36452 (CAbstractText) ; 12 levels
@@ -166,6 +184,45 @@ def build():
     a.w(0x508F)
     a.label("Tok"); a.w(0x7600); a.pc16(0x6000, "Mchg2")
     a.label("Tdone"); a.pc16(0x6000, "Mdone")
+    # ---------------- 'cmnd'  '----' a TCL command number -> gGopher->DoCommand(n), exactly where the menu sends it.
+    # gGopher is the global A5-21066: VA's own Edit-menu Apple Events (CODE 22 +562a..+5782) send Undo/Cut/Copy/Paste
+    # to it the same way. DoCommand's selector is A5-17140, the one slot that VA's application, document, director and
+    # view classes all override. The command does its own Undo and changed-flag bookkeeping. -1708 when there is no
+    # gopher. A command that opens a modal dialog runs it inside this handler: the reply waits until it is closed.
+    a.label("CM")
+    a.w(0x4E56, 0xFFE0, 0x48E7, 0x1F38)
+    a.w(0x43EE, 0xFFF4, 0x203C); a.l(L("----")); a.pc16(0x6100, "getl"); a.w(0x3600); a.pc16(0x6600, "CMd")
+    a.w(0x363C, 0xF954, 0x202D, 0xADB6); a.pc16(0x6700, "CMd")       # d3 = -1708 ; move.l gGopher(a5),d0 ; beq
+    a.w(0x2F2E, 0xFFF4, 0x2F00)                                      # push the command ; push the gopher
+    a.label("CMjsr"); a.w(0x4EB9, 0x0000, 0x0000)  # jsr abs.l: operand = A5-17140 (DoCommand's selector), set by the cave
+    a.w(0x508F, 0x7600)
+    a.label("CMd"); a.pc16(0x6000, "Mdone")
+    # ---------------- 'selc'  '----' a pane's identifier (string, as the inspector shows it, e.g. "Stat9") -> that pane
+    # alone is selected in the front editor; "" deselects all. The editor is gGopher (class A5-31644), whose record list
+    # (+$A8) holds one record per pane: +$14 the pane, +$1C its identifier, +$4C the selection flag. Each record goes
+    # through VA's own Select(Boolean) (JT A5+$293A: sets the flag, redraws the handles, tells the editor). The TCL id
+    # cannot be the key here: Duplicate copies it, the identifier it renumbers. Hidden panes (an undone Duplicate or
+    # Clear keeps its panes, invisible, for Redo; CView +$1C) are skipped. No visible pane of that name: -1728, nothing
+    # changes; no gopher or no record list: -1708.
+    a.label("SL")
+    a.w(0x4E56, 0xFEE0, 0x48E7, 0x1F38)
+    a.w(0x4267, 0x2F2E, 0x0010, 0x2F3C); a.l(L("----")); a.w(0x2F3C); a.l(L("TEXT"))
+    a.w(0x486E, 0xFFFC, 0x486E, 0xFEE1, 0x4878, 0x00FF, 0x486E, 0xFFF8)
+    a.w(0x303C, 0x0E11, PACK8, 0x361F); a.pc16(0x6600, "SLd")
+    a.w(0x202E, 0xFFF8, 0x0C80, 0x0000, 0x00FF, 0x6302, 0x70FF, 0x1D40, 0xFEE0)       # length byte = min(size, 255)
+    a.w(0x363C, 0xF954, 0x202D, 0xADB6); a.pc16(0x6700, "SLd")       # d3 = -1708 ; gGopher
+    a.w(0x2040, 0x2050, 0x2028, 0x00A8); a.pc16(0x6700, "SLd")       # its record list
+    a.w(0x2040, 0x2050, 0x2A28, 0x000C, 0x2868, 0x0016)              # d5 = n ; a4 = items handle
+    a.w(0x7E00, 0x7600, 0x4A2E, 0xFEE0); a.bs(0x67, "SL2")           # d7 = 0 ; d3 = 0 ; "" -> deselect all
+    a.w(0x7C00, 0x43EE, 0xFEE0); a.pc16(0x6100, "byname")            # any window ; d7 = the pane
+    a.w(0x2E00, 0x363C, 0xF940); a.pc16(0x6700, "SLd"); a.w(0x7600)  # none: -1728
+    a.label("SL2"); a.w(0x7800)
+    a.label("SL3"); a.w(0xB885); a.pc16(0x6C00, "SLd")
+    a.w(0x2054, 0x2004, 0xE588, 0x2230, 0x0800); a.bs(0x67, "SL4")
+    a.w(0x2041, 0x2050, 0xBEA8, 0x0014)                              # this record's pane == the match ?
+    a.w(0x57C0, 0x0200, 0x0001, 0x1F00, 0x2F01, 0x4EAD, 0x293A, 0x5C8F)   # Select(record, that)
+    a.label("SL4"); a.w(0x5284); a.bra("SL3")
+    a.label("SLd"); a.pc16(0x6000, "Mdone")
     # ---------------- 'save'  '----' WindowPtr of any window of the document -> the document's virtual DoSave()
     a.label("SV")
     a.w(0x4E56, 0xFFE0, 0x48E7, 0x1F38)
@@ -191,6 +248,23 @@ def build():
     a.w(0x363C, 0xD8F0)                                              # FALSE -> errAEEventFailed
     a.label("SVd")
     a.w(0x3D43, 0x0014, 0x4CDF, 0x1CF8, 0x4E5E, 0x205F, 0x4FEF, 0x000C, 0x4ED0)
+    # ---------------- byname(a1 = identifier Pstring, d6 = WindowPtr or 0) -> d0 = pane handle or 0. VA's identifier
+    # ("Stat9") is the key that holds: the TCL id is copied by Duplicate and renumbered by load order on reopen (both
+    # measured 2026-12-11). Searches the records of the front editor (gGopher, +$A8), visible panes only; d6 checks
+    # the pane is in that window (CView macPort, +$10).
+    a.label("byname")
+    a.w(0x48E7, 0x7F78, 0x2E09, 0x7600, 0x202D, 0xADB6); a.bs(0x67, "bnr")
+    a.w(0x2040, 0x2050, 0x2028, 0x00A8); a.bs(0x67, "bnr")
+    a.w(0x2040, 0x2050, 0x2A28, 0x000C, 0x2868, 0x0016, 0x7800)
+    a.label("bnl"); a.w(0xB885); a.bs(0x6C, "bnr")
+    a.w(0x2054, 0x2004, 0xE588, 0x2230, 0x0800); a.bs(0x67, "bnn")
+    a.w(0x2041, 0x2050, 0x2268, 0x0014, 0x2409, 0x2251, 0x4A29, 0x001C); a.bs(0x67, "bnn")   # a0 record, d2 pane, visible?
+    a.w(0x4A86); a.bs(0x67, "bnc"); a.w(0xBCA9, 0x0010); a.bs(0x66, "bnn")
+    a.label("bnc"); a.w(0x7000, 0x2247, 0x1011, 0x45E8, 0x001C)
+    a.label("bnq"); a.w(0xB509); a.pc16(0x56C8, "bnq"); a.bs(0x66, "bnn")
+    a.w(0x2602); a.bs(0x60, "bnr")
+    a.label("bnn"); a.w(0x5284); a.bra("bnl")
+    a.label("bnr"); a.w(0x2003, 0x4CDF, 0x1EFE, 0x4E75)
     # ---------------- getl(d0 = keyword, a1 = dest) -> d0 = OSErr
     a.label("getl")
     a.w(0x4267, 0x2F2E, 0x0010, 0x2F00, 0x2F3C); a.l(L("long"))
@@ -220,6 +294,7 @@ def build():
 A = build(); H = A.done(); offW, offP, offM, offJ, offS = A.lab["W"], A.lab["P"], A.lab["M"], A.lab["Mjsr"], A.lab["Sjsr"]
 offSV, offSVj, offC = A.lab["SV"], A.lab["SVjsr"], A.lab["Cjsr"]
 offT, offTc, offTt = A.lab["T"], A.lab["Tjc"], A.lab["Tjt"]
+offCM, offCMj, offSL = A.lab["CM"], A.lab["CMjsr"], A.lab["SL"]
 def cave():
     a = Asm()
     a.w(0x2F0A, 0x203C); a.l(len(H)); a.w(0xA11E, 0x2448, 0x200A); a.pc16(0x6700, "skip")
@@ -235,8 +310,10 @@ def cave():
     a.w(0x200D, 0x0480, 0x0000, 0x5C80, 0x2080)       # SetTitle's selector A5-23680
     a.pc16(0x41FA, "H"); a.w(0xD0FC, offTt + 2)
     a.w(0x200D, 0x0480, 0x0000, 0x8EBE, 0x2080)       # SetTextString's selector A5-36542
+    a.pc16(0x41FA, "H"); a.w(0xD0FC, offCMj + 2)
+    a.w(0x200D, 0x0480, 0x0000, 0x42F4, 0x2080)       # DoCommand's selector A5-17140
     a.pc16(0x41FA, "H"); a.w(0x224A, 0x203C); a.l(len(H)); a.w(0xA02E)
-    for cls, eid, off, rc in (("ABrg", "wins", offW, 0), ("ABrg", "pans", offP, 0), ("ABrg", "move", offM, 0), ("ABrg", "size", offM, 1), ("ABrg", "save", offSV, 0), ("ABrg", "text", offT, 0)):
+    for cls, eid, off, rc in (("ABrg", "wins", offW, 0), ("ABrg", "pans", offP, 0), ("ABrg", "move", offM, 0), ("ABrg", "size", offM, 1), ("ABrg", "save", offSV, 0), ("ABrg", "text", offT, 0), ("ABrg", "cmnd", offCM, 0), ("ABrg", "selc", offSL, 0)):
         a.w(0x4267, 0x2F3C); a.l(L(cls)); a.w(0x2F3C); a.l(L(eid))
         a.w(0x486A, off)                 # pea off(a2)
         a.w(0x4878, rc)                  # pea rc.w = refcon (move 0, size 1)
