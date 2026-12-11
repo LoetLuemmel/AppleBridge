@@ -14,7 +14,7 @@ When the daemon answers on the control port (APPLEBRIDGE_CTRL_PORT) and no known
 (APPLEBRIDGE_EXPECT_VOLUMES, default "AppleShare"), then tidy the desktop for screen reading — hide the daemon console
 (MONITOR:0), click the empty desktop (Finder front), Cmd-Option-W (close every Finder window).
 Exit 0 ready, 1 a dialog needs a person, 2 timeout. stdlib only (the host's /usr/bin/python3)."""
-import json, os, socket, subprocess, sys, time
+import fcntl, json, os, socket, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import fb_export, guest_remote
 
@@ -96,6 +96,22 @@ def say(msg):
 
 
 def main(timeout=420):
+    """One shepherd per guest at a time: start_stack, hang_watch and dialog_watch can all start this one, and two of
+    them typing the AppleShare password into one dialog would type it twice (2026-12-11). The second WAITS for the
+    first and then looks for itself (normally: READY at once), so its caller gets a real verdict; 3 = still busy."""
+    lk = open(f"/tmp/applebridge_guest_boot_{PORT}.lock", "w")
+    t0 = time.time(); said = False
+    while True:
+        try: fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB); break
+        except OSError:
+            if not said: print("another guest_boot is shepherding this guest - waiting for it", flush=True); said = True
+            if time.time() - t0 > timeout: lk.close(); return 3
+            time.sleep(1)
+    try: return _main(max(30, timeout - (time.time() - t0)))
+    finally: fcntl.flock(lk, fcntl.LOCK_UN); lk.close()
+
+
+def _main(timeout):
     t0 = time.time(); typed = 0; last = None
     while time.time() - t0 < timeout:
         try: f = frame()
