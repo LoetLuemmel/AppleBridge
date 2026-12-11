@@ -1,0 +1,100 @@
+;  keytask.a - a key player at interrupt level (2026-12-11), the keyboard sibling of ptrtask.a.
+;
+;  A VBL task that plays a script of key steps, one step per run, waiting a step's ticks after it. A step posts
+;  keyDown (3) or keyUp (4) with PPostEvent, stamps evtQModifiers, and sets (keyDown) or clears (keyUp) the bits
+;  of the key and of its modifier keys in the low-memory KeyMap ($0174, byte = code>>3, bit = code&7, as GetKeys
+;  reads it). what 0 only waits. It runs while the front application hangs, because the Vertical Retrace Manager
+;  calls it from the interrupt, not from any application's event loop.
+;
+;     +0   VBLTask   qLink(4) qType(2) vblAddr(4) vblCount(2) vblPhase(2)
+;     +14  N         word  number of steps
+;     +16  Idx       word  next step
+;     +18  Wait      word  ticks left
+;     +20  Steps     N x { ticks, what, keyCode, charCode, modifiers } words
+;     ...  this code
+
+            CASE    ON
+_PPostEvent OPWORD  $A12F
+
+kCount      EQU     10
+kN          EQU     14
+kIdx        EQU     16
+kWait       EQU     18
+kSteps      EQU     20
+
+KeyTask     PROC    EXPORT
+            ENTRY   KeyTaskAddr, KeyTaskSize
+            EXPORT  KeyTaskAddr, KeyTaskSize
+            MOVEM.L D0-D6/A0-A2,-(SP)
+            MOVEA.L A0,A2
+            TST.W   kWait(A2)
+            BEQ.S   @step
+            SUBQ.W  #1,kWait(A2)
+            BRA     @again
+@step       MOVE.W  kIdx(A2),D0
+            CMP.W   kN(A2),D0
+            BGE     @done
+            ADDQ.W  #1,kIdx(A2)
+            MULU    #10,D0
+            LEA     kSteps(A2),A1
+            ADDA.W  D0,A1
+            MOVE.W  (A1)+,kWait(A2)
+            MOVE.W  (A1)+,D3                ; what
+            MOVE.W  (A1)+,D1                ; keyCode
+            MOVE.W  (A1)+,D2                ; charCode
+            MOVE.W  (A1)+,D4                ; modifiers
+            TST.W   D3
+            BEQ     @again
+            MOVE.W  D1,D0
+            BSR     @bit
+            BTST    #8,D4                   ; cmdKey
+            BEQ.S   @n1
+            MOVEQ   #$37,D0
+            BSR     @bit
+@n1         BTST    #11,D4                  ; optionKey
+            BEQ.S   @n2
+            MOVEQ   #$3A,D0
+            BSR     @bit
+@n2         BTST    #9,D4                   ; shiftKey
+            BEQ.S   @n3
+            MOVEQ   #$38,D0
+            BSR     @bit
+@n3         BTST    #12,D4                  ; controlKey
+            BEQ.S   @post
+            MOVEQ   #$3B,D0
+            BSR     @bit
+@post       MOVEQ   #0,D0
+            MOVE.W  D1,D0
+            LSL.W   #8,D0
+            MOVE.B  D2,D0                   ; message = keyCode<<8 | charCode
+            MOVEA.W D3,A0
+            _PPostEvent
+            TST.W   D0
+            BNE.S   @again
+            MOVE.W  D4,20(A0)               ; evtQModifiers
+            BRA.S   @again
+@bit        MOVE.W  D0,D6                   ; D0 = key code; D3 = what
+            LSR.W   #3,D6
+            LEA     $0174,A0
+            ADDA.W  D6,A0
+            ANDI.W  #7,D0
+            CMPI.W  #3,D3
+            BNE.S   @clr
+            BSET    D0,(A0)
+            RTS
+@clr        BCLR    D0,(A0)
+            RTS
+@again      MOVE.W  #1,kCount(A2)
+            BRA.S   @out
+@done       CLR.W   kCount(A2)
+@out        MOVEM.L (SP)+,D0-D6/A0-A2
+            RTS
+KeyTaskEnd
+
+KeyTaskAddr LEA     KeyTask,A0
+            MOVE.L  A0,D0
+            RTS
+KeyTaskSize MOVE.L  #KeyTaskEnd-KeyTask,D0
+            RTS
+            ENDP
+            END
