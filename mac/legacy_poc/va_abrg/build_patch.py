@@ -1,9 +1,10 @@
-"""Visual Architect 1.0 (THINK/Symantec C++ 7, creator BobF) gets three Apple Events it never had (Weg 2, D-036):
+"""Visual Architect 1.0 (THINK/Symantec C++ 7, creator BobF) gets six Apple Events it never had (Weg 2, D-036):
   'ABrg'/'wins'  -> [title, WindowPtr, refCon] per visible window
   'ABrg'/'pans'  -> per TCL window: title, then per view (depth-first): depth, class-A5, id, hEncl, vEncl, width, height
   'ABrg'/'move'  '----' WindowPtr, 'pane' id, 'dh  ', 'dv  ' -> the pane's own virtual Offset(dh, dv, redraw)
   'ABrg'/'size'  same parameters, dh/dv = change of width/height -> the pane's virtual ChangeSize
   'ABrg'/'save'  '----' WindowPtr of any of the document's windows -> the document's virtual DoSave()
+  'ABrg'/'text'  '----' WindowPtr, 'pane' id, 'text' string -> the pane's SetTitle (control) / SetTextString (text)
 Hand-assembled 68k, appended to CODE 22 as a cave; CODE 22 $5442 (inside TCL's AEInstallEventHandler call) jumps to it.
 Usage: build_patch.py VA.bin [-d]  -> patch.json next to this file, for mac_binary_patch / host/rsrc_patch.py.
 Measured 2026-12-11 on mbp2013 (docs/LEGACY_POC.md)."""
@@ -100,7 +101,7 @@ def build():
     # the window's director (VA's view editor) is told it changed, as a mouse edit does: only a changed
     # director's views are written into the document on Save, and Save is enabled at all
     a.label("Mchg"); a.pc16(0x6100, "Rfix")     # VA's editor record follows the pane (see Rfix)
-    a.w(0x2054, 0x2028, 0x000C); a.bs(0x67, "Mdone")
+    a.label("Mchg2"); a.w(0x2054, 0x2028, 0x000C); a.bs(0x67, "Mdone")
     a.w(0x1F3C, 0x0001, 0x2F00)
     a.label("Cjsr"); a.w(0x4EB9, 0x0000, 0x0000)   # jsr abs.l: operand = A5-$5A88 (SetChanged's selector), set by the cave
     a.w(0x5C8F)
@@ -124,6 +125,47 @@ def build():
     a.label("Rsz")
     a.w(0xD168, 0x0040, 0xD168, 0x0048, 0xD568, 0x0042, 0xD568, 0x004A)   # bottoms, rights
     a.label("Rret"); a.w(0x4E75)
+    # ---------------- 'text'  '----' WindowPtr, 'pane' id, 'text' string -> the pane's own setter: a control's
+    # virtual SetTitle (CControl, selector A5-23680), a text pane's SetTextString (CAbstractText, A5-36542), found by
+    # walking the pane's class chain; anything else -1708. VA keeps no copy of the text in its editor record (measured
+    # 2026-12-11: an inspector edit changed only the pane's TERec), so only the director is marked changed afterwards.
+    a.label("T")
+    a.w(0x4E56, 0xFEE0, 0x48E7, 0x1F38)                               # link a6,#-$120 ; Str255 buffer at -$120
+    for loc, key in ((0xFFF4, "----"), (0xFFF0, "pane")):
+        a.w(0x43EE, loc, 0x203C); a.l(L(key)); a.pc16(0x6100, "getl"); a.w(0x3600); a.pc16(0x6600, "Tdone")
+    a.w(0x4267, 0x2F2E, 0x0010, 0x2F3C); a.l(L("text")); a.w(0x2F3C); a.l(L("TEXT"))   # AEGetParamPtr(evt, 'text', 'TEXT',
+    a.w(0x486E, 0xFFFC, 0x486E, 0xFEE1, 0x4878, 0x00FF, 0x486E, 0xFFF8)              #   &type, buf+1, 255, &size)
+    a.w(0x303C, 0x0E11, PACK8, 0x361F); a.pc16(0x6600, "Tdone")
+    a.w(0x202E, 0xFFF8, 0x0C80, 0x0000, 0x00FF, 0x6302, 0x70FF, 0x1D40, 0xFEE0)       # length byte = min(size, 255)
+    a.w(0x363C, 0xF940, 0x2478, 0x09D6)                                # d3 = -1728 ; a2 = WindowList
+    a.label("Tvl"); a.w(0x200A); a.pc16(0x6700, "Tdone")
+    a.w(0xB5EE, 0xFFF4); a.bs(0x67, "Tfound")
+    a.w(0x246A, 0x0090); a.bra("Tvl")
+    a.label("Tfound")
+    a.w(0x302A, 0x006C, 0x0C40, 0x0008); a.pc16(0x6D00, "Tdone")
+    a.w(0x202A, 0x0098); a.pc16(0x6700, "Tdone")
+    a.w(0x2640, 0x2013); a.pc16(0x6700, "Tdone")
+    a.w(0x2040, 0xB5E8, 0x0010); a.pc16(0x6600, "Tdone")
+    a.w(0x284B, 0x7800, 0x200B); a.pc16(0x6100, "find"); a.w(0x4A80); a.pc16(0x6700, "Tdone")   # a4 = window object
+    a.w(0x2640, 0x2053, 0x2050)                                        # a3 = pane ; a0 = its class
+    a.w(0x220D, 0x0481, 0x0000, 0x5C6E)                                # d1 = A5-23662 (CControl)
+    a.w(0x240D, 0x0482, 0x0000, 0x8E64, 0x7A0B)                        # d2 = A5-36452 (CAbstractText) ; 12 levels
+    a.label("Tcl"); a.w(0xB1C1); a.bs(0x67, "Tctl")
+    a.w(0xB1C2); a.bs(0x67, "Ttxt")
+    a.w(0x3010); a.bs(0x6A, "Tpos")                                    # n < 0: the next table's address follows
+    a.w(0x2068, 0x0002); a.bra("Tnx")
+    a.label("Tpos"); a.w(0x48C0, 0x5280, 0xE780, 0x2070, 0x0802)      # parent = 2+(n+1)*8(a0)
+    a.label("Tnx"); a.w(0x2008); a.bs(0x67, "Tno")
+    a.pc16(0x51CD, "Tcl")
+    a.label("Tno"); a.w(0x363C, 0xF954); a.bra("Tdone")               # errAEEventNotHandled
+    a.label("Tctl"); a.w(0x486E, 0xFEE0, 0x2F0B)
+    a.label("Tjc"); a.w(0x4EB9, 0x0000, 0x0000)    # jsr abs.l: operand = A5-23680 (SetTitle's selector), set by the cave
+    a.w(0x508F); a.bra("Tok")
+    a.label("Ttxt"); a.w(0x486E, 0xFEE0, 0x2F0B)
+    a.label("Tjt"); a.w(0x4EB9, 0x0000, 0x0000)    # jsr abs.l: operand = A5-36542 (SetTextString's selector), set by the cave
+    a.w(0x508F)
+    a.label("Tok"); a.w(0x7600); a.pc16(0x6000, "Mchg2")
+    a.label("Tdone"); a.pc16(0x6000, "Mdone")
     # ---------------- 'save'  '----' WindowPtr of any window of the document -> the document's virtual DoSave()
     a.label("SV")
     a.w(0x4E56, 0xFFE0, 0x48E7, 0x1F38)
@@ -177,6 +219,7 @@ def build():
 
 A = build(); H = A.done(); offW, offP, offM, offJ, offS = A.lab["W"], A.lab["P"], A.lab["M"], A.lab["Mjsr"], A.lab["Sjsr"]
 offSV, offSVj, offC = A.lab["SV"], A.lab["SVjsr"], A.lab["Cjsr"]
+offT, offTc, offTt = A.lab["T"], A.lab["Tjc"], A.lab["Tjt"]
 def cave():
     a = Asm()
     a.w(0x2F0A, 0x203C); a.l(len(H)); a.w(0xA11E, 0x2448, 0x200A); a.pc16(0x6700, "skip")
@@ -188,8 +231,12 @@ def cave():
     a.w(0x200D, 0x0480, 0x0000, 0x59E6, 0x2080)       # DoSave's selector A5-$59E6
     a.pc16(0x41FA, "H"); a.w(0xD0FC, offC + 2)
     a.w(0x200D, 0x0480, 0x0000, 0x5A88, 0x2080)       # SetChanged's selector A5-$5A88
+    a.pc16(0x41FA, "H"); a.w(0xD0FC, offTc + 2)
+    a.w(0x200D, 0x0480, 0x0000, 0x5C80, 0x2080)       # SetTitle's selector A5-23680
+    a.pc16(0x41FA, "H"); a.w(0xD0FC, offTt + 2)
+    a.w(0x200D, 0x0480, 0x0000, 0x8EBE, 0x2080)       # SetTextString's selector A5-36542
     a.pc16(0x41FA, "H"); a.w(0x224A, 0x203C); a.l(len(H)); a.w(0xA02E)
-    for cls, eid, off, rc in (("ABrg", "wins", offW, 0), ("ABrg", "pans", offP, 0), ("ABrg", "move", offM, 0), ("ABrg", "size", offM, 1), ("ABrg", "save", offSV, 0)):
+    for cls, eid, off, rc in (("ABrg", "wins", offW, 0), ("ABrg", "pans", offP, 0), ("ABrg", "move", offM, 0), ("ABrg", "size", offM, 1), ("ABrg", "save", offSV, 0), ("ABrg", "text", offT, 0)):
         a.w(0x4267, 0x2F3C); a.l(L(cls)); a.w(0x2F3C); a.l(L(eid))
         a.w(0x486A, off)                 # pea off(a2)
         a.w(0x4878, rc)                  # pea rc.w = refcon (move 0, size 1)
