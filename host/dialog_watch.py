@@ -11,7 +11,8 @@ Every CHECK_S seconds, from the framebuffer (fb_export: no bridge traffic, works
   known dialog (host/refs/*.json, the boot shepherd's matcher)
      appletalk_interrupted -> Return (harmless, transient)          ; screenshot + log
      empty_trash           -> Escape = Cancel (never delete)        ; screenshot + log
-     appleshare_login / ip_conflict -> NO input, spoken alert        ; screenshot + log + notification
+     appleshare_login      -> one check later still up: guest_boot.py logs in (2026-12-11); fails -> spoken alert
+     ip_conflict           -> NO input, spoken alert                ; screenshot + log + notification
      system_error (the bomb)  -> click Restart, guest_boot.py        ; screenshot + log + notification (2026-11-17, see below)
   bridge silent on THREE checks in a row (two fired twice on 2026-10-09 during a daemon reconnect), emulator present and NOT busy (cpu < 50 %)
      -> an unknown modal is likely: screenshot + spoken alert + notification, NO input (a person decides what to click)
@@ -135,6 +136,17 @@ def main():
             answer_bomb(f); alerted = None; silent = 0; time.sleep(CHECK_S); continue
         if d in ("appleshare_login", "ip_conflict"):
             waiting = waiting + 1 if waiting_d == d else 1; waiting_d = d
+            if d == "appleshare_login" and waiting == 2:
+                # Still there one check later: no shepherd took it. start_stack and hang_watch run guest_boot, but
+                # mac_reboot, a restart from inside the guest or a hand-started emulator do not - and the 2013 then
+                # waited at the login until someone typed (2026-12-11, after a mac_reboot). guest_boot logs in, checks
+                # the dialog is gone and stops on a rejected password; it is tried once per waiting episode.
+                log("appleshare_login still waiting - running guest_boot to log in")
+                try: rc = GB.main(120)
+                except Exception as e: rc = None; log(f"guest_boot failed ({type(e).__name__}: {str(e)[:80]})")
+                log(f"guest_boot -> {rc}")
+                if rc == 0:
+                    waiting_d = None; alerted = None; silent = 0; time.sleep(CHECK_S); continue
             if waiting == 2:                                  # still there one check later: guest_boot did not take it
                 notify(f"wartet auf {'die AppleShare-Anmeldung' if d == 'appleshare_login' else 'einen IP-Adresskonflikt-Dialog'} - bitte prüfen.")
             if alerted != d:
