@@ -307,6 +307,18 @@ instruction it replaced. Builder and table of events: `mac/legacy_poc/va_abrg/`.
   Since v9, `move` and `size` call the director's virtual `SetChanged(TRUE)` (A5−$5A88). Measured on mbp2013 with no
   mouse at all: `move` +100/+20, `size` +30/0, `save`, quit, reopen, and `pans` read the button at (129,104),
   149×40. VA's own Save menu item stays disabled, because it follows the document's flag, not the editor's.
+- **GUI against Apple Events (2026-12-11, mbp2013, `va_abrg/bench_gui_vs_ae.py`).** One layout task: the button
+  +40/+20 and 20 px wider, the title text 30 px down, save; then the inverse. Ten runs each, correctness read from
+  `pans` to the pixel. The GUI agent selects a pane with one virtual-mouse click, opens Pane ▸ Pane Info… through
+  the menu, types the values and saves with Cmd-S, checking the front window before it types. Result: GUI 10/10
+  correct, mean 7.6 s per run (7.2–8.4); Apple Events 10/10 correct, mean 0.77 s (0.68–0.87), about ten times
+  faster. Getting the GUI path to that point cost most of the session. Free drags land short: asked +40/+20, got
+  +32/+16. The hit area of the text is its glyphs, not its frame. A double-click 10 ticks after a selecting click
+  opens the inspector instead of dragging. Pane Info's Cmd-I is taken by Style ▸ Italic, so the shortcut italicised
+  the button title. The Apple Events needed none of this.
+- **Defect: `move` on a static text.** For a `CStaticText`, `move` moves the pane that is drawn, but not VA's editor
+  record of it: the inspector and the hit test keep the old place until the next GUI edit of that text. The button
+  is not affected. The benchmark therefore runs the two methods in separate blocks, not interleaved.
 
 What the fixtures do **without** the recorder, measured on `mbp2013` (2026-12-10), sets the baseline the layer has to
 beat. FaultLab keys 1, 2, 3 and 5 each end the program silently: no alert, no error code, and the daemon keeps

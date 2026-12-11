@@ -24,3 +24,9 @@ section "Demonstrator 3".
 `move` and `size` mark the window's view editor as changed, as a mouse edit does, so `save` writes them into the
 file. VA's own Save menu item still stays disabled after them, because that follows the document's flag, not the
 editor's.
+
+Known defect: on a static text, `move` moves the drawn pane but not VA's editor record of it. The inspector and the
+hit test keep the old position until the next GUI edit of that text. Buttons are not affected.
+
+`bench_gui_vs_ae.py` runs one layout task 10× through the GUI and 10× by Apple Event. Result on mbp2013,
+2026-12-11 (`bench_2026-12-11.json`): both 10/10 pixel-exact; GUI 7.6 s per run, Apple Events 0.77 s.
