@@ -327,6 +327,20 @@ instruction it replaced. Builder and table of events: `mac/legacy_poc/va_abrg/`.
   - the inspector selects the text at its new place and shows Top 50;
   - a mouse drag right after moves both panes from there (+0/+32, +32/+16);
   - `save`, quit and reopen give exactly that mixed layout.
+- **Text (v11, 2026-12-11).** `ABrg/text` calls the pane's own setter. Which one depends on the pane's class
+  chain: a control (CControl, A5−23662) gets `SetTitle` (selector A5−23680), a text pane (CAbstractText,
+  A5−36452) gets `SetTextString` (A5−36542). Both selectors were found by declaration order: the 7th new method of
+  CControl, whose neighbour calls `_GetControlTitle`, and the 1st new method of CAbstractText, which hands the
+  string's length and bytes to `SetTextPtr`. VA keeps no copy of the text in its editor record (an inspector edit
+  changed only the pane's TERec), so only the director is marked as changed. Measured on mbp2013:
+  - the button reads "Click me" on screen and the text pane holds "Set by Apple Event" (inspector `hText`);
+  - an unknown pane answers −1728, a pane without text −1708;
+  - `save`, quit and reopen keep both.
+
+  One whole layout task by Apple Event alone took 7 events and 1.10 s: set the text, widen it to 200 and place it
+  at (40,30); retitle the button, size it 100×30 and place it at (40,80); save. Reopening the file shows exactly
+  that layout. A pane that was still selected keeps its old selection frame on screen until VA redraws it; this is
+  display only, as the pane and the record are right.
 
 What the fixtures do **without** the recorder, measured on `mbp2013` (2026-12-10), sets the baseline the layer has to
 beat. FaultLab keys 1, 2, 3 and 5 each end the program silently: no alert, no error code, and the daemon keeps

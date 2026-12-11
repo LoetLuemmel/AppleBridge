@@ -11,6 +11,7 @@ like any other:
 | `ABrg/move` | `'----'` WindowPtr, `pane` id, `'dh  '`, `'dv  '` (all `long`) | none. -1728 if there is no such window or pane |
 | `ABrg/size` | the same; `dh`/`dv` change the width and height | none. -1728 as above |
 | `ABrg/save` | `'----'` WindowPtr of any of the document's windows | none. -1728 not a document window, -43 no file yet (never the Save As dialog), -10000 the save failed |
+| `ABrg/text` | `'----'` WindowPtr, `pane` id (`long`), `text` (string, up to 255 characters) | none. -1728 no such window or pane, -1708 the pane has no text (neither a control nor a text pane) |
 
 ```
 /usr/bin/python3 build_patch.py VA.bin [-d]     # -> patch.json (+ disassembly with -d)
