@@ -1,0 +1,139 @@
+"""Visual Architect 1.0 (THINK/Symantec C++ 7, creator BobF) gets three Apple Events it never had (Weg 2, D-036):
+  'ABrg'/'wins'  -> [title, WindowPtr, refCon] per visible window
+  'ABrg'/'pans'  -> per TCL window: title, then per view (depth-first): depth, class-A5, id, hEncl, vEncl, width, height
+  'ABrg'/'move'  '----' WindowPtr, 'pane' id, 'dh  ', 'dv  ' -> the pane's own virtual Offset(dh, dv, redraw)
+Hand-assembled 68k, appended to CODE 22 as a cave; CODE 22 $5442 (inside TCL's AEInstallEventHandler call) jumps to it.
+Usage: build_patch.py VA.bin [-d]  -> patch.json next to this file, for mac_binary_patch / host/rsrc_patch.py.
+Measured 2026-12-11 on mbp2013 (docs/LEGACY_POC.md)."""
+import json, os, struct, sys
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "host"))
+import macbinary, aete, m68k_disasm as M
+exec(open(os.path.join(HERE, "asm_lib.py")).read())
+
+def emit_title(a, src):                  # title of window a2 into list; src: register holding nothing (uses d7,a4)
+    a.w(0x206A, 0x0086, 0x2008); a.bs(0x67, src)          # movea.l titleHandle(a2),a0 ; move.l a0,d0 ; beq src
+    a.w(0x2E08, 0xA069, 0x1C00, 0x2047, 0xA029, 0x2047, 0x2850)  # save state in d6, HLock  # move.l a0,d7 ; _HLock ; movea.l d7,a0 ; movea.l (a0),a4
+    a.w(0x4267, 0x486E, 0xFFF8, 0x42A7, 0x2F3C); a.l(L("TEXT"))
+    a.w(0x486C, 0x0001, 0x7000, 0x1014, 0x2F00, 0x303C, 0x0A08, PACK8, 0x548F)
+    a.w(0x2047, 0x1006, 0xA06A)          # movea.l d7,a0 ; move.b d6,d0 ; _HSetState
+
+def prologue(a):
+    a.w(0x4E56, 0xFFF8, 0x48E7, 0x1E3C)  # link a6,#-8 ; movem.l d3-d6/a2-a5?,-(a7)  (mask below)
+def build():
+    a = Asm()
+    # ---------------- 'wins'
+    a.label("W")
+    a.w(0x4E56, 0xFFF8, 0x48E7, 0x1F38)  # link ; movem.l d3-d7/a2-a4,-(a7)
+    create_list(a, "Wdone")
+    a.w(0x2478, 0x09D6)
+    a.label("Wloop"); a.w(0x200A); a.bs(0x67, "Wput")
+    a.w(0x4A2A, 0x006E); a.bs(0x67, "Wnext")
+    emit_title(a, "Wnext")
+    a.w(0x200A); a.pc16(0x6100, "putl")
+    a.w(0x202A, 0x0098); a.pc16(0x6100, "putl")
+    a.label("Wnext"); a.w(0x246A, 0x0090); a.bra("Wloop")
+    a.label("Wput"); finish(a, "W")
+    # ---------------- 'pans'
+    a.label("P")
+    a.w(0x4E56, 0xFFF8, 0x48E7, 0x1F38)
+    create_list(a, "Pdone")
+    a.w(0x2478, 0x09D6)
+    a.label("Ploop"); a.w(0x200A); a.bs(0x67, "Pput")
+    a.w(0x4A2A, 0x006E); a.bs(0x67, "Pnext")
+    a.w(0x302A, 0x006C, 0x0C40, 0x0008); a.bs(0x6D, "Pnext")        # windowKind < 8 -> skip
+    a.w(0x202A, 0x0098); a.bs(0x67, "Pnext")                          # refCon
+    a.w(0x2640, 0x2013); a.bs(0x67, "Pnext")                          # movea.l d0,a3 ; move.l (a3),d0 ; beq
+    a.w(0x2040, 0xB5E8, 0x0010); a.bs(0x66, "Pnext")                  # obj->macPort == a2 ?
+    emit_title(a, "Pnext")
+    a.w(0x7800, 0x200B); a.pc16(0x6100, "walk")                       # depth 0, walk(a3)
+    a.label("Pnext"); a.w(0x246A, 0x0090); a.bra("Ploop")
+    a.label("Pput"); finish(a, "P")
+    # ---------------- walk(d0 = view handle, d4 = depth)
+    a.label("walk")
+    a.w(0x48E7, 0x0718, 0x2640)          # movem.l d5-d7/a3-a4,-(a7) ; movea.l d0,a3
+    a.w(0x0C84, 0x0000, 0x000C); a.pc16(0x6E00, "wret")                   # depth > 12 -> stop
+    a.w(0x2004); a.pc16(0x6100, "putl")                               # depth
+    a.w(0x2053, 0x2010, 0x908D); a.pc16(0x6100, "putl")               # class - A5
+    for off in (0x20, 0x2C, 0x30):
+        a.w(0x2053, 0x2028, off); a.pc16(0x6100, "putl")              # id, hEncl, vEncl
+    for off in (0x28, 0x2A):
+        a.w(0x2053, 0x3028, off, 0x48C0); a.pc16(0x6100, "putl")      # width, height
+    a.w(0x2053, 0x2028, 0x0018); a.pc16(0x6700, "wret")                   # subviews list
+    a.w(0x2840, 0x2014); a.pc16(0x6700, "wret")
+    a.w(0x2040, 0x2A28, 0x000C, 0x7C00)  # n ; i = 0
+    a.label("cl"); a.w(0xBC85); a.pc16(0x6C00, "wret")
+    a.w(0x2054, 0x2068, 0x0016, 0x2050, 0x2006, 0xE588, 0x2030, 0x0800); a.bs(0x67, "cnext")
+    a.w(0x5284); a.pc16(0x6100, "walk"); a.w(0x5384)
+    a.label("cnext"); a.w(0x5286); a.bra("cl")
+    a.label("wret"); a.w(0x4CDF, 0x18E0, 0x4E75)
+    # ---------------- 'move'  '----' WindowPtr, 'pane' id, 'dh  ', 'dv  '  -> CPane::Offset(pane, dh, dv, true)
+    a.label("M")
+    a.w(0x4E56, 0xFFE0, 0x48E7, 0x1F38)
+    for loc, key in ((0xFFF4, "----"), (0xFFF0, "pane"), (0xFFEC, "dh  "), (0xFFE8, "dv  ")):
+        a.w(0x43EE, loc, 0x203C); a.l(L(key)); a.pc16(0x6100, "getl"); a.w(0x3600); a.pc16(0x6600, "Mdone")
+    a.w(0x363C, 0xF940)                  # d3 = errAENoSuchObject (-1728) until found
+    a.w(0x2478, 0x09D6)
+    a.label("Mvl"); a.w(0x200A); a.pc16(0x6700, "Mdone")
+    a.w(0xB5EE, 0xFFF4); a.bs(0x67, "Mfound")
+    a.w(0x246A, 0x0090); a.bra("Mvl")
+    a.label("Mfound")
+    a.w(0x302A, 0x006C, 0x0C40, 0x0008); a.pc16(0x6D00, "Mdone")
+    a.w(0x202A, 0x0098); a.pc16(0x6700, "Mdone")
+    a.w(0x2640, 0x2013); a.pc16(0x6700, "Mdone")
+    a.w(0x2040, 0xB5E8, 0x0010); a.pc16(0x6600, "Mdone")
+    a.w(0x7800, 0x200B); a.pc16(0x6100, "find"); a.w(0x4A80); a.pc16(0x6700, "Mdone")
+    a.w(0x2640, 0x1F3C, 0x0001, 0x2F2E, 0xFFE8, 0x2F2E, 0xFFEC, 0x2F0B)   # push redraw, dv, dh, this
+    a.label("Mjsr"); a.w(0x4EB9, 0x0000, 0x0000)   # jsr abs.l: operand = A5-$4CE4 (Offset's selector), set by the cave
+    a.w(0x4FEF, 0x000E, 0x7600)                          # jsr Offset via JT ; pop 14 ; noErr
+    a.label("Mdone")
+    a.w(0x3D43, 0x0014, 0x4CDF, 0x1CF8, 0x4E5E, 0x205F, 0x4FEF, 0x000C, 0x4ED0)
+    # ---------------- getl(d0 = keyword, a1 = dest) -> d0 = OSErr
+    a.label("getl")
+    a.w(0x4267, 0x2F2E, 0x0010, 0x2F00, 0x2F3C); a.l(L("long"))
+    a.w(0x486E, 0xFFFC, 0x2F09, 0x4878, 0x0004, 0x486E, 0xFFF8, 0x303C, 0x0E11, PACK8, 0x301F, 0x4E75)
+    # ---------------- find(d0 = view handle, d4 = depth; id at -16(a6)) -> d0 = pane handle or 0
+    a.label("find")
+    a.w(0x48E7, 0x0718, 0x2640, 0x0C84, 0x0000, 0x000C); a.pc16(0x6E00, "fzero")
+    a.w(0x2053, 0x2028, 0x0020, 0xB0AE, 0xFFF0); a.bs(0x66, "fkids")
+    a.w(0x4A84); a.bs(0x67, "fkids")
+    a.w(0x200B); a.bra("fret")
+    a.label("fkids")
+    a.w(0x2053, 0x2028, 0x0018); a.pc16(0x6700, "fzero")
+    a.w(0x2840, 0x2014); a.pc16(0x6700, "fzero")
+    a.w(0x2040, 0x2A28, 0x000C, 0x7C00)
+    a.label("fl"); a.w(0xBC85); a.pc16(0x6C00, "fzero")
+    a.w(0x2054, 0x2068, 0x0016, 0x2050, 0x2006, 0xE588, 0x2030, 0x0800); a.bs(0x67, "fnext")
+    a.w(0x5284); a.pc16(0x6100, "find"); a.w(0x5384, 0x4A80); a.pc16(0x6600, "fret")
+    a.label("fnext"); a.w(0x5286); a.bra("fl")
+    a.label("fzero"); a.w(0x7000)
+    a.label("fret"); a.w(0x4CDF, 0x18E0, 0x4E75)
+    # ---------------- putl
+    a.label("putl")
+    a.w(0x2F00, 0x204F, 0x4267, 0x486E, 0xFFF8, 0x42A7, 0x2F3C); a.l(L("long"))
+    a.w(0x2F08, 0x4878, 0x0004, 0x303C, 0x0A08, PACK8, 0x548F, 0x588F, 0x4E75)
+    return a
+
+A = build(); H = A.done(); offW, offP, offM, offJ = A.lab["W"], A.lab["P"], A.lab["M"], A.lab["Mjsr"]
+def cave():
+    a = Asm()
+    a.w(0x2F0A, 0x203C); a.l(len(H)); a.w(0xA11E, 0x2448, 0x200A); a.bs(0x67, "skip")
+    a.pc16(0x41FA, "H"); a.w(0xD0FC, offJ + 2)        # lea H(pc),a0 ; adda.w #operand,a0
+    a.w(0x200D, 0x0480, 0x0000, 0x4CE4, 0x2080)       # move.l a5,d0 ; subi.l #$4CE4,d0 ; move.l d0,(a0)
+    a.pc16(0x41FA, "H"); a.w(0x224A, 0x203C); a.l(len(H)); a.w(0xA02E)
+    for cls, eid, off in (("ABrg", "wins", offW), ("ABrg", "pans", offP), ("ABrg", "move", offM)):
+        a.w(0x4267, 0x2F3C); a.l(L(cls)); a.w(0x2F3C); a.l(L(eid))
+        a.w(0x486A, off)                 # pea off(a2)
+        a.w(0x42A7, 0x4227, 0x303C, 0x091F, PACK8, 0x548F)
+    a.label("skip"); a.w(0x245F, 0x2F17, 0x2F7C); a.l(L("****")); a.w(0x0004, 0x4E75)
+    a.label("H"); return a.done()
+C = cave(); blob = C + H
+rsrc = macbinary.decode(open(sys.argv[1], "rb").read())["rsrc"]
+seg = dict(aete.extract(rsrc, b"CODE"))[22]; cave_at = len(seg) - 4; assert cave_at % 2 == 0
+disp = cave_at - (0x5442 + 2)
+edits = [{"code": 22, "append": blob.hex()},
+         {"code": 22, "offset": "0x5442", "old": "2f3c 2a2a 2a2a", "new": "4eba %04x 4e71" % disp}]
+json.dump(edits, open(os.path.join(HERE, "patch.json"), "w"))
+print("cave $%x: %d bytes, handlers %d (wins +%d, pans +%d, move +%d)" % (cave_at, len(blob), len(H), offW, offP, offM))
+if "-d" in sys.argv:
+    for x in M.Disasm(blob, cave_at).range(cave_at, cave_at + len(blob)): print("%6x  %s" % (x.addr, x.text))
