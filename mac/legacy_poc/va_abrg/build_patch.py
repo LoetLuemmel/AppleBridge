@@ -2,6 +2,7 @@
   'ABrg'/'wins'  -> [title, WindowPtr, refCon] per visible window
   'ABrg'/'pans'  -> per TCL window: title, then per view (depth-first): depth, class-A5, id, hEncl, vEncl, width, height
   'ABrg'/'move'  '----' WindowPtr, 'pane' id, 'dh  ', 'dv  ' -> the pane's own virtual Offset(dh, dv, redraw)
+  'ABrg'/'size'  same parameters, dh/dv = change of width/height -> the pane's virtual ChangeSize
 Hand-assembled 68k, appended to CODE 22 as a cave; CODE 22 $5442 (inside TCL's AEInstallEventHandler call) jumps to it.
 Usage: build_patch.py VA.bin [-d]  -> patch.json next to this file, for mac_binary_patch / host/rsrc_patch.py.
 Measured 2026-12-11 on mbp2013 (docs/LEGACY_POC.md)."""
@@ -83,9 +84,17 @@ def build():
     a.w(0x2640, 0x2013); a.pc16(0x6700, "Mdone")
     a.w(0x2040, 0xB5E8, 0x0010); a.pc16(0x6600, "Mdone")
     a.w(0x7800, 0x200B); a.pc16(0x6100, "find"); a.w(0x4A80); a.pc16(0x6700, "Mdone")
-    a.w(0x2640, 0x1F3C, 0x0001, 0x2F2E, 0xFFE8, 0x2F2E, 0xFFEC, 0x2F0B)   # push redraw, dv, dh, this
+    a.w(0x2640, 0x4AAE, 0x0008); a.pc16(0x6600, "Ssz")   # movea.l d0,a3 ; refcon 1 = 'size'
+    a.w(0x1F3C, 0x0001, 0x2F2E, 0xFFE8, 0x2F2E, 0xFFEC, 0x2F0B)   # push redraw, dv, dh, this
     a.label("Mjsr"); a.w(0x4EB9, 0x0000, 0x0000)   # jsr abs.l: operand = A5-$4CE4 (Offset's selector), set by the cave
     a.w(0x4FEF, 0x000E, 0x7600)                          # jsr Offset via JT ; pop 14 ; noErr
+    a.bra("Mdone")
+    # 'size': same parameters, dh/dv = change of width/height -> ChangeSize(pane, &{0,0,dv,dh}, true)
+    a.label("Ssz")
+    a.w(0x42AE, 0xFFE0, 0x3D6E, 0xFFEA, 0xFFE4, 0x3D6E, 0xFFEE, 0xFFE6)   # rect at -$20: top,left 0; bottom dv; right dh
+    a.w(0x1F3C, 0x0001, 0x486E, 0xFFE0, 0x2F0B)                        # push redraw, &rect, this
+    a.label("Sjsr"); a.w(0x4EB9, 0x0000, 0x0000)   # jsr abs.l: operand = A5-$4CE2 (ChangeSize's selector), set by the cave
+    a.w(0x4FEF, 0x000A, 0x7600)
     a.label("Mdone")
     a.w(0x3D43, 0x0014, 0x4CDF, 0x1CF8, 0x4E5E, 0x205F, 0x4FEF, 0x000C, 0x4ED0)
     # ---------------- getl(d0 = keyword, a1 = dest) -> d0 = OSErr
@@ -114,17 +123,20 @@ def build():
     a.w(0x2F08, 0x4878, 0x0004, 0x303C, 0x0A08, PACK8, 0x548F, 0x588F, 0x4E75)
     return a
 
-A = build(); H = A.done(); offW, offP, offM, offJ = A.lab["W"], A.lab["P"], A.lab["M"], A.lab["Mjsr"]
+A = build(); H = A.done(); offW, offP, offM, offJ, offS = A.lab["W"], A.lab["P"], A.lab["M"], A.lab["Mjsr"], A.lab["Sjsr"]
 def cave():
     a = Asm()
-    a.w(0x2F0A, 0x203C); a.l(len(H)); a.w(0xA11E, 0x2448, 0x200A); a.bs(0x67, "skip")
+    a.w(0x2F0A, 0x203C); a.l(len(H)); a.w(0xA11E, 0x2448, 0x200A); a.pc16(0x6700, "skip")
     a.pc16(0x41FA, "H"); a.w(0xD0FC, offJ + 2)        # lea H(pc),a0 ; adda.w #operand,a0
     a.w(0x200D, 0x0480, 0x0000, 0x4CE4, 0x2080)       # move.l a5,d0 ; subi.l #$4CE4,d0 ; move.l d0,(a0)
+    a.pc16(0x41FA, "H"); a.w(0xD0FC, offS + 2)
+    a.w(0x200D, 0x0480, 0x0000, 0x4CE2, 0x2080)       # ChangeSize's selector A5-$4CE2
     a.pc16(0x41FA, "H"); a.w(0x224A, 0x203C); a.l(len(H)); a.w(0xA02E)
-    for cls, eid, off in (("ABrg", "wins", offW), ("ABrg", "pans", offP), ("ABrg", "move", offM)):
+    for cls, eid, off, rc in (("ABrg", "wins", offW, 0), ("ABrg", "pans", offP, 0), ("ABrg", "move", offM, 0), ("ABrg", "size", offM, 1)):
         a.w(0x4267, 0x2F3C); a.l(L(cls)); a.w(0x2F3C); a.l(L(eid))
         a.w(0x486A, off)                 # pea off(a2)
-        a.w(0x42A7, 0x4227, 0x303C, 0x091F, PACK8, 0x548F)
+        a.w(0x4878, rc)                  # pea rc.w = refcon (move 0, size 1)
+        a.w(0x4227, 0x303C, 0x091F, PACK8, 0x548F)
     a.label("skip"); a.w(0x245F, 0x2F17, 0x2F7C); a.l(L("****")); a.w(0x0004, 0x4E75)
     a.label("H"); return a.done()
 C = cave(); blob = C + H

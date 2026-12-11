@@ -292,6 +292,13 @@ instruction it replaced. Builder and table of events: `mac/legacy_poc/va_abrg/`.
   writes A5−$4CE4 into the operand of a real `jsr abs.l` when the handlers are installed.
 - **Result (v6).** `move(pane 1, +60, +30)` redraws the button at (89,114) and `pans` reads the same position.
   Moving back by (−60, −30) restores it. An unknown pane answers -1728, and VA runs on.
+- **Resizing (v7, same day).** `ABrg/size` is the same handler entered with refcon 1. It calls the pane's virtual
+  `ChangeSize(&{0, 0, dv, dh}, TRUE)`; the selector is A5−$4CE2, found by walking the button's method-table chain
+  (count, then (code, selector) pairs, then the superclass) to the entry whose code is `CPane::ChangeSize` (JT
+  A5+$426A). `size(pane 1, +40, +20)` redrew the button at 159×60 with its title re-centred, and `pans` read 159×60.
+- **Saving.** VA writes the *live* panes: after an AE move plus one mouse edit and Cmd-S, the reopened copy showed the
+  button where the event had put it. The events do not mark the document as changed, though. "Save" stays disabled
+  until an ordinary edit is made.
 
 What the fixtures do **without** the recorder, measured on `mbp2013` (2026-12-10), sets the baseline the layer has to
 beat. FaultLab keys 1, 2, 3 and 5 each end the program silently: no alert, no error code, and the daemon keeps
