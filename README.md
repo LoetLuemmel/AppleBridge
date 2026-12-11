@@ -14,7 +14,7 @@ That makes it two things at once:
 - **A low-level remote-control plane for classic Mac OS.** No AI required: the bridge is a
   host server and a guest daemon speaking a plain TCP (or serial) protocol, and anything — a
   script, a CI job, `nc` on a command line — can control, monitor and manage System 7 with it.
-- **A full AI development environment.** 51 MCP tools expose the whole surface to Claude Code
+- **A full AI development environment.** 51 MCP (edit: additional MCP-Tools are generated dynamically by now) tools expose the whole surface to Claude Code
   out of the box, but you can throw whatever model you want at the problem — frontier models
   already know MPW, THINK C and Inside Macintosh — so software can be written, compiled,
   linked, run and debugged on the Mac in natural language.
