@@ -356,6 +356,25 @@ instruction it replaced. Builder and table of events: `mac/legacy_poc/va_abrg/`.
   - quit needs no dialog, and the reopened file has exactly that layout;
   - an unknown name answers −1728, and the old `pane` id still works.
 
+- **New panes, a pane list and code generation (v15–v18, 2026-12-11).** `ABrg/crea` stands in for the tool palette:
+  it writes the tool number into the editor's tool word (+$A4) and calls the editor's virtual `DoClick`
+  (A5−18184) with a synthetic click at (h, v), so VA builds the pane its own way. It answers the new record's
+  identifier. Tools 2–20 each made their pane in 0.1–0.3 s. The polygon (tool 21) is refused: its drawing loop polls
+  `OSEventAvail` without yielding while VA is in front, which starved the bridge. A double-click did not end it,
+  and neither did a click on the start point; the guest had to be restarted. `ABrg/nams` lists the front editor's
+  visible panes by identifier, with class, geometry, selection and text, read through each pane's own `GetTitle`
+  (A5−23678) or `GetTextHandle` (A5−36536). A client therefore no longer needs RAM access to address panes by name:
+  one event, 0.12 s. `selc` gained `'add '`, so Align and its relatives (360–369) can act on several panes. Measured
+  on mbp2013:
+  - Align Right moved Stat11 to Stat9's right edge, and Undo put it back.
+  - A text field made with `crea` 3 (Edit13) and Generate All (`cmnd` 303) produced `CDialogText *fMain_Edit13` and
+    `kMain_Edit13` in the generated sources.
+  - Removing it again (`selc` + Clear), restoring the title, `save` and 303 regenerated all seven files in about
+    5 s. The bridge stayed up, and one yielding alert (the TPM project check) was clicked with `mac_pointer`.
+
+  Two alerts do not yield and drop the bridge: the polygon loop, and "Project must be saved", which shows when 303
+  runs on an unsaved document. The second is avoided by sending `save` first.
+
 What the fixtures do **without** the recorder, measured on `mbp2013` (2026-12-10), sets the baseline the layer has to
 beat. FaultLab keys 1, 2, 3 and 5 each end the program silently: no alert, no error code, and the daemon keeps
 answering, so the agent learns only that a window has gone. LostSqrt kills the emulator process itself: Basilisk II

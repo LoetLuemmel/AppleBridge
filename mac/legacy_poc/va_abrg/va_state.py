@@ -1,6 +1,7 @@
 """Visual Architect's view editor as VA itself sees it: one record per pane (docs/LEGACY_POC.md, 2026-12-11).
 
-The front editor is gGopher (A5-21066, class A5-31644). Its record list (+$A8, a TCL CList: +$C count, +$16 items)
+The view editor is the view of class A5-31644 in the window's tree (usually also gGopher, A5-21066, but not while
+an inline text editor or a dialog has the focus). Its record list (+$A8, a TCL CList: +$C count, +$16 items)
 holds a record per pane: +$14 the pane's handle, +$18 a long, +$1C the identifier (Pstring, "Stat9"), +$3C/+$44 two
 rects, +$4C the selection flag. The pane: +$1C visible (an undone Duplicate/Clear hides its panes for Redo),
 +$28/+$2A width/height, +$2C/+$30 hEncl/vEncl, +$70 a control's ControlHandle, +$AC a text's TEHandle.
@@ -20,19 +21,36 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "host"))
 from guest_mem import GuestMem  # noqa: E402
 
 G_GOPHER = -21066
+EDITOR = -31644
 CWINDOW = -17694
 CCONTROL, CABSTRACTTEXT = -23662, -36452
 
 
 class VAState:
-    def __init__(self, mem, a5):
-        self.mem, self.a5 = mem, a5
+    def __init__(self, mem, a5, window=None):
+        self.mem, self.a5, self.window = mem, a5, window
 
     @classmethod
     def connect(cls, window, guest=None, port=None):
         mem = GuestMem.connect(guest=guest, port=port)
         obj = mem.deref(mem.l(window + 0x98))            # a TCL window's refCon is its object
-        return cls(mem, mem.l(obj) - CWINDOW)
+        return cls(mem, mem.l(obj) - CWINDOW, window)
+
+    def editor(self):
+        """the view editor's handle: from the window's view tree, else gGopher if it is one"""
+        m = self.mem
+        if self.window:
+            from tcl_objects import walk_views
+            for v in walk_views(m, self.a5, m.l(self.window + 0x98)):
+                if v["class"] == EDITOR:
+                    return v["handle"]
+        g = m.l(self.a5 + G_GOPHER)
+        return g if g and m.l(m.deref(g)) == self.a5 + EDITOR else 0
+
+    def gopher_class(self):
+        self.mem.fresh()
+        g = self.mem.l(self.a5 + G_GOPHER)
+        return self.mem.l(self.mem.deref(g)) - self.a5 if g else None
 
     def _is(self, cls_ptr, wanted, levels=14):
         m = self.mem
@@ -60,7 +78,7 @@ class VAState:
     def panes(self):
         m = self.mem
         m.fresh()
-        g = m.l(self.a5 + G_GOPHER)
+        g = self.editor()
         if not g:
             return []
         lst = m.l(m.deref(g) + 0xA8)

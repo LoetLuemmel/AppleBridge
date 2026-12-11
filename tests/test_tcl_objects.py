@@ -163,6 +163,7 @@ def test_va_state():
     f.L(0x35000 + 0x70, 0x30070); f.L(0x30070, 0x37000); f.ram[0x37028] = 2; f.ram[0x37029:0x3702B] = b"OK"
     f.L(0x36000 + 0xAC, 0x30080); f.L(0x30080, 0x38000); f.put(0x38000 + 0x3C, "h", 5); f.L(0x38000 + 0x3E, 0x30090)
     f.L(0x30090, 0x39000); f.ram[0x39000:0x39005] = b"Hello"
+    f.L(gop, A5 + va_state.EDITOR)                    # gGopher is the editor (no window given)
     st = va_state.VAState(GuestMem(f.reader), A5)
     ps = st.panes()
     assert [(p["name"], p["id"], p["h"], p["v"], p["selected"], p["text"]) for p in ps] == [
