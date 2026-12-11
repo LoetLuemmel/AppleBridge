@@ -99,12 +99,31 @@ def build():
     a.w(0x4FEF, 0x000A, 0x7600)
     # the window's director (VA's view editor) is told it changed, as a mouse edit does: only a changed
     # director's views are written into the document on Save, and Save is enabled at all
-    a.label("Mchg"); a.w(0x2054, 0x2028, 0x000C); a.bs(0x67, "Mdone")
+    a.label("Mchg"); a.pc16(0x6100, "Rfix")     # VA's editor record follows the pane (see Rfix)
+    a.w(0x2054, 0x2028, 0x000C); a.bs(0x67, "Mdone")
     a.w(0x1F3C, 0x0001, 0x2F00)
     a.label("Cjsr"); a.w(0x4EB9, 0x0000, 0x0000)   # jsr abs.l: operand = A5-$5A88 (SetChanged's selector), set by the cave
     a.w(0x5C8F)
     a.label("Mdone")
     a.w(0x3D43, 0x0014, 0x4CDF, 0x1CF8, 0x4E5E, 0x205F, 0x4FEF, 0x000C, 0x4ED0)
+    # ---------------- Rfix(a3 = pane handle; dh -$14(a6), dv -$18(a6), refcon 8(a6)): VA's editor keeps its own
+    # record of every pane it edits (class A5-31844): a list at the enclosure's +$A8, each record pointing back to its
+    # pane at +$14 and holding two rects at +$3C and +$44. The editor's hit test and inspector read the record, and a
+    # mouse drag computes the pane's new place FROM it, so a pane moved behind its back is grabbed at the old place and
+    # put back (measured 2026-12-11). move shifts both rects by dv/dh; size moves their bottom/right.
+    a.label("Rfix")
+    a.w(0x2053, 0x2028, 0x0014); a.bs(0x67, "Rret")                   # pane obj ; enclosure handle
+    a.w(0x2040, 0x2050, 0x2028, 0x00A8); a.bs(0x67, "Rret")           # enclosure obj ; record list handle
+    a.w(0x2040, 0x2050, 0x2228, 0x000C, 0x2268, 0x0016, 0x2251)       # list obj ; d1 = n ; a1 = items
+    a.label("Rl"); a.w(0x5381); a.bs(0x6B, "Rret")                    # subq.l #1,d1 ; bmi
+    a.w(0x2019); a.bs(0x67, "Rl")                                     # move.l (a1)+,d0 ; beq
+    a.w(0x2040, 0x2050, 0xB7E8, 0x0014); a.bs(0x66, "Rl")             # record obj ; its pane == a3 ?
+    a.w(0x302E, 0xFFEA, 0x342E, 0xFFEE)                               # d0.w = dv ; d2.w = dh
+    a.w(0x4AAE, 0x0008); a.bs(0x66, "Rsz")
+    a.w(0xD168, 0x003C, 0xD168, 0x0044, 0xD568, 0x003E, 0xD568, 0x0046)   # tops, lefts
+    a.label("Rsz")
+    a.w(0xD168, 0x0040, 0xD168, 0x0048, 0xD568, 0x0042, 0xD568, 0x004A)   # bottoms, rights
+    a.label("Rret"); a.w(0x4E75)
     # ---------------- 'save'  '----' WindowPtr of any window of the document -> the document's virtual DoSave()
     a.label("SV")
     a.w(0x4E56, 0xFFE0, 0x48E7, 0x1F38)

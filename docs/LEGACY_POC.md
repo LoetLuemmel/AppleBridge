@@ -316,9 +316,17 @@ instruction it replaced. Builder and table of events: `mac/legacy_poc/va_abrg/`.
   +32/+16. The hit area of the text is its glyphs, not its frame. A double-click 10 ticks after a selecting click
   opens the inspector instead of dragging. Pane Info's Cmd-I is taken by Style ▸ Italic, so the shortcut italicised
   the button title. The Apple Events needed none of this.
-- **Defect: `move` on a static text.** For a `CStaticText`, `move` moves the pane that is drawn, but not VA's editor
-  record of it: the inspector and the hit test keep the old place until the next GUI edit of that text. The button
-  is not affected. The benchmark therefore runs the two methods in separate blocks, not interleaved.
+- **VA's editor record (v10, 2026-12-11).** The benchmark found that after an AE `move` the text was still selected,
+  and shown in the inspector, at its old place. VA's view editor keeps its own record of every pane (class
+  A5−31844, a list at the enclosure's `+$A8`; each record points back to its pane at `+$14` and holds two rects at
+  `+$3C` and `+$44`). The hit test and the inspector read the record, and a mouse drag computes the pane's new
+  place from it and then sets the pane. So the button was stale too: it only looked right, because a control
+  answers its own clicks. A later drag put it back at its old place plus the drag. Since v10, `move` and `size`
+  adjust the record as well. Measured on mbp2013:
+  - after `move` text +30, `move` button +40/+20 and `size` button +20, each record equals its pane;
+  - the inspector selects the text at its new place and shows Top 50;
+  - a mouse drag right after moves both panes from there (+0/+32, +32/+16);
+  - `save`, quit and reopen give exactly that mixed layout.
 
 What the fixtures do **without** the recorder, measured on `mbp2013` (2026-12-10), sets the baseline the layer has to
 beat. FaultLab keys 1, 2, 3 and 5 each end the program silently: no alert, no error code, and the daemon keeps
