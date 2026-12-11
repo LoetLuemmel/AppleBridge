@@ -273,6 +273,26 @@ symptom, found the fault from the binary alone, patched a copy and showed √2 �
 ($40004000). The two runs fixed the stack in two different, correct ways: [run 1](evidence/p6_lostsqrt_run1.md),
 [run 2](evidence/p6_lostsqrt_run2.md). Both patches are in the manifest.
 
+**Demonstrator 3, measured 2026-12-11 on mbp2013: new Apple Events in a program without source.** Visual Architect
+(VA, creator `BobF`) is the tool the training runs drive by mouse. It has no `aete`; Get AETE answers -192, and every
+object-model probe answers -1708. Its one `AEInstallEventHandler` call (a wildcard `'****'/'****'`, CODE 22 $5442) is
+the hook. Six bytes there become `jsr cave(pc); nop`. The cave, appended to CODE 22, copies its handlers into a
+`NewPtr` block (segments may unload), installs `'ABrg'/'wins'`, `'pans'` and `'move'`, and then performs the
+instruction it replaced. Builder and table of events: `mac/legacy_poc/va_abrg/`.
+
+- **Reading.** TCL 2.0 objects are handles, and a window's refCon is its window object. `pans` walks the view tree
+  with the field offsets from the TCL source (`itsSubviews` +$18, pane id +$20, size +$28, enclosure position +$2C).
+  It returned SayHello's Main window exactly: the button, id 1, at (29,84), size 119×40.
+- **Writing.** `move` must not do the moving itself. It calls the pane's own `Offset(dh, dv, TRUE)`. A *direct*
+  call (v4, the jump-table entry of `CPane::Offset`) moved the TCL record, but a `CButton` overrides `Offset` to move
+  its Control Manager control too, so the screen showed only a blank.
+- **The dispatcher trap.** Symantec C++ calls a virtual method with `jsr abs.l`, and its dispatcher reads the
+  *selector* from the four bytes before the return address. v5 used `jsr d16(a5)`, so the dispatcher saw `4EAD B31C`
+  as the selector, never found it, and hung the guest at 100 % CPU (hang_watch restarted it after 5 minutes). v6
+  writes A5−$4CE4 into the operand of a real `jsr abs.l` when the handlers are installed.
+- **Result (v6).** `move(pane 1, +60, +30)` redraws the button at (89,114) and `pans` reads the same position.
+  Moving back by (−60, −30) restores it. An unknown pane answers -1728, and VA runs on.
+
 What the fixtures do **without** the recorder, measured on `mbp2013` (2026-12-10), sets the baseline the layer has to
 beat. FaultLab keys 1, 2, 3 and 5 each end the program silently: no alert, no error code, and the daemon keeps
 answering, so the agent learns only that a window has gone. LostSqrt kills the emulator process itself: Basilisk II
