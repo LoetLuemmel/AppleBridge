@@ -16,6 +16,28 @@
 VOL=ABFB; MNT=/Volumes/$VOL; DUMP=$MNT/basilisk_fb.bin; SECTORS=16384   # 16384 x 512 B = 8 MB, any screen mode fits
 LABEL=de.390er.applebridge-fbramdisk; PLIST=$HOME/Library/LaunchAgents/$LABEL.plist
 SELF=${0:A}
+GUI=gui/$(id -u)
+
+# The variable must live in the GUI (Aqua) launchd domain: that is where `open`, the Finder and hang_watch's relaunch
+# start the emulator. Run over SSH, plain `launchctl setenv` lands in the SSH session's "Background" domain instead,
+# and the emulator never sees it (measured 2026-12-11 on mbp2013: restarted with `open`, it kept dumping to /tmp).
+# Outside Aqua the call is therefore made from a one-shot job bootstrapped into the GUI domain.
+gui_launchctl() {   # gui_launchctl setenv|unsetenv NAME [VALUE]
+  if [ "$(launchctl managername)" = Aqua ]; then launchctl "$@"; return; fi
+  local lbl=de.390er.applebridge-fbramdisk-env p=$(mktemp -t abfbenv).plist a
+  { print '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
+    print "<key>Label</key><string>$lbl</string><key>RunAtLoad</key><true/>"
+    print -n '<key>ProgramArguments</key><array><string>/bin/launchctl</string>'
+    for a in "$@"; do print -n "<string>$a</string>"; done
+    print '</array></dict></plist>'; } > $p
+  launchctl bootout $GUI/$lbl 2>/dev/null
+  launchctl bootstrap $GUI $p || { rm -f $p; echo "fb_ramdisk: cannot reach $GUI (nobody logged in?)" >&2; return 1; }
+  sleep 1; launchctl bootout $GUI/$lbl 2>/dev/null; rm -f $p
+}
+
+gui_getenv() {      # the value the GUI domain hands out
+  launchctl print $GUI 2>/dev/null | sed -n "/^\tenvironment = {/,/}/s/^.*BASILISK_FB_DUMP => //p"
+}
 
 ensure() {
   if ! mount | grep -q " on $MNT "; then
@@ -25,8 +47,8 @@ ensure() {
     diskutil mount -mountOptions nobrowse $dev >/dev/null || { hdiutil detach $dev >/dev/null; echo "fb_ramdisk: mount failed" >&2; return 1; }
   fi
   [ -w $MNT ] || { echo "fb_ramdisk: $MNT not writable" >&2; return 1; }
-  launchctl setenv BASILISK_FB_DUMP $DUMP
-  echo "fb_ramdisk: $MNT mounted, BASILISK_FB_DUMP=$(launchctl getenv BASILISK_FB_DUMP)"
+  gui_launchctl setenv BASILISK_FB_DUMP $DUMP || return 1
+  echo "fb_ramdisk: $MNT mounted, BASILISK_FB_DUMP=$(gui_getenv) in $GUI"
 }
 
 case "$1" in
@@ -45,15 +67,16 @@ case "$1" in
   <key>StandardErrorPath</key><string>/tmp/applebridge_fbramdisk.log</string>
 </dict></plist>
 EOF
-    launchctl unload $PLIST 2>/dev/null; launchctl load $PLIST && echo "fb_ramdisk: agent $LABEL installed" ;;
+    launchctl bootout $GUI/$LABEL 2>/dev/null   # into the GUI domain, also from SSH (where `load` picks Background)
+    launchctl bootstrap $GUI $PLIST && echo "fb_ramdisk: agent $LABEL installed in $GUI" ;;
   uninstall)
-    [ -f $PLIST ] && { launchctl unload $PLIST 2>/dev/null; rm -f $PLIST; echo "fb_ramdisk: agent removed"; }
-    launchctl unsetenv BASILISK_FB_DUMP
+    [ -f $PLIST ] && { launchctl bootout $GUI/$LABEL 2>/dev/null; rm -f $PLIST; echo "fb_ramdisk: agent removed"; }
+    gui_launchctl unsetenv BASILISK_FB_DUMP
     mount | grep -q " on $MNT " && diskutil eject $MNT >/dev/null && echo "fb_ramdisk: $MNT ejected"
     echo "fb_ramdisk: restart the emulator (cleanly) so it dumps to /tmp again" ;;
   status)
     mount | grep " on $MNT " || echo "not mounted: $MNT"
-    echo "launchd BASILISK_FB_DUMP: $(launchctl getenv BASILISK_FB_DUMP || true)"
+    echo "launchd BASILISK_FB_DUMP ($GUI): $(gui_getenv)"
     [ -f $PLIST ] && echo "agent: $PLIST" || echo "agent: none"
     for f in $DUMP /tmp/basilisk_fb.bin; do [ -f $f ] && echo "$f: $(stat -f '%z B, %Sm' $f)"; done ;;
   *) sed -n '2,16p' $SELF | sed 's/^# \{0,1\}//'; exit 2 ;;
