@@ -24,6 +24,7 @@ G_GOPHER = -21066
 EDITOR = -31644
 CWINDOW = -17694
 CCONTROL, CABSTRACTTEXT = -23662, -36452
+PANE_INFO = -44198   # -> object, +$14 -> handle of 12-byte entries {id, pane handle, info handle}; info +$20 = identifier
 
 
 class VAState:
@@ -86,6 +87,7 @@ class VAState:
             return []
         lo = m.deref(lst)
         n, items = m.l(lo + 0xC), m.deref(m.l(lo + 0x16))
+        names = self._identifiers({m.l(m.deref(m.l(items + 4 * i)) + 0x14) for i in range(n if 0 <= n < 1000 else 0)})
         out = []
         for i in range(n if 0 <= n < 1000 else 0):
             rec = m.deref(m.l(items + 4 * i))
@@ -94,10 +96,28 @@ class VAState:
             if not p:
                 continue
             cls_ptr = m.l(p)
-            out.append({"name": m.pstr(rec + 0x1C), "class": cls_ptr - self.a5, "id": m.sl(p + 0x20),
+            out.append({"name": names.get(ph) or m.pstr(rec + 0x1C), "class": cls_ptr - self.a5, "id": m.sl(p + 0x20),
                         "h": m.sl(p + 0x2C), "v": m.sl(p + 0x30), "width": m.sw(p + 0x28), "height": m.sw(p + 0x2A),
                         "visible": bool(m.b(p + 0x1C)), "selected": bool(m.b(rec + 0x4C)),
                         "text": self._text(p, cls_ptr), "handle": ph})
+        return out
+
+    def _identifiers(self, panes):
+        """pane handle -> identifier from VA's pane info table: the name Identifier (331) and the inspector write,
+        and the one VA saves. The editor record's +$1C is only rebuilt from it when the document is opened again."""
+        m = self.mem
+        out = {}
+        o = m.l(self.a5 + PANE_INFO)
+        th = m.l(m.deref(o) + 0x14) if o else 0
+        t = m.deref(th) if th else 0
+        if not t:
+            return out
+        size = m.l(t - 8) - 12 - (m.b(t - 9) & 0x0F)   # 32-bit heap header: physical size, minus itself and the correction
+        for e in range(t, t + min(size, 12 * 2000) - 11, 12):
+            ph, ih = m.l(e + 4), m.l(e + 8)
+            info = m.deref(ih) if ph in panes and ih else 0
+            if info and m.b(info + 0x20):
+                out[ph] = m.pstr(info + 0x20)
         return out
 
     def geometry(self):

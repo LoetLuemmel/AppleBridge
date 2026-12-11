@@ -217,7 +217,7 @@ def build():
     a.w(0x2040, 0x2050, 0x2A28, 0x000C, 0x2868, 0x0016)              # d5 = n ; a4 = items handle
     a.w(0x7E00, 0x7600, 0x4A2E, 0xFEE0); a.bs(0x67, "SL2")           # d7 = 0 ; d3 = 0 ; "" -> deselect all
     a.w(0x7C00, 0x43EE, 0xFEE0); a.pc16(0x6100, "byname")            # any window ; d7 = the pane
-    a.w(0x2E00, 0x363C, 0xF940); a.pc16(0x6700, "SLd"); a.w(0x7600)  # none: -1728
+    a.w(0x363C, 0xF940, 0x2E00); a.pc16(0x6700, "SLd"); a.w(0x7600)  # none: -1728 (the move.l sets Z, not the code)
     a.label("SL2"); a.w(0x7800)
     a.label("SL3"); a.w(0xB885); a.pc16(0x6C00, "SLd")
     a.w(0x2054, 0x2004, 0xE588, 0x2230, 0x0800); a.bs(0x67, "SL4")
@@ -274,7 +274,7 @@ def build():
     a.w(0x2054, 0x2004, 0xE588, 0x2030, 0x0800); a.pc16(0x6700, "NMn")   # d0 = record handle
     a.w(0x2440, 0x2052, 0x2028, 0x0014); a.pc16(0x6700, "NMn")       # a2 = record ; d0 = pane handle
     a.w(0x2640, 0x2253, 0x4A29, 0x001C); a.pc16(0x6700, "NMn")       # a3 = pane ; visible?
-    a.w(0x2052, 0x41E8, 0x001C); a.pc16(0x6100, "nmcpy"); a.pc16(0x6100, "nmtxt")   # its identifier
+    a.w(0x2052); a.pc16(0x6100, "ident"); a.pc16(0x6100, "nmcpy"); a.pc16(0x6100, "nmtxt")   # its identifier
     for wds in ((0x2053, 0x2010, 0x908D), (0x2053, 0x2028, 0x002C), (0x2053, 0x2028, 0x0030),
                 (0x2053, 0x3028, 0x0028, 0x48C0), (0x2053, 0x3028, 0x002A, 0x48C0),
                 (0x2052, 0x7000, 0x1028, 0x004C)):
@@ -303,6 +303,28 @@ def build():
     a.label("NMok"); a.w(0x7600)
     a.label("NMput"); finish(a, "NM")
     # nmcpy(a0 = Pstring) -> the stack buffer -$108(a6) ; nmtxt: the buffer as TEXT into the list at -8(a6)
+    # ---------------- ident(a0 = an editor record) -> a0 = the pane's identifier (Pstring); nothing else changes
+    # The record's +$1C is VA's copy, written when the pane is made. Identifier 331 (and the inspector) rename the
+    # pane in its info block instead: VA keeps a table (A5-44198 -> object, +$14 -> handle) of 12-byte entries
+    # {id, pane handle, info handle}, and the info block holds the class name at +$00 and the identifier at +$20.
+    # That is the name VA generates code with, so it is the name the bridge answers to. +$1C when the pane is not in
+    # the table or its identifier is empty (measured on mbp2013, 2026-12-11).
+    a.label("ident")
+    a.w(0x48E7, 0xE040)                                              # movem.l d0-d2/a1,-(sp)
+    a.w(0x2228, 0x0014, 0x43E8, 0x001C)                              # d1 = pane handle ; a1 = +$1C (default)
+    a.w(0x200D, 0x0480); a.l(44198)                                  # d0 = A5-44198
+    a.w(0x2040, 0x2010); a.pc16(0x6700, "idd")                       # the table's owner
+    a.w(0x2040, 0x2050, 0x2028, 0x0014); a.pc16(0x6700, "idd")       # +$14: the table's handle
+    a.w(0x2040, 0xA025, 0x4A80); a.pc16(0x6F00, "idd")               # _GetHandleSize
+    a.w(0x2050)                                                      # a0 = the entries
+    a.label("idl"); a.w(0x0C80); a.l(12); a.pc16(0x6D00, "idd")      # fewer than 12 bytes left: not there
+    a.w(0xB2A8, 0x0004); a.pc16(0x6700, "idf")                       # this pane?
+    a.w(0x41E8, 0x000C, 0x0480); a.l(12); a.bra("idl")
+    a.label("idf"); a.w(0x2028, 0x0008); a.pc16(0x6700, "idd")       # its info handle
+    a.w(0x2040, 0x2010); a.pc16(0x6700, "idd")
+    a.w(0x2040, 0x4A28, 0x0020); a.pc16(0x6700, "idd")               # an empty identifier: keep +$1C
+    a.w(0x43E8, 0x0020)                                              # a1 = info +$20
+    a.label("idd"); a.w(0x2049, 0x4CDF, 0x0207, 0x4E75)               # a0 = a1 ; movem.l (sp)+,d0-d2/a1
     a.label("nmcpy"); a.w(0x43EE, 0xFEF8, 0x7000, 0x1010, 0x5240, 0xA02E, 0x4E75)
     a.label("nmtxt")
     a.w(0x4267, 0x486E, 0xFFF8, 0x42A7, 0x2F3C); a.l(L("TEXT"))
@@ -344,7 +366,7 @@ def build():
     a.w(0x2054, 0x2004, 0xE588, 0x2230, 0x0800); a.bs(0x67, "bnn")
     a.w(0x2041, 0x2050, 0x2268, 0x0014, 0x2409, 0x2251, 0x4A29, 0x001C); a.bs(0x67, "bnn")   # a0 record, d2 pane, visible?
     a.w(0x4A86); a.bs(0x67, "bnc"); a.w(0xBCA9, 0x0010); a.bs(0x66, "bnn")
-    a.label("bnc"); a.w(0x7000, 0x2247, 0x1011, 0x45E8, 0x001C)
+    a.label("bnc"); a.w(0x7000, 0x2247, 0x1011); a.pc16(0x6100, "ident"); a.w(0x2448)   # a2 = its identifier
     a.label("bnq"); a.w(0xB509); a.pc16(0x56C8, "bnq"); a.bs(0x66, "bnn")
     a.w(0x2602); a.bs(0x60, "bnr")
     a.label("bnn"); a.w(0x5284); a.bra("bnl")

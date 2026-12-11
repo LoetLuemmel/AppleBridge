@@ -387,6 +387,13 @@ instruction it replaced. Builder and table of events: `mac/legacy_poc/va_abrg/`.
   - Renaming through Identifier (331) updates a per-pane info block, not the editor record's +$1C copy that the
     name-addressed events read.
 
+- **Renamed panes keep answering (v19, 2026-12-11).** Identifier (331) writes the new name into VA's per-pane info
+  block (reached from A5−44198 → +$14, entries {id, pane handle, info handle}, identifier at +$20). That block is what VA
+  saves, and the editor record's +$1C copy is only rebuilt from it when the document is opened again. Every
+  name-addressed event now resolves through the info block, so a pane renamed by 331 answers to its new name at once
+  (Butn3 → OkButton: `selc`, `move` and `size` act, and the old name answers −1728). The same build fixes `selc`
+  answering 0 for an unknown name, which was a v12 flag bug that also deselected everything.
+
 What the fixtures do **without** the recorder, measured on `mbp2013` (2026-12-10), sets the baseline the layer has to
 beat. FaultLab keys 1, 2, 3 and 5 each end the program silently: no alert, no error code, and the daemon keeps
 answering, so the agent learns only that a window has gone. LostSqrt kills the emulator process itself: Basilisk II

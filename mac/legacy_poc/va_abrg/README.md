@@ -52,9 +52,20 @@ spinning at 101 % in front of the bridge, and the emulator had to be restarted. 
 
 **Identifier 331** opens a modal dialog that yields, so the bridge stays up. Type the new name one character at a
 time (`mac_type` per character) and click OK with `mac_pointer`; Return closes the dialog without applying the
-name. The new identifier lands in a per-pane info block (class name at +$00, identifier at +$20, reached through a
-table of entries {id, pane handle, info handle}), **not** in the editor record's +$1C. `nams`, `selc`, `move`,
-`size` and `text` read +$1C, so after a rename they still know the pane by its old name.
+name. The new identifier lands in a per-pane info block (class name at +$00, identifier at +$20), **not** in the
+editor record's +$1C. The info blocks are reached through a table: the object at A5−44198, its +$14 a handle of
+12-byte entries {id, pane handle, info handle}, one per pane of the document. The info block is what VA saves; +$1C
+is only rebuilt from it when the document is opened again. Since v19 every name lookup (`nams`, `selc`, `move`,
+`size`, `text`) reads the info block first and falls back to +$1C for a pane without an entry or with an empty
+identifier. A renamed pane therefore answers to its new name at once, and the old name answers −1728. `va_state.py`
+reads the same table. Measured on mbp2013 (2026-12-11):
+- Butn3 → OkButton by 331: `nams` lists OkButton; `selc`, `move` and `size` by OkButton act; by Butn3 they answer −1728.
+- `save`, quit and reopen: +$1C now also says OkButton.
+- Stat9 → Greeting while open: `nams` and `va_state.py` agree at once.
+
+v19 also fixes a v12 bug in `selc`: the −1728 code was loaded between the test and its branch, so the load cleared
+the Z flag, and an unknown name silently deselected everything and answered 0. It now answers −1728 and changes
+nothing.
 
 **Generating code** is `cmnd` 303 (Generate All). Save first (`save`), or VA asks "Project must be saved" in an
 alert that does not yield, and the bridge drops until someone presses Return on the emulator's host. With THINK
