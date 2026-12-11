@@ -3,6 +3,7 @@
   'ABrg'/'pans'  -> per TCL window: title, then per view (depth-first): depth, class-A5, id, hEncl, vEncl, width, height
   'ABrg'/'move'  '----' WindowPtr, 'pane' id, 'dh  ', 'dv  ' -> the pane's own virtual Offset(dh, dv, redraw)
   'ABrg'/'size'  same parameters, dh/dv = change of width/height -> the pane's virtual ChangeSize
+  'ABrg'/'save'  '----' WindowPtr of any of the document's windows -> the document's virtual DoSave()
 Hand-assembled 68k, appended to CODE 22 as a cave; CODE 22 $5442 (inside TCL's AEInstallEventHandler call) jumps to it.
 Usage: build_patch.py VA.bin [-d]  -> patch.json next to this file, for mac_binary_patch / host/rsrc_patch.py.
 Measured 2026-12-11 on mbp2013 (docs/LEGACY_POC.md)."""
@@ -11,6 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "host"))
 import macbinary, aete, m68k_disasm as M
 exec(open(os.path.join(HERE, "asm_lib.py")).read())
+DOC_CLASS = 43756          # VA's document class sits at A5-43756 (constant per VA version, like the classes 'pans' reports)
 
 def emit_title(a, src):                  # title of window a2 into list; src: register holding nothing (uses d7,a4)
     a.w(0x206A, 0x0086, 0x2008); a.bs(0x67, src)          # movea.l titleHandle(a2),a0 ; move.l a0,d0 ; beq src
@@ -83,19 +85,50 @@ def build():
     a.w(0x202A, 0x0098); a.pc16(0x6700, "Mdone")
     a.w(0x2640, 0x2013); a.pc16(0x6700, "Mdone")
     a.w(0x2040, 0xB5E8, 0x0010); a.pc16(0x6600, "Mdone")
-    a.w(0x7800, 0x200B); a.pc16(0x6100, "find"); a.w(0x4A80); a.pc16(0x6700, "Mdone")
+    a.w(0x284B, 0x7800, 0x200B); a.pc16(0x6100, "find"); a.w(0x4A80); a.pc16(0x6700, "Mdone")   # a4 = window object
     a.w(0x2640, 0x4AAE, 0x0008); a.pc16(0x6600, "Ssz")   # movea.l d0,a3 ; refcon 1 = 'size'
     a.w(0x1F3C, 0x0001, 0x2F2E, 0xFFE8, 0x2F2E, 0xFFEC, 0x2F0B)   # push redraw, dv, dh, this
     a.label("Mjsr"); a.w(0x4EB9, 0x0000, 0x0000)   # jsr abs.l: operand = A5-$4CE4 (Offset's selector), set by the cave
-    a.w(0x4FEF, 0x000E, 0x7600)                          # jsr Offset via JT ; pop 14 ; noErr
-    a.bra("Mdone")
+    a.w(0x4FEF, 0x000E, 0x7600)                          # pop 14 ; noErr
+    a.bra("Mchg")
     # 'size': same parameters, dh/dv = change of width/height -> ChangeSize(pane, &{0,0,dv,dh}, true)
     a.label("Ssz")
     a.w(0x42AE, 0xFFE0, 0x3D6E, 0xFFEA, 0xFFE4, 0x3D6E, 0xFFEE, 0xFFE6)   # rect at -$20: top,left 0; bottom dv; right dh
     a.w(0x1F3C, 0x0001, 0x486E, 0xFFE0, 0x2F0B)                        # push redraw, &rect, this
     a.label("Sjsr"); a.w(0x4EB9, 0x0000, 0x0000)   # jsr abs.l: operand = A5-$4CE2 (ChangeSize's selector), set by the cave
     a.w(0x4FEF, 0x000A, 0x7600)
+    # the window's director (VA's view editor) is told it changed, as a mouse edit does: only a changed
+    # director's views are written into the document on Save, and Save is enabled at all
+    a.label("Mchg"); a.w(0x2054, 0x2028, 0x000C); a.bs(0x67, "Mdone")
+    a.w(0x1F3C, 0x0001, 0x2F00)
+    a.label("Cjsr"); a.w(0x4EB9, 0x0000, 0x0000)   # jsr abs.l: operand = A5-$5A88 (SetChanged's selector), set by the cave
+    a.w(0x5C8F)
     a.label("Mdone")
+    a.w(0x3D43, 0x0014, 0x4CDF, 0x1CF8, 0x4E5E, 0x205F, 0x4FEF, 0x000C, 0x4ED0)
+    # ---------------- 'save'  '----' WindowPtr of any window of the document -> the document's virtual DoSave()
+    a.label("SV")
+    a.w(0x4E56, 0xFFE0, 0x48E7, 0x1F38)
+    a.w(0x43EE, 0xFFF4, 0x203C); a.l(L("----")); a.pc16(0x6100, "getl"); a.w(0x3600); a.pc16(0x6600, "SVd")
+    a.w(0x363C, 0xF940, 0x2478, 0x09D6)                   # d3 = -1728 ; a2 = WindowList
+    a.label("SVl"); a.w(0x200A); a.pc16(0x6700, "SVd")
+    a.w(0xB5EE, 0xFFF4); a.bs(0x67, "SVf")
+    a.w(0x246A, 0x0090); a.bra("SVl")
+    a.label("SVf")
+    a.w(0x302A, 0x006C, 0x0C40, 0x0008); a.pc16(0x6D00, "SVd")       # windowKind >= 8
+    a.w(0x202A, 0x0098); a.pc16(0x6700, "SVd")                       # refCon = window object handle
+    a.w(0x2640, 0x2013); a.pc16(0x6700, "SVd")
+    a.w(0x2040, 0xB5E8, 0x0010); a.pc16(0x6600, "SVd")               # object's macPort == this window
+    a.w(0x7807, 0x240D, 0x0482); a.l(DOC_CLASS)                      # d4 = 7 levels ; d2 = A5 - doc class offset
+    a.label("SVw"); a.w(0x2053, 0xB490); a.bs(0x67, "SVdoc")         # class pointer == VA's document class?
+    a.w(0x2028, 0x000C); a.pc16(0x6700, "SVd")                       # itsSupervisor
+    a.w(0x2640); a.pc16(0x51CC, "SVw"); a.bra("SVd")
+    a.label("SVdoc"); a.w(0x4AA8, 0x0024); a.bs(0x66, "SVgo")         # itsFile: none -> fnfErr, never the Save As dialog
+    a.w(0x363C, 0xFFD5); a.bra("SVd")
+    a.label("SVgo"); a.w(0x2F0B)
+    a.label("SVjsr"); a.w(0x4EB9, 0x0000, 0x0000)   # jsr abs.l: operand = A5-$59E6 (DoSave's selector), set by the cave
+    a.w(0x588F, 0x7600, 0x4A00); a.bs(0x66, "SVd")
+    a.w(0x363C, 0xD8F0)                                              # FALSE -> errAEEventFailed
+    a.label("SVd")
     a.w(0x3D43, 0x0014, 0x4CDF, 0x1CF8, 0x4E5E, 0x205F, 0x4FEF, 0x000C, 0x4ED0)
     # ---------------- getl(d0 = keyword, a1 = dest) -> d0 = OSErr
     a.label("getl")
@@ -124,6 +157,7 @@ def build():
     return a
 
 A = build(); H = A.done(); offW, offP, offM, offJ, offS = A.lab["W"], A.lab["P"], A.lab["M"], A.lab["Mjsr"], A.lab["Sjsr"]
+offSV, offSVj, offC = A.lab["SV"], A.lab["SVjsr"], A.lab["Cjsr"]
 def cave():
     a = Asm()
     a.w(0x2F0A, 0x203C); a.l(len(H)); a.w(0xA11E, 0x2448, 0x200A); a.pc16(0x6700, "skip")
@@ -131,8 +165,12 @@ def cave():
     a.w(0x200D, 0x0480, 0x0000, 0x4CE4, 0x2080)       # move.l a5,d0 ; subi.l #$4CE4,d0 ; move.l d0,(a0)
     a.pc16(0x41FA, "H"); a.w(0xD0FC, offS + 2)
     a.w(0x200D, 0x0480, 0x0000, 0x4CE2, 0x2080)       # ChangeSize's selector A5-$4CE2
+    a.pc16(0x41FA, "H"); a.w(0xD0FC, offSVj + 2)
+    a.w(0x200D, 0x0480, 0x0000, 0x59E6, 0x2080)       # DoSave's selector A5-$59E6
+    a.pc16(0x41FA, "H"); a.w(0xD0FC, offC + 2)
+    a.w(0x200D, 0x0480, 0x0000, 0x5A88, 0x2080)       # SetChanged's selector A5-$5A88
     a.pc16(0x41FA, "H"); a.w(0x224A, 0x203C); a.l(len(H)); a.w(0xA02E)
-    for cls, eid, off, rc in (("ABrg", "wins", offW, 0), ("ABrg", "pans", offP, 0), ("ABrg", "move", offM, 0), ("ABrg", "size", offM, 1)):
+    for cls, eid, off, rc in (("ABrg", "wins", offW, 0), ("ABrg", "pans", offP, 0), ("ABrg", "move", offM, 0), ("ABrg", "size", offM, 1), ("ABrg", "save", offSV, 0)):
         a.w(0x4267, 0x2F3C); a.l(L(cls)); a.w(0x2F3C); a.l(L(eid))
         a.w(0x486A, off)                 # pea off(a2)
         a.w(0x4878, rc)                  # pea rc.w = refcon (move 0, size 1)
