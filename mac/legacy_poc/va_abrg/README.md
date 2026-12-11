@@ -12,7 +12,7 @@ like any other:
 | `ABrg/size` | the same; `dh`/`dv` change the width and height | none. -1728 as above |
 | `ABrg/save` | `'----'` WindowPtr of any of the document's windows | none. -1728 not a document window, -43 no file yet (never the Save As dialog), -10000 the save failed |
 | `ABrg/text` | `'----'` WindowPtr, `name` or `pane`, `text` (string, up to 255 characters) | none. -1728 no such window or pane, -1708 the pane has no text (neither a control nor a text pane) |
-| `ABrg/cmnd` | `'----'` a TCL command number (`long`): Clear 21, Duplicate 320, Undo/Redo 16, Select All 23, Bring To Front 327, Align 360–369, Place 590–597, Fit 570–576 … (the numbers follow `#` in VA's `MENU` items) | none. Goes where the menu sends it (`gGopher`), with VA's own Undo. -1708 no gopher. A command that opens a modal dialog runs it inside the event |
+| `ABrg/cmnd` | `'----'` a TCL command number (`long`): Clear 21, Duplicate 320, Undo/Redo 16, Select All 23, Bring To Front 327, Align 360–369, Place 590–597, Fit 570–576 … (the numbers follow `#` in VA's `MENU` items); optional `'forc'` (long) for an Undo the guard would refuse | `'----'` 1 if it left a new undo task, 0 if not (v20). Undo right after a 0: −1708 + `'errs'`. Goes where the menu sends it (`gGopher`), with VA's own Undo. -1708 no gopher. A command that opens a modal dialog runs it inside the event |
 | `ABrg/selc` | `'----'` a pane's identifier (string); `""` deselects all; `'add '` (`long`, not 0) keeps the others selected | none. That visible pane alone (with `add `: as well) is selected in the front editor. -1728 no visible pane of that name |
 | `ABrg/crea` | `'----'` tool number (`long`), `'h   '`, `'v   '` (`long`, window coordinates) | the new pane's identifier, e.g. `"Edit13"`. -1708 not the view editor in front, or a tool outside 2–20 |
 | `ABrg/nams` | none | per visible pane of the front view editor: identifier, class−A5, h, v, width, height, selected (0/1), text (a control's title or a text pane's text, else `""`). -1708 not the view editor in front |
@@ -49,6 +49,23 @@ number answers 0 without changing anything. Pattern (500–544), penMode (550–
 **Undo after a command that did nothing undoes the command before it.** A test that sends Undo blindly unravels
 the layout step by step. Send Undo only when the command visibly changed something. A run that did this left VA
 spinning at 101 % in front of the bridge, and the emulator had to be restarted. 405 on its own was harmless.
+
+**Since v20 the bridge guards against this.** VA keeps its undo task in the document (class A5−43756, found up the
+supervisor chain +$C from gGopher): +$28 is the task, +$2C the "undone" flag. `cmnd` now answers `'----'` = 1 when the
+command left a new task there (or was Undo/Redo itself), and 0 when it changed nothing undoable. Undo (16) right after
+a 0 is refused with −1708 and a reason in `'errs'`, as long as the document still holds the task the no-op saw.
+`'forc'` (long, not 0) undoes anyway, and any later task (a menu command, `crea`) lifts the refusal. Measured on
+mbp2013 (2026-12-11):
+- Bold answers 1. Place 590 answers 0, and the Undo after it is refused while Bold stays.
+- `forc` undoes Bold, and the next 16 redoes it.
+- Show Button Groups 405 answers 0: it is a toggle, not a task, so the Undo after it is refused too.
+- `crea` lifts the refusal, and Undo removes the new pane. Duplicate answers 1 and is undone.
+- Style 30–37 and Align 360–369 each answered 1 and were undone.
+
+**Style changes resize the pane as well, not only Font and Size,** and Undo restores the style but not always the
+size: after Outline, Shadow, Condensed or Extended plus Undo, Stat9 kept a different width or height (e.g. 135×27
+instead of 119×23). Align 360–369 is undone exactly. A client that needs the old geometry reads it with `nams`
+before the command and puts it back with `size` after Undo.
 
 **Identifier 331** opens a modal dialog that yields, so the bridge stays up. Type the new name one character at a
 time (`mac_type` per character) and click OK with `mac_pointer`; Return closes the dialog without applying the

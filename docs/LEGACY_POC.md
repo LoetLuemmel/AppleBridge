@@ -394,6 +394,13 @@ instruction it replaced. Builder and table of events: `mac/legacy_poc/va_abrg/`.
   (Butn3 → OkButton: `selc`, `move` and `size` act, and the old name answers −1728). The same build fixes `selc`
   answering 0 for an unknown name, which was a v12 flag bug that also deselected everything.
 
+- **The Undo trap is guarded (v20, 2026-12-11).** VA's undo task lives in the document (A5−43756): +$28 the task,
+  +$2C undone. `cmnd` answers 1 when the command left a new task, 0 when it did not. Undo right after a 0 is refused
+  (−1708, reason in `'errs'`, `'forc'` overrides), because it would revert the command before it. The trap that
+  once left VA spinning in front of the bridge is now an error message. With the new answer bit, Style 30–37 and
+  Align 360–369 were swept member by member: all act and are undone. Style also resizes the pane, and Undo does not
+  always put the size back (like Font and Size).
+
 What the fixtures do **without** the recorder, measured on `mbp2013` (2026-12-10), sets the baseline the layer has to
 beat. FaultLab keys 1, 2, 3 and 5 each end the program silently: no alert, no error code, and the daemon keeps
 answering, so the agent learns only that a window has gone. LostSqrt kills the emulator process itself: Basilisk II

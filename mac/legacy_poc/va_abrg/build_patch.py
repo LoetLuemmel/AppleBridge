@@ -5,7 +5,7 @@
   'ABrg'/'size'  same parameters, dh/dv = change of width/height -> the pane's virtual ChangeSize
   'ABrg'/'save'  '----' WindowPtr of any of the document's windows -> the document's virtual DoSave()
   'ABrg'/'text'  '----' WindowPtr, 'name' or 'pane', 'text' string -> the pane's SetTitle (control) / SetTextString
-  'ABrg'/'cmnd'  '----' a TCL command number -> gGopher->DoCommand(n), as the menu: Clear 21, Duplicate 320, Undo 16...
+  'ABrg'/'cmnd'  '----' a TCL command number -> gGopher->DoCommand(n), as the menu; reply 1/0 = new undo task (v20)
   'ABrg'/'selc'  '----' a pane's identifier ("" = none) -> that pane alone selected in the front editor
 Hand-assembled 68k, appended to CODE 22 as a cave; CODE 22 $5442 (inside TCL's AEInstallEventHandler call) jumps to it.
 Usage: build_patch.py VA.bin [-d]  -> patch.json next to this file, for mac_binary_patch / host/rsrc_patch.py.
@@ -189,14 +189,44 @@ def build():
     # to it the same way. DoCommand's selector is A5-17140, the one slot that VA's application, document, director and
     # view classes all override. The command does its own Undo and changed-flag bookkeeping. -1708 when there is no
     # gopher. A command that opens a modal dialog runs it inside this handler: the reply waits until it is closed.
+    # Reply '----' (long): 1 if the command left a new undo task in the document (or was Undo itself, or the document
+    # changed), 0 if it changed nothing undoable. VA keeps its undo task in the document (class A5-43756, found up the
+    # supervisor chain +$C from gGopher): +$28 the task, +$2C the undone flag (measured 2026-12-11: Bold replaces +$28,
+    # Place 590 leaves it, Undo/Redo toggle +$2C). Undo (16) after a command that changed nothing would revert the
+    # command BEFORE it, so it is refused (-1708, reason in 'errs') while the document still holds the task the no-op
+    # saw; 'forc' (long, not 0) undoes anyway. Any later task (a menu command, crea) lifts the refusal.
     a.label("CM")
     a.w(0x4E56, 0xFFE0, 0x48E7, 0x1F38)
     a.w(0x43EE, 0xFFF4, 0x203C); a.l(L("----")); a.pc16(0x6100, "getl"); a.w(0x3600); a.pc16(0x6600, "CMd")
+    a.w(0x42AE, 0xFFF0, 0x43EE, 0xFFF0, 0x203C); a.l(L("forc")); a.pc16(0x6100, "getl")   # optional 'forc' -> -$10
     a.w(0x363C, 0xF954, 0x202D, 0xADB6); a.pc16(0x6700, "CMd")       # d3 = -1708 ; move.l gGopher(a5),d0 ; beq
-    a.w(0x2F2E, 0xFFF4, 0x2F00)                                      # push the command ; push the gopher
+    a.w(0x2E00); a.pc16(0x6100, "CMdoc")                             # d7 = the gopher ; d0 = its document
+    a.w(0x2C00, 0x7A00, 0x4A86); a.bs(0x67, "CM1")                   # d6 = document ; d5 = its task before
+    a.w(0x2046, 0x2050, 0x2A28, 0x0028)
+    a.label("CM1"); a.w(0x0CAE, 0x0000, 0x0010, 0xFFF4); a.bs(0x66, "CMrun")   # Undo?
+    a.w(0x4AAE, 0xFFF0); a.bs(0x66, "CMrun")                         # 'forc'
+    a.pc16(0x41FA, "CMst"); a.w(0x4A90); a.bs(0x67, "CMrun")         # the last cmnd a no-op ...
+    a.w(0xBC90); a.bs(0x66, "CMrun"); a.w(0xBAA8, 0x0004); a.bs(0x66, "CMrun")   # ... in this document, same task
+    a.w(0x4267, 0x2F2E, 0x000C, 0x2F3C); a.l(L("errs")); a.w(0x2F3C); a.l(L("TEXT"))
+    a.pc16(0x487A, "CMmsg"); a.w(0x4878, 112, 0x303C, 0x0A0F, PACK8, 0x544F)    # AEPutParamPtr(reply, 'errs')
+    a.w(0x363C, 0xF954); a.bra("CMd")
+    a.label("CMrun"); a.w(0x2F2E, 0xFFF4, 0x2F07)                    # push the command ; push the gopher
     a.label("CMjsr"); a.w(0x4EB9, 0x0000, 0x0000)  # jsr abs.l: operand = A5-17140 (DoCommand's selector), set by the cave
-    a.w(0x508F, 0x7600)
+    a.w(0x508F, 0x202D, 0xADB6); a.pc16(0x6100, "CMdoc")             # the document now
+    a.w(0x2200, 0x7801, 0xBC81); a.bs(0x66, "CMch")                  # d4 = 1 ; another document: acted
+    a.w(0x4A86); a.bs(0x67, "CMch")
+    a.w(0x2046, 0x2050, 0xBAA8, 0x0028); a.bs(0x66, "CMch")          # a new task: acted
+    a.w(0x0CAE, 0x0000, 0x0010, 0xFFF4); a.bs(0x67, "CMch")          # Undo/Redo itself: acted
+    a.w(0x7800); a.pc16(0x41FA, "CMst"); a.w(0x2086, 0x2145, 0x0004); a.bs(0x60, "CMput")   # no-op: remember doc, task
+    a.label("CMch"); a.pc16(0x41FA, "CMst"); a.w(0x4290)
+    a.label("CMput"); a.w(0x2D44, 0xFFEC, 0x4267, 0x2F2E, 0x000C, 0x2F3C); a.l(L("----")); a.w(0x2F3C); a.l(L("long"))
+    a.w(0x486E, 0xFFEC, 0x4878, 0x0004, 0x303C, 0x0A0F, PACK8, 0x544F, 0x7600)   # reply '----' = d4
     a.label("CMd"); a.pc16(0x6000, "Mdone")
+    a.label("CMdoc")      # d0 = a handle -> d0 = the document (class A5-43756) up the supervisor chain (+$C), or 0
+    a.w(0x7408, 0x4A80, 0x671A, 0x2040, 0x2050, 0x220D, 0x0481, 0x0000, 0xAAEC, 0xB290, 0x670A, 0x2028, 0x000C,
+        0x51CA, 0xFFE6, 0x7000, 0x4E75)
+    a.label("CMst"); a.l(0); a.l(0)                                   # the no-op's document and task (0 = none)
+    a.label("CMmsg"); a.w(*[21870, 25711, 8306, 25958, 30067, 25956, 14880, 29800, 25888, 27745, 29556, 8291, 28014, 25632, 25448, 24942, 26469, 25632, 28271, 29800, 26990, 26412, 8307, 28448, 21870, 25711, 8311, 28533, 27748, 8306, 25974, 25970, 29728, 29800, 25888, 25455, 28013, 24942, 25632, 25189, 26223, 29285, 8297, 29742, 8231, 26223, 29283, 10016, 12576, 30062, 25711, 25971, 8289, 28281, 30561, 31022])
     # ---------------- 'selc'  '----' a pane's identifier (string, as the inspector shows it, e.g. "Stat9") -> that pane
     # alone is selected in the front editor; "" deselects all; 'add ' (long, not 0) adds it to the selection instead,
     # for the commands that act on several panes (Align 360-369). The editor is gGopher (class A5-31644), whose record list
