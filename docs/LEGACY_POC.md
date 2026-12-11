@@ -375,6 +375,18 @@ instruction it replaced. Builder and table of events: `mac/legacy_poc/va_abrg/`.
   Two alerts do not yield and drop the bridge: the polygon loop, and "Project must be saved", which shows when 303
   runs on an unsaved document. The second is avoided by sending `save` first.
 
+- **The command table (part A, 2026-12-11).** All `#` numbers of VA's `MENU` resources were sorted by whether the
+  menu bar reaches them, and one or more members of each family were tested by `cmnd`. Each command was checked by a
+  framebuffer hash and `nams` before it ran, after it ran and after Undo; the table is in
+  `mac/legacy_poc/va_abrg/README.md`. Style, Size, Font, Align, Edit and the Options toggles act, and all but Size
+  and Font are undone exactly. Place and Fit are orphans: their menus hang in no menu of the menu bar, and the
+  commands do nothing. Three traps:
+  - Undo after a no-op undoes the command before it. A blind test run unravelled the layout this way and ended
+    with VA spinning in front of the bridge, so the emulator had to be restarted.
+  - A font change resizes the pane to fit its text, and Undo restores only the font.
+  - Renaming through Identifier (331) updates a per-pane info block, not the editor record's +$1C copy that the
+    name-addressed events read.
+
 What the fixtures do **without** the recorder, measured on `mbp2013` (2026-12-10), sets the baseline the layer has to
 beat. FaultLab keys 1, 2, 3 and 5 each end the program silently: no alert, no error code, and the daemon keeps
 answering, so the agent learns only that a window has gone. LostSqrt kills the emulator process itself: Basilisk II
