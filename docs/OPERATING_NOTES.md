@@ -3334,3 +3334,16 @@ block just freed (measured: captures then succeeded only every other time). Sinc
 gives back the retained frame AND its own copy, takes the output buffer first, copies the screen again and sends
 the frame whole; the next capture re-bases. Tell-tale on any small-memory guest: full fails, region works, and the
 reply is immediate (no transfer), not a timeout.
+
+## 2026-12-11 — an Apple Event reply has more than '----': THINK's compile errors were there all along
+
+`KAHL/MAKE` answered `reply: null` for months, so the THINK gates read the verdict off the screen (fb diff, Vision on
+the Compile Errors window). The ABCore AE hook (`mac_trace` Pack8, A5 filter) showed why: THINK Project Manager puts
+its answer under its OWN keywords — `AEPutParamDesc(reply, 'CMPD')` (bool: compiled) and `'CERR'` (a list of
+330-byte records: kind, line, vRefNum, dirID, Str63 file, Str255 message) — declared nowhere in its aete, and the
+daemon harvested only the direct parameter. Since 0.8d84 the daemon returns the reply's other parameters too, and
+`mac_send_apple_event` shows them as `reply_params` (for `KAHL`, `CERR` decoded and `compiled` on top).
+Second trap, same session: `MAKE` without flags kept the object of a file that had been REWRITTEN since its last
+compile and answered `CMPD true` for a broken source. `CFLG:long(4)` ("Use Disk", from the aete) makes it read the
+disk: measured broken → false + line, fixed → true, ~0.3 s round trip. Lesson: when a scriptable program "returns
+nothing", trace its AEPutParam* calls before concluding it — the absence may be in our harvest, not in the program.

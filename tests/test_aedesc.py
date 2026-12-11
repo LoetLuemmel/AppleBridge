@@ -220,6 +220,70 @@ def test_a_file_path_must_be_full_and_macroman():
         raise AssertionError(f"accepted {bad}")
 
 
+# --- the reply's other parameters (daemon 0.8d84) ----------------------------------
+# THINK Project Manager answers KAHL/MAKE in 'CMPD' and 'CERR', not in '----'
+# (ABCore AE hook, 2026-12-11). The record below is the live one for
+# "ok = nothere + 1;" on line 6 of main.c.
+
+def _think_record(line, name, msg):
+    b = struct.pack(">hhhl", 1, line, -1, 480764)
+    b += bytes([len(name)]) + name + bytes(63 - len(name))
+    b += bytes([len(msg)]) + msg + bytes(255 - len(msg))
+    assert len(b) == 330
+    return b
+
+
+def _D(t, data):
+    return b"D" + t + struct.pack(">I", len(data)) + data
+
+
+def _tools():
+    sys.path.insert(0, os.path.join(HERE, ".."))
+    from mcp import tools
+    return tools
+
+
+def test_reply_params_follow_an_absent_direct_parameter():
+    rec = _think_record(6, b"main.c", b"\xd4nothere\xd5 has not been declared")
+    wire = (b"P" + struct.pack(">I", 2)
+            + b"CMPD" + _D(b"bool", b"\x00")
+            + b"CERR" + b"L" + struct.pack(">I", 1) + _D(b"TEXT", rec))
+    direct, params = aedesc.decode_reply(wire)
+    assert direct is None
+    assert [k for k, _ in params] == [b"CMPD", b"CERR"]
+    tools = _tools()
+    r = tools._decode_tree_reply(wire.hex(), "", 0, "KAHL")
+    assert r["compiled"] is False and r["reply_value"] is None
+    assert r["reply_params"]["CERR"] == [{"file": "main.c", "line": 6,
+                                          "message": "\u2018nothere\u2019 has not been declared",
+                                          "kind": 1, "vRefNum": -1, "dirID": 480764}]
+
+
+def test_reply_params_after_a_direct_parameter_keep_the_old_answer():
+    wire = _D(b"TEXT", b"Memo") + b"P" + struct.pack(">I", 1) + b"xtra" + _D(b"long", b"\x00\x00\x00\x07")
+    r = _tools()._decode_tree_reply(wire.hex(), "", 0, "ttxt")
+    assert r["reply_value"] == "Memo"
+    assert r["reply_params"] == {"xtra": 7}
+
+
+def test_an_old_style_reply_has_no_params_field():
+    r = _tools()._decode_tree_reply(_D(b"TEXT", b"Memo").hex(), "", 0)
+    assert r["reply_value"] == "Memo" and "reply_params" not in r
+
+
+def test_a_think_record_of_another_size_is_not_guessed_at():
+    node = ("L", [("D", b"TEXT", b"short")])
+    assert _tools().kahl_compile_errors(node) == [{"raw": "short"}]
+
+
+def test_garbage_after_the_tree_is_still_refused():
+    try:
+        aedesc.decode_reply(_D(b"TEXT", b"Memo") + b"Z")
+    except ValueError:
+        return
+    raise AssertionError("trailing garbage accepted")
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

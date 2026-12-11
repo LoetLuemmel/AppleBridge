@@ -7,6 +7,7 @@ import base64
 import json
 import os
 import re
+import struct
 import sys
 import time
 from typing import Any, Dict, List, Optional
@@ -951,6 +952,9 @@ and any event whose direct parameter is not text (THINK C's KAHL/MAKE wants an
 'obj '). The reply then comes back as a descriptor too: `reply` in the same
 notation, `reply_value` as plain JSON (records as objects, an object specifier
 with "_type": "obj ").
+A handler's OTHER reply parameters (daemon 0.8d84) come as `reply_params`: THINK Project
+Manager answers KAHL/MAKE in CMPD (compiled?) and CERR (file, line, message per error),
+not in '----' - send MAKE with CFLG:long(4) so a rewritten file is read from disk.
   get text of window "Notes":   class='core', id='getd', parameters=
     '----':obj{want:type(prop), form:prop, seld:type(ctxt),
                from:obj{want:type(cwin), form:name, seld:"Notes", from:null()}}
@@ -3241,7 +3245,33 @@ AE_WAIT_DEFAULT_SECONDS = 30.0     # interactive; the daemon's own default
 AE_WAIT_MAX_SECONDS = 180.0        # the daemon clamps here too — see applebridge.h
 
 
-def _decode_tree_reply(stdout, stderr, status):
+def kahl_compile_errors(node):
+    """THINK Project Manager's 'CERR' (KAHL/MAKE's reply, daemon 0.8d84) -> list of dicts.
+
+    A list of 330-byte 'TEXT' items, one per error, laid out (measured 2026-12-11,
+    a syntax error on line 5 and an undeclared identifier on line 6):
+      +0 short  kind (1 in every error seen)   +2 short line
+      +4 short  vRefNum                        +6 long  dirID
+      +10 Str63 file name                      +74 Str255 message
+    Declared nowhere in THINK's aete. An item of another size or type comes back
+    raw instead of guessed at."""
+    out = []
+    items = node[1] if node and node[0] == "L" else [node]
+    for it in items:
+        if not (it and it[0] == "D" and it[1] == b"TEXT" and len(it[2]) == 330):
+            out.append({"raw": aedesc.to_value(it)})
+            continue
+        b = it[2]
+        kind, line, vref = struct.unpack(">hhh", b[0:6])
+        dirid = struct.unpack(">l", b[6:10])[0]
+        name = b[11:11 + min(b[10], 63)].decode("mac_roman")
+        msg = b[75:75 + b[74]].decode("mac_roman")
+        out.append({"file": name, "line": line, "message": msg,
+                    "kind": kind, "vRefNum": vref, "dirID": dirid})
+    return out
+
+
+def _decode_tree_reply(stdout, stderr, status, target=None):
     """AEDESC's reply: the direct parameter as a hex-encoded tree. A daemon older
     than 0.8d69 has no AEDESC; the verb then falls through to ToolServer, which
     answers with something that is not hex, or with nothing at all - say THAT
@@ -3255,14 +3285,31 @@ def _decode_tree_reply(stdout, stderr, status):
                             "also answer empty - mac_status build= says which"}
         return {}
     try:
-        node = aedesc.decode(bytes.fromhex(text))
+        node, params = aedesc.decode_reply(bytes.fromhex(text))
     except ValueError as e:
         return {"success": False,
                 "error": (stderr + "; " if stderr else "") +
                          f"reply is not a descriptor tree ({e}): a daemon without AEDESC "
                          "(needs 0.8d69) passes the verb to ToolServer",
                 "reply_raw": text[:300]}
-    return {"reply": aedesc.to_text(node), "reply_value": aedesc.to_value(node)}
+    out = {"reply": aedesc.to_text(node) if node is not None else None,
+           "reply_value": aedesc.to_value(node) if node is not None else None}
+    if params:
+        # the reply's other parameters (daemon 0.8d84): a handler's own keywords,
+        # e.g. THINK Project Manager's KAHL/MAKE -> CMPD (compiled?) and CERR (errors)
+        out["reply_params"] = {k.decode("mac_roman"): aedesc.to_value(n) for k, n in params}
+        out["reply_params_text"] = {k.decode("mac_roman"): aedesc.to_text(n) for k, n in params}
+        if (target or "").ljust(4)[:4] == "KAHL":
+            for k, n in params:
+                if k == b"CERR":
+                    # THINK's error records are binary in a 'TEXT' descriptor: read them as records
+                    out["reply_params"]["CERR"] = kahl_compile_errors(n)
+                    out["reply_params_text"].pop("CERR", None)
+                if k == b"CMPD":
+                    out["compiled"] = aedesc.to_value(n)
+    elif node is None:
+        out["note"] = "the event was handled and returned no parameter"
+    return out
 
 
 def _read_resources_ranged(conn, path: str, rtype: bytes):
@@ -4190,7 +4237,7 @@ def mac_send_apple_event(target_creator: str, event_class: str, event_id: str,
             "probe": probe_info,
         }
         if tree is not None:
-            out.update(_decode_tree_reply(stdout, stderr, status))
+            out.update(_decode_tree_reply(stdout, stderr, status, target_creator))
         return out
     except Exception as e:
         return {"success": False, "error": str(e)}
