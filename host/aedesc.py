@@ -315,6 +315,74 @@ def decode(data):
     return n
 
 
+def decode_reply(data):
+    """A whole AEDESC reply (bytes) -> (direct node or None, [(key, node), ...]).
+
+    Daemon 0.8d84 appends the reply's OTHER parameters after the direct
+    parameter's tree as 'P' <count> (<key> <tree>)* - THINK Project Manager
+    answers KAHL/MAKE in 'CMPD' and 'CERR', declared nowhere in its aete. Either
+    part may be missing: a reply with only other parameters starts with 'P'."""
+    if data[:1] == b"P":
+        head, extra = b"", data
+    else:
+        end = _tree_length(data)
+        head, extra = data[:end], data[end:]
+    direct = decode(head) if head else None
+    params = []
+    if extra:
+        if extra[:1] != b"P" or len(extra) < 5:
+            raise ValueError(f"{len(extra)} bytes after the reply tree that are no 'P' section")
+        count = struct.unpack(">I", extra[1:5])[0]
+        rest = extra[5:]
+        for _ in range(count):
+            if len(rest) < 4:
+                raise ValueError("'P' section is cut short")
+            key, rest = rest[:4], rest[4:]
+            ln = _tree_length(rest)
+            params.append((key, decode(rest[:ln])))
+            rest = rest[ln:]
+        if rest:
+            raise ValueError(f"{len(rest)} bytes after the 'P' section")
+    return direct, params
+
+
+def _tree_length(data):
+    """Bytes the first tree in `data` occupies (the same grammar as decode)."""
+    pos = 0
+
+    def take(n):
+        nonlocal pos
+        if pos + n > len(data):
+            raise ValueError("reply tree is cut short")
+        b = data[pos:pos + n]
+        pos += n
+        return b
+
+    def node(depth=0):
+        if depth > 32:
+            raise ValueError("reply tree too deep")
+        tag = take(1)
+        if tag in (b"D", b"F"):
+            take(4)
+            take(struct.unpack(">I", take(4))[0])
+        elif tag == b"L":
+            for _ in range(struct.unpack(">I", take(4))[0]):
+                node(depth + 1)
+        elif tag == b"R":
+            take(4)
+            for _ in range(struct.unpack(">I", take(4))[0]):
+                take(4)
+                node(depth + 1)
+        elif tag == b"C":
+            take(4)
+            node(depth + 1)
+        else:
+            raise ValueError(f"unknown node tag {tag!r} at {pos - 1}")
+
+    node()
+    return pos
+
+
 # ---- printing ------------------------------------------------------------------
 
 def _c(b):

@@ -922,19 +922,54 @@ static OSErr SendDescAE(ProcessSerialNumber *psn, OSType evtClass, OSType evtID,
 	if (err != noErr) return err;
 
 	ReadHandlerError(&reply, handlerErr, handlerMsg);
+	h = NewHandle(0);
+	if (h == NULL) {
+		AEDisposeDesc(&reply);
+		return noErr;
+	}
 	if (AEGetParamDesc(&reply, keyDirectObject, typeWildCard, &param) == noErr) {
-		h = NewHandle(0);
-		if (h != NULL) {
-			AedEncode(&param, h, 0);
-			NoteHeap();
-			if (AedToHex(h)) {
-				*outH = h;
-				*outLen = GetHandleSize(h);
-			} else
-				DisposeHandle(h);
-		}
+		AedEncode(&param, h, 0);
 		AEDisposeDesc(&param);
 	}
+	/* The reply's OTHER parameters (0.8d84). A handler may answer under its own
+	 * keywords and leave '----' empty: THINK Project Manager's KAHL/MAKE puts its
+	 * verdict in 'CMPD' and the compile errors in 'CERR', declared nowhere in its
+	 * aete - measured with the ABCore AE hook, 2026-12-11. Until now they were
+	 * dropped here. Appended after the direct parameter's tree as
+	 * 'P' <count> (<key> <tree>)*; errn/errs are already reported as the
+	 * handler's error and are left out. */
+	{
+		long np, k, cnt = 0, at;
+		AEKeyword pk;
+		if (AECountItems(&reply, &np) == noErr && np > 0) {
+			unsigned char tag = 'P';
+			PtrAndHand(&tag, h, 1);
+			at = GetHandleSize(h);
+			AedPut32(h, 0);                       /* count, patched below */
+			for (k = 1; k <= np; k++)
+				if (AEGetNthDesc(&reply, k, typeWildCard, &pk, &param) == noErr) {
+					if (pk != keyDirectObject && pk != keyErrorNumber && pk != keyErrorString) {
+						AedPut32(h, pk);
+						AedEncode(&param, h, 0);
+						cnt++;
+					}
+					AEDisposeDesc(&param);
+				}
+			if (cnt == 0)
+				SetHandleSize(h, at - 1);             /* nothing extra: no section */
+			else {
+				unsigned char *c = (unsigned char *)*h + at;
+				c[0] = (unsigned char)(cnt >> 24); c[1] = (unsigned char)(cnt >> 16);
+				c[2] = (unsigned char)(cnt >> 8);  c[3] = (unsigned char)cnt;
+			}
+		}
+	}
+	NoteHeap();
+	if (GetHandleSize(h) > 0 && AedToHex(h)) {
+		*outH = h;
+		*outLen = GetHandleSize(h);
+	} else
+		DisposeHandle(h);
 	AEDisposeDesc(&reply);
 	return noErr;
 }
