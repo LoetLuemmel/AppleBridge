@@ -1,0 +1,201 @@
+{
+ "wish": "f04_binaer",
+ "t1": "f04",
+ "model": "qwen2.5-coder:32b",
+ "options": {
+  "num_ctx": 8192,
+  "num_predict": 3000,
+  "temperature": 0.2,
+  "use_mmap": false
+ },
+ "rounds": [
+  {
+   "round": 1,
+   "model_call": {
+    "seconds": 191.7,
+    "prompt_tokens": 2303,
+    "reply_tokens": 565
+   },
+   "reply": "```json\n{\n  \"name\": \"DecimalToBinary\",\n  \"wish\": \"ein Programm, das eine eingetippte Dezimalzahl nach Return als Binaerzahl anzeigt\",\n  \"panes\": [\n    {\n      \"id\": \"label\",\n      \"kind\": \"static\",\n      \"title\": \"Dezimalzahl:\",\n      \"h\": 20,\n      \"v\": 20\n    },\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 20,\n      \"v\": 40,\n      \"w\": 160\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 80\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"-\",\n      \"h\": 20,\n      \"v\": 120,\n      \"w\": 460\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"label\",\n        \"field\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"handlers\": {\n    \"ok\": \"Str255 input, binary;\\nlong number, i = 0;\\nfMain_field->GetTextString(input);\\nStringToNum(input, &number);\\nif (number == 0) {\\n\\tbinary[1] = '0';\\n\\ti = 1;\\n} else {\\n\\twhile (number > 0) {\\n\\t\\tbinary[++i] = (number % 2) + '0';\\n\\t\\tnumber /= 2;\\n\\t}\\n}\\nbinary[0] = i;\\nfor (short j = 1; j <= i / 2; j++) {\\n\\tchar temp = binary[j];\\n\\tbinary[j] = binary[i - j + 1];\\n\\tbinary[i - j + 1] = temp;\\n}\\nfMain_result->SetTextString(binary);\\nfMain_field->SetTextString(\\\"\\\\p\\\");\"\n  },\n  \"test\": [\n    {\n      \"type\": \"10\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"1010\"\n    },\n    {\n      \"type\": \"255\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"11111111\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "Binaerzahl",
+    "wish": "ein Programm, das eine eingetippte Dezimalzahl nach Return als Binaerzahl anzeigt",
+    "panes": [
+     {
+      "id": "label",
+      "kind": "static",
+      "title": "Dezimalzahl:",
+      "h": 20,
+      "v": 20
+     },
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 20,
+      "v": 40,
+      "w": 160
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 80
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "-",
+      "h": 20,
+      "v": 120,
+      "w": 460
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "label",
+       "field",
+       "ok"
+      ]
+     }
+    ],
+    "handlers": {
+     "ok": "Str255 input, binary;\nlong number, i = 0;\nfMain_field->GetTextString(input);\nStringToNum(input, &number);\nif (number == 0) {\n\tbinary[1] = '0';\n\ti = 1;\n} else {\n\twhile (number > 0) {\n\t\tbinary[++i] = (number % 2) + '0';\n\t\tnumber /= 2;\n\t}\n}\nbinary[0] = i;\nfor (short j = 1; j <= i / 2; j++) {\n\tchar temp = binary[j];\n\tbinary[j] = binary[i - j + 1];\n\tbinary[i - j + 1] = temp;\n}\nfMain_result->SetTextString(binary);\nfMain_field->SetTextString(\"\\p\");"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "13"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "1101"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "255"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "11111111"
+     }
+    ]
+   },
+   "result": {
+    "spec": "Binaerzahl",
+    "verdict": "pass",
+    "steps": [
+     {
+      "step": {
+       "click": "field"
+      },
+      "at": [
+       102,
+       90
+      ]
+     },
+     {
+      "step": {
+       "type": "13"
+      }
+     },
+     {
+      "step": {
+       "click": "ok"
+      },
+      "at": [
+       51,
+       132
+      ]
+     },
+     {
+      "step": {
+       "expect": "1101"
+      },
+      "found": true,
+      "read": [
+       "AppleBridge Demo 1",
+       "Dezimalzahl:",
+       "1101"
+      ]
+     },
+     {
+      "step": {
+       "click": "field"
+      },
+      "at": [
+       102,
+       90
+      ]
+     },
+     {
+      "step": {
+       "type": "255"
+      }
+     },
+     {
+      "step": {
+       "click": "ok"
+      },
+      "at": [
+       51,
+       132
+      ]
+     },
+     {
+      "step": {
+       "expect": "11111111"
+      },
+      "found": true,
+      "read": [
+       "Dezimalzahl:",
+       "AppleBridge Demo 1",
+       "11111111",
+       "PALD",
+       "AsoleEimidge alias"
+      ]
+     }
+    ],
+    "t": {
+     "layout": 32.9,
+     "code": 107.0,
+     "build": 127.2,
+     "total": 148.5
+    },
+    "names": {
+     "label": "Stat10",
+     "field": "Edit11",
+     "ok": "Butn12",
+     "result": "Stat13"
+    },
+    "layout": [],
+    "build": {
+     "compiled": true,
+     "errors": [],
+     "seconds": 41.9
+    },
+    "app": {
+     "size": "575774",
+     "creator": "????"
+    },
+    "origin": [
+     2,
+     42
+    ]
+   },
+   "verdict": "pass"
+  }
+ ],
+ "final": "pass"
+}

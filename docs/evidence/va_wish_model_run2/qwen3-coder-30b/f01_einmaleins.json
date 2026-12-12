@@ -1,0 +1,121 @@
+{
+ "wish": "f01_einmaleins",
+ "t1": "f01",
+ "model": "qwen3-coder:30b",
+ "options": {
+  "num_ctx": 8192,
+  "num_predict": 3000,
+  "temperature": 0.2,
+  "use_mmap": false
+ },
+ "rounds": [
+  {
+   "round": 1,
+   "model_call": {
+    "seconds": 310.6,
+    "prompt_tokens": 2328,
+    "reply_tokens": 3000
+   },
+   "reply": "```json\n{\n  \"name\": \"MultiplicationTable\",\n  \"wish\": \"ein Programm, das zu einer eingetippten Zahl von 1 bis 10 die Einmaleins-Reihe bis zehn untereinander zeigt. Window content: Zehn Zeilen der Form '1 x 7 = 7' bis '10 x 7 = 70'. Interaction: Zahl tippen und Return druecken, die Reihe erscheint. Return zeigt das Ergebnis und leert die Eingabe.\",\n  \"panes\": [\n    {\n      \"id\": \"label\",\n      \"kind\": \"static\",\n      \"title\": \"Number (1-10):\",\n      \"h\": 20,\n      \"v\": 20\n    },\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 120,\n      \"v\": 18,\n      \"w\": 60\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"\",\n      \"h\": 100,\n      \"v\": 20,\n      \"w\": 180,\n      \"height\": 160\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"label\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"handlers\": {\n    \"ok\": \"Str255 input, output, line;\\nshort i, n, num;\\nfMain_field->GetTextString(input);\\nif (input[0] > 0) {\\n\\tStringToNum(input, &num);\\n\\tif (num >= 1 && num <= 10) {\\n\\t\\tBlockMove(\\\"\\\\p\\\", output, 2);\\n\\t\\tn = 0;\\n\\t\\tfor (i = 1; i <= 10; i++) {\\n\\t\\t\\tStr255 temp;\\n\\t\\t\\tshort result = i * num;\\n\\t\\t\\tNumToString(i, temp);\\n\\t\\t\\tline[0] = 0;\\n\\t\\t\\tline[1] = ' '; line[2] = 'x'; line[3] = ' ';\\n\\t\\t\\tline[4] = ' '; line[5] = ' ';\\n\\t\\t\\tline[6] = ' ';\\n\\t\\t\\tline[7] = ' ';\\n\\t\\t\\tline[8] = ' ';\\n\\t\\t\\tline[9] = ' ';\\n\\t\\t\\tline[10] = ' ';\\n\\t\\t\\tline[11] = ' ';\\n\\t\\t\\tline[12] = ' ';\\n\\t\\t\\tline[13] = ' ';\\n\\t\\t\\tline[14] = ' ';\\n\\t\\t\\tline[15] = ' ';\\n\\t\\t\\tline[16] = ' ';\\n\\t\\t\\tline[17] = ' ';\\n\\t\\t\\tline[18] = ' ';\\n\\t\\t\\tline[19] = ' ';\\n\\t\\t\\tline[20] = ' ';\\n\\t\\t\\tline[21] = ' ';\\n\\t\\t\\tline[22] = ' ';\\n\\t\\t\\tline[23] = ' ';\\n\\t\\t\\tline[24] = ' ';\\n\\t\\t\\tline[25] = ' ';\\n\\t\\t\\tline[26] = ' ';\\n\\t\\t\\tline[27] = ' ';\\n\\t\\t\\tline[28] = ' ';\\n\\t\\t\\tline[29] = ' ';\\n\\t\\t\\tline[30] = ' ';\\n\\t\\t\\tline[31] = ' ';\\n\\t\\t\\tline[32] = ' ';\\n\\t\\t\\tline[33] = ' ';\\n\\t\\t\\tline[34] = ' ';\\n\\t\\t\\tline[35] = ' ';\\n\\t\\t\\tline[36] = ' ';\\n\\t\\t\\tline[37] = ' ';\\n\\t\\t\\tline[38] = ' ';\\n\\t\\t\\tline[39] = ' ';\\n\\t\\t\\tline[40] = ' ';\\n\\t\\t\\tline[41] = ' ';\\n\\t\\t\\tline[42] = ' ';\\n\\t\\t\\tline[43] = ' ';\\n\\t\\t\\tline[44] = ' ';\\n\\t\\t\\tline[45] = ' ';\\n\\t\\t\\tline[46] = ' ';\\n\\t\\t\\tline[47] = ' ';\\n\\t\\t\\tline[48] = ' ';\\n\\t\\t\\tline[49] = ' ';\\n\\t\\t\\tline[50] = ' ';\\n\\t\\t\\tline[51] = ' ';\\n\\t\\t\\tline[52] = ' ';\\n\\t\\t\\tline[53] = ' ';\\n\\t\\t\\tline[54] = ' ';\\n\\t\\t\\tline[55] = ' ';\\n\\t\\t\\tline[56] = ' ';\\n\\t\\t\\tline[57] = ' ';\\n\\t\\t\\tline[58] = ' ';\\n\\t\\t\\tline[59] = ' ';\\n\\t\\t\\tline[60] = ' ';\\n\\t\\t\\tline[61] = ' ';\\n\\t\\t\\tline[62] = ' ';\\n\\t\\t\\tline[63] = ' ';\\n\\t\\t\\tline[64] = ' ';\\n\\t\\t\\tline[65] = ' ';\\n\\t\\t\\tline[66] = ' ';\\n\\t\\t\\tline[67] = ' ';\\n\\t\\t\\tline[68] = ' ';\\n\\t\\t\\tline[69] = ' ';\\n\\t\\t\\tline[70] = ' ';\\n\\t\\t\\tline[71] = ' ';\\n\\t\\t\\tline[72] = ' ';\\n\\t\\t\\tline[73] = ' ';\\n\\t\\t\\tline[74] = ' ';\\n\\t\\t\\tline[75] = ' ';\\n\\t\\t\\tline[76] = ' ';\\n\\t\\t\\tline[77] = ' ';\\n\\t\\t\\tline[78] = ' ';\\n\\t\\t\\tline[79] = ' ';\\n\\t\\t\\tline[80] = ' ';\\n\\t\\t\\tline[81] = ' ';\\n\\t\\t\\tline[82] = ' ';\\n\\t\\t\\tline[83] = ' ';\\n\\t\\t\\tline[84] = ' ';\\n\\t\\t\\tline[85] = ' ';\\n\\t\\t\\tline[86] = ' ';\\n\\t\\t\\tline[87] = ' ';\\n\\t\\t\\tline[88] = ' ';\\n\\t\\t\\tline[89] = ' ';\\n\\t\\t\\tline[90] = ' ';\\n\\t\\t\\tline[91] = ' ';\\n\\t\\t\\tline[92] = ' ';\\n\\t\\t\\tline[93] = ' ';\\n\\t\\t\\tline[94] = ' ';\\n\\t\\t\\tline[95] = ' ';\\n\\t\\t\\tline[96] = ' ';\\n\\t\\t\\tline[97] = ' ';\\n\\t\\t\\tline[98] = ' ';\\n\\t\\t\\tline[99] = ' ';\\n\\t\\t\\tline[100] = ' ';\\n\\t\\t\\tline[101] = ' ';\\n\\t\\t\\tline[102] = ' ';\\n\\t\\t\\tline[103] = ' ';\\n\\t\\t\\tline[104] = ' ';\\n\\t\\t\\tline[105] = ' ';\\n\\t\\t\\tline[106] = ' ';\\n\\t\\t\\tline[107] = ' ';\\n\\t\\t\\tline[108] = ' ';\\n\\t\\t\\tline[109] = ' ';\\n\\t\\t\\tline[110] = ' ';\\n\\t\\t\\tline[111] = ' ';\\n\\t\\t\\tline[112] = ' ';\\n\\t\\t\\tline[113] = ' ';\\n\\t\\t\\tline[114] = ' ';\\n\\t\\t\\tline[115] = ' ';\\n\\t\\t\\tline[116] = ' ';\\n\\t\\t\\tline[117] = ' ';\\n\\t\\t\\tline[118] = ' ';\\n\\t\\t\\tline[119] = ' ';\\n\\t\\t\\tline[120] = ' ';\\n\\t\\t\\tline[121] = ' ';\\n\\t\\t\\tline[122] = ' ';\\n\\t\\t\\tline[123] = ' ';\\n\\t\\t\\tline[124] = ' ';\\n\\t\\t\\tline[125] = ' ';\\n\\t\\t\\tline[126] = ' ';\\n\\t\\t\\tline[127] = ' ';\\n\\t\\t\\tline[128] = ' ';\\n\\t\\t\\tline[129] = ' ';\\n\\t\\t\\tline[130] = ' ';\\n\\t\\t\\tline[131] = ' ';\\n\\t\\t\\tline[132] = ' ';\\n\\t\\t\\tline[133] = ' ';\\n\\t\\t\\tline[134] = ' ';\\n\\t\\t\\tline[135] = ' ';\\n\\t\\t\\tline[136] = ' ';\\n\\t\\t\\tline[137] = ' ';\\n\\t\\t\\tline[138] = ' ';\\n\\t\\t\\tline[139] = ' ';\\n\\t\\t\\tline[140] = ' ';\\n\\t\\t\\tline[141] = ' ';\\n\\t\\t\\tline[142] = ' ';\\n\\t\\t\\tline[143] = ' ';\\n\\t\\t\\tline[144] = ' ';\\n\\t\\t\\tline[145] = ' ';\\n\\t\\t\\tline[146] = ' ';\\n\\t\\t\\tline[147] = ' ';\\n\\t\\t\\tline[148] = ' ';\\n\\t\\t\\tline[149] = ' ';\\n\\t\\t\\tline[150] = ' ';\\n\\t\\t\\tline[151] = ' ';\\n\\t\\t\\tline[152] = ' ';\\n\\t\\t\\tline[153] = ' ';\\n\\t\\t\\tline[154] = ' ';\\n\\t\\t\\tline[155] = ' ';\\n\\t\\t\\tline[156] = ' ';\\n\\t\\t\\tline[157] = ' ';\\n\\t\\t\\tline[158] = ' ';\\n\\t\\t\\tline[159] = ' ';\\n\\t\\t\\tline[160] = ' ';\\n\\t\\t\\tline[161] = ' ';\\n\\t\\t\\tline[162] = ' ';\\n\\t\\t\\tline[163] = ' ';\\n\\t\\t\\tline[164] = ' ';\\n\\t\\t\\tline[165] = ' ';\\n\\t\\t\\tline[166] = ' ';\\n\\t\\t\\tline[167] = ' ';\\n\\t\\t\\tline[168] = ' ';\\n\\t\\t\\tline[169] = ' ';\\n\\t\\t\\tline[170] = ' ';\\n\\t\\t\\tline[171] = ' ';\\n\\t\\t\\tline[172] = ' ';\\n\\t\\t\\tline[173] = ' ';\\n\\t\\t\\tline[174] = ' ';\\n\\t\\t\\tline[175] = ' ';\\n\\t\\t\\tline[176] = ' ';\\n\\t\\t\\tline[177] = ' ';\\n\\t\\t\\tline[178] = ' ';\\n\\t\\t\\tline[179] = ' ';\\n\\t\\t\\tline[180] = ' ';\\n\\t\\t\\tline[181] = ' ';\\n\\t\\t\\tline[182] = ' ';\\n\\t\\t\\tline[183] = ' ';\\n\\t\\t\\tline[184] = ' ';\\n\\t\\t\\tline[185] = ' ';\\n\\t\\t\\tline[186] = ' ';\\n\\t\\t\\tline[18",
+   "verdict": "invalid",
+   "problems": [
+    "the JSON object is not closed"
+   ]
+  },
+  {
+   "round": 2,
+   "model_call": {
+    "seconds": 104.2,
+    "prompt_tokens": 5364,
+    "reply_tokens": 890
+   },
+   "reply": "```json\n{\n  \"name\": \"MultiplicationTable\",\n  \"wish\": \"ein Programm, das zu einer eingetippten Zahl von 1 bis 10 die Einmaleins-Reihe bis zehn untereinander zeigt. Window content: Zehn Zeilen der Form '1 x 7 = 7' bis '10 x 7 = 70'. Interaction: Zahl tippen und Return druecken, die Reihe erscheint. Return zeigt das Ergebnis und leert die Eingabe.\",\n  \"panes\": [\n    {\n      \"id\": \"label\",\n      \"kind\": \"static\",\n      \"title\": \"Number (1-10):\",\n      \"h\": 20,\n      \"v\": 20\n    },\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 120,\n      \"v\": 18,\n      \"w\": 60\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"\",\n      \"h\": 100,\n      \"v\": 20,\n      \"w\": 180,\n      \"height\": 160\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"label\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"handlers\": {\n    \"ok\": \"Str255 input, output, line;\\nshort i, n, num;\\nfMain_field->GetTextString(input);\\nif (input[0] > 0) {\\n\\tStringToNum(input, &num);\\n\\tif (num >= 1 && num <= 10) {\\n\\t\\tBlockMove(\\\"\\\\p\\\", output, 2);\\n\\t\\tn = 0;\\n\\t\\tfor (i = 1; i <= 10; i++) {\\n\\t\\t\\tStr255 temp;\\n\\t\\t\\tshort result = i * num;\\n\\t\\t\\tNumToString(i, temp);\\n\\t\\t\\tline[0] = 0;\\n\\t\\t\\tline[1] = '1'; line[2] = ' '; line[3] = 'x'; line[4] = ' ';\\n\\t\\t\\tline[5] = '7'; line[6] = ' '; line[7] = '='; line[8] = ' ';\\n\\t\\t\\tline[9] = '7';\\n\\t\\t\\tline[10] = '\\\\r';\\n\\t\\t\\tfor (short j = 0; j < line[0]; j++) {\\n\\t\\t\\t\\toutput[++n] = line[j+1];\\n\\t\\t\\t}\\n\\t\\t\\toutput[++n] = '\\\\r';\\n\\t\\t}\\n\\t\\toutput[0] = n;\\n\\t\\tfMain_result->SetTextString(output);\\n\\t\\tfMain_field->SetTextString(\\\"\\\\p\\\");\\n\\t} else {\\n\\t\\tfMain_result->SetTextString(\\\"\\\\pNumber must be 1-10\\\");\\n\\t}\\n} else {\\n\\tfMain_result->SetTextString(\\\"\\\\pPlease enter a number\\\");\\n}\"\n  },\n  \"test\": [\n    {\n      \"type\": \"7\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"1 x 7 = 7\\r2 x 7 = 14\\r3 x 7 = 21\\r4 x 7 = 28\\r5 x 7 = 35\\r6 x 7 = 42\\r7 x 7 = 49\\r8 x 7 = 56\\r9 x 7 = 63\\r10 x 7 = 70\\r\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "Einmaleins",
+    "wish": "ein Programm, das zu einer eingetippten Zahl von 1 bis 10 die Einmaleins-Reihe bis zehn untereinander zeigt",
+    "panes": [
+     {
+      "id": "label",
+      "kind": "static",
+      "title": "Number (1-10):",
+      "h": 20,
+      "v": 20
+     },
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 120,
+      "v": 18,
+      "w": 60
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 60
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "",
+      "h": 100,
+      "v": 20,
+      "w": 180,
+      "height": 160
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "label",
+       "ok"
+      ]
+     }
+    ],
+    "handlers": {
+     "ok": "Str255 input, output, line;\nshort i, n, num;\nfMain_field->GetTextString(input);\nif (input[0] > 0) {\n\tStringToNum(input, &num);\n\tif (num >= 1 && num <= 10) {\n\t\tBlockMove(\"\\p\", output, 2);\n\t\tn = 0;\n\t\tfor (i = 1; i <= 10; i++) {\n\t\t\tStr255 temp;\n\t\t\tshort result = i * num;\n\t\t\tNumToString(i, temp);\n\t\t\tline[0] = 0;\n\t\t\tline[1] = '1'; line[2] = ' '; line[3] = 'x'; line[4] = ' ';\n\t\t\tline[5] = '7'; line[6] = ' '; line[7] = '='; line[8] = ' ';\n\t\t\tline[9] = '7';\n\t\t\tline[10] = '\\r';\n\t\t\tfor (short j = 0; j < line[0]; j++) {\n\t\t\t\toutput[++n] = line[j+1];\n\t\t\t}\n\t\t\toutput[++n] = '\\r';\n\t\t}\n\t\toutput[0] = n;\n\t\tfMain_result->SetTextString(output);\n\t\tfMain_field->SetTextString(\"\\p\");\n\t} else {\n\t\tfMain_result->SetTextString(\"\\pNumber must be 1-10\");\n\t}\n} else {\n\tfMain_result->SetTextString(\"\\pPlease enter a number\");\n}"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "7"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "= 63"
+     },
+     {
+      "expect": "= 70"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "3"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "= 27"
+     },
+     {
+      "expect": "= 30"
+     }
+    ]
+   },
+   "verdict": "invalid",
+   "problems": [
+    "panes[3].title: a static needs a title"
+   ]
+  }
+ ],
+ "final": "invalid"
+}

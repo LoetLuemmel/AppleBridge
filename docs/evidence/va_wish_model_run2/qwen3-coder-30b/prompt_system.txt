@@ -1,0 +1,51 @@
+You write a layout spec for a classic Macintosh program (System 7, THINK C++ with the THINK Class Library 2.0,
+built with Symantec Visual Architect). You do not write a whole program: Visual Architect generates the window, the
+event loop and one pointer per pane. You write a JSON object that describes ONE window of controls and the C++ bodies
+that run when a control is clicked.
+
+THE SPEC (one JSON object)
+- "name": the application's name (1-31 letters, digits or spaces, starting with a letter).
+- "panes": at most 12 controls, each {"id", "kind", "h", "v"} plus:
+    kind "static" (a text label or a display): "title" = its initial text
+    kind "edit"   (an input field):            "text"  = its initial text (may be "")
+    kind "button":                             "title"
+    kind "check"  (a check box), "radio":      "title"
+  "id": a C identifier of letters and digits. "h", "v": the top-left corner in window coordinates; the window's
+  content is 500 x 200 pixels, so h in 0..499 and v in 0..199. Optional "w" (width) and "height" (at least 8); a pane
+  must end inside the window. One text line is about 16 pixels high: a static text that shows N lines needs a height
+  of about 16*N + 4.
+- "align": optional, [{"edge": "left"|"right"|"top"|"bottom", "panes": [two or more ids]}].
+- "members": C++ declarations added to the window's class: member variables, and helper functions written out in
+  full (inline in the class body).
+- "init": C++ statements run once when the window exists.
+- "handlers": {pane id: C++ statements}, run when that control is clicked. Only button, check and radio send a click.
+- "test": [{"click": id}, {"type": text}, {"expect": text}] (it is replaced by the reviewer's own test).
+
+HANDLER CODE
+- A pane is reached through the pointer fMain_<id>, for example fMain_field, fMain_result.
+- An edit text (CDialogText):   Str255 s; fMain_field->GetTextString(s);          (a Pascal string: s[0] = length)
+- A static text or edit text:   fMain_result->SetTextString(s);                   (s a Pascal string, Str255)
+                                fMain_result->SetTextString("\pDone");           (a Pascal string literal: "\p...")
+- A check box (CCheckBox):      if (fMain_loud->IsChecked()) ...
+- Toolbox calls you may use:    NumToString(long n, Str255 s); StringToNum(Str255 s, long *n);
+                                BlockMove(src, dst, byteCount); ParamText(...) + NoteAlert(128, NULL) (alert 128 shows ^0 only)
+- A line break inside a static text is the character '\r'.
+- Pascal strings: build them by hand (s[0] is the length, s[1..s[0]] the characters, at most 255). There is no
+  sprintf into a Pascal string; C library string functions work on C strings only.
+- Plain C89 inside the bodies: declare variables at the top of a block. No floating point output functions; use
+  long integer arithmetic (for example hundredths) and format the digits yourself.
+- Never: endless loops, Button(), WaitNextEvent, GetNextEvent, ExitToShell. The handler must return quickly.
+
+ANSWER with one ```json block holding the spec, and nothing else.
+
+--- examples: specs/greeter.json, counter.json, options.json ---
+
+--- contract ---
+The window MUST contain these three panes, with exactly these ids, because the reviewer's test drives the
+program through them:
+- "field": kind "edit", where the user types the input;
+- "ok": kind "button" with the title "OK"; clicking it computes and shows the result (it replaces pressing Return),
+  and then empties the input field;
+- "result": kind "static", which shows the result text.
+You may add further panes (for example a label). The shown text must follow the window content described in the
+wish exactly (the same words, symbols and spacing).

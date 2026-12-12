@@ -2,7 +2,8 @@
 
 Pinned here:
   - find_origin: the centre of a button title Vision read, minus the pane's centre in window coordinates, is the
-    window's content origin; an ambiguous or unread title gives no origin rather than a guess;
+    window's content origin; an ambiguous or unread title gives no origin rather than a guess; the window's own
+    title bar is the last resort;
   - click_point: a check box is clicked on its box, a button in its centre;
   - found: an expected text matches inside a longer read line, whitespace-insensitively, and only above the
     confidence floor (Vision reports garbled reads at 0.3-0.5).
@@ -53,6 +54,24 @@ def test_no_origin_without_a_clear_read():
     two = [box("Greet", 149, 150), box("Greet", 400, 300)]
     assert W.find_origin(SPEC, NAMES, PANES, two) is None
     assert W.find_origin(SPEC, NAMES, PANES, [box("Greet", 149, 150, conf=0.4)]) is None
+
+
+def test_origin_from_the_window_title_as_last_resort():
+    """ggT by qwen2.5-coder:32b (model run 2, 2026-12-12): titles "OK" and "ggT: -", neither read; the title bar
+    read as one box at x 194, y 26, w 134, h 17 -> origin (194+67-262, 26+8.5+7) = (-1, 42), the button anchor's
+    (0, 42) within the measured spread."""
+    spec = {"name": "T", "panes": [{"id": "ok", "kind": "button", "title": "OK", "h": 20, "v": 60}]}
+    names = {"ok": "Butn11"}
+    panes = [{"name": "Butn11", "h": 20, "v": 60, "width": 59, "height": 20}]
+    title = {"text": "AppleBridge Demo 1", "conf": 1.0, "x": 194, "y": 26, "w": 134, "h": 17}
+    assert W.find_origin(spec, names, panes, [title]) == (-1, 42)
+    assert W.find_origin(spec, names, panes, [dict(title, conf=0.3)]) is None
+    assert W.find_origin(spec, names, panes, [title, dict(title, x=600)]) is None   # two such windows: no guess
+
+
+def test_a_pane_title_still_wins_over_the_window_title():
+    title = {"text": "AppleBridge Demo 1", "conf": 1.0, "x": 500, "y": 500, "w": 134, "h": 17}
+    assert W.find_origin(SPEC, NAMES, PANES, [box("Greet", 149, 150), title]) == (100, 80)
 
 
 def test_click_points():

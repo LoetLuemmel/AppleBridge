@@ -1,0 +1,182 @@
+{
+ "wish": "f19_rueckwaerts",
+ "t1": "f19",
+ "model": "qwen3-coder:30b",
+ "options": {
+  "num_ctx": 8192,
+  "num_predict": 3000,
+  "temperature": 0.2,
+  "use_mmap": false
+ },
+ "rounds": [
+  {
+   "round": 1,
+   "model_call": {
+    "seconds": 36.1,
+    "prompt_tokens": 2310,
+    "reply_tokens": 461
+   },
+   "reply": "```json\n{\n  \"name\": \"TextReverser\",\n  \"wish\": \"ein Programm, das einen eingetippten Satz nach Return rueckwaerts geschrieben darunter anzeigt\\nWindow content: Oben die getippte Zeile, darunter nach Return derselbe Text in umgekehrter Zeichenfolge\\nInteraction: Text tippen, Backspace loescht, Return zeigt die umgedrehte Fassung\",\n  \"panes\": [\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 20,\n      \"v\": 20,\n      \"w\": 460\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"\",\n      \"h\": 20,\n      \"v\": 100,\n      \"w\": 460,\n      \"height\": 32\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"top\",\n      \"panes\": [\n        \"ok\"\n      ]\n    }\n  ],\n  \"handlers\": {\n    \"ok\": \"Str255 input, output;\\nshort i, len;\\nfMain_field->GetTextString(input);\\nlen = input[0];\\noutput[0] = len;\\nfor (i = 1; i <= len; i++)\\n\\toutput[len - i + 1] = input[i];\\nfMain_result->SetTextString(output);\\nfMain_field->SetTextString(\\\"\\\\p\\\");\"\n  },\n  \"test\": [\n    {\n      \"type\": \"hello\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"olleh\"\n    },\n    {\n      \"type\": \"world\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"dlrow\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "Rueckwaerts",
+    "wish": "ein Programm, das einen eingetippten Satz nach Return rueckwaerts geschrieben darunter anzeigt",
+    "panes": [
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 20,
+      "v": 20,
+      "w": 460
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 60
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "",
+      "h": 20,
+      "v": 100,
+      "w": 460,
+      "height": 32
+     }
+    ],
+    "align": [
+     {
+      "edge": "top",
+      "panes": [
+       "ok"
+      ]
+     }
+    ],
+    "handlers": {
+     "ok": "Str255 input, output;\nshort i, len;\nfMain_field->GetTextString(input);\nlen = input[0];\noutput[0] = len;\nfor (i = 1; i <= len; i++)\n\toutput[len - i + 1] = input[i];\nfMain_result->SetTextString(output);\nfMain_field->SetTextString(\"\\p\");"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "Mond 42"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "dnoM"
+     },
+     {
+      "expect": "24 dnoM"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "Rotne"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "entoR"
+     }
+    ]
+   },
+   "verdict": "invalid",
+   "problems": [
+    "panes[2].title: a static needs a title",
+    "align[0].panes: at least two pane ids"
+   ]
+  },
+  {
+   "round": 2,
+   "model_call": {
+    "seconds": 38.3,
+    "prompt_tokens": 2826,
+    "reply_tokens": 461
+   },
+   "reply": "```json\n{\n  \"name\": \"TextReverser\",\n  \"wish\": \"ein Programm, das einen eingetippten Satz nach Return rueckwaerts geschrieben darunter anzeigt\\nWindow content: Oben die getippte Zeile, darunter nach Return derselbe Text in umgekehrter Zeichenfolge\\nInteraction: Text tippen, Backspace loescht, Return zeigt die umgedrehte Fassung\",\n  \"panes\": [\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 20,\n      \"v\": 20,\n      \"w\": 460\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"\",\n      \"h\": 20,\n      \"v\": 100,\n      \"w\": 460,\n      \"height\": 32\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"top\",\n      \"panes\": [\n        \"ok\"\n      ]\n    }\n  ],\n  \"handlers\": {\n    \"ok\": \"Str255 input, output;\\nshort i, len;\\nfMain_field->GetTextString(input);\\nlen = input[0];\\noutput[0] = len;\\nfor (i = 1; i <= len; i++)\\n\\toutput[len - i + 1] = input[i];\\nfMain_result->SetTextString(output);\\nfMain_field->SetTextString(\\\"\\\\p\\\");\"\n  },\n  \"test\": [\n    {\n      \"type\": \"hello\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"olleh\"\n    },\n    {\n      \"type\": \"world\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"dlrow\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "Rueckwaerts",
+    "wish": "ein Programm, das einen eingetippten Satz nach Return rueckwaerts geschrieben darunter anzeigt",
+    "panes": [
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 20,
+      "v": 20,
+      "w": 460
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 60
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "",
+      "h": 20,
+      "v": 100,
+      "w": 460,
+      "height": 32
+     }
+    ],
+    "align": [
+     {
+      "edge": "top",
+      "panes": [
+       "ok"
+      ]
+     }
+    ],
+    "handlers": {
+     "ok": "Str255 input, output;\nshort i, len;\nfMain_field->GetTextString(input);\nlen = input[0];\noutput[0] = len;\nfor (i = 1; i <= len; i++)\n\toutput[len - i + 1] = input[i];\nfMain_result->SetTextString(output);\nfMain_field->SetTextString(\"\\p\");"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "Mond 42"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "dnoM"
+     },
+     {
+      "expect": "24 dnoM"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "Rotne"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "entoR"
+     }
+    ]
+   },
+   "verdict": "invalid",
+   "problems": [
+    "panes[2].title: a static needs a title",
+    "align[0].panes: at least two pane ids"
+   ]
+  }
+ ],
+ "final": "invalid"
+}

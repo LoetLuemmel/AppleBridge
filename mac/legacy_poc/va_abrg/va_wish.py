@@ -158,7 +158,20 @@ def find_origin(spec, names, panes, boxes):
                 cx = b["x"] + b["w"] / 2.0
                 return round(cx - (p["h"] + p["width"] / 2.0)), round(cy - (p["v"] + p["height"] / 2.0))
             return b["x"] - p["h"] - STATIC_DX, round(cy - p["v"] - STATIC_DY)
+    hits = [b for b in boxes if norm(b["text"]) == WINDOW_TITLE and b.get("conf", 0) >= 0.5]
+    if len(hits) == 1:                                   # the last resort: the title bar, whatever the author wrote
+        b = hits[0]
+        return round(b["x"] + b["w"] / 2.0 + TITLE_DX), round(b["y"] + b["h"] / 2.0 + TITLE_DY)
     return None
+
+
+# The template's window title, and where the content origin lies from the centre of its read box. Measured on
+# 2026-12-12 over 8 program starts on mbp2013 (model runs 1 and 2): the title read at confidence 1.0 every time, and
+# the origin found from a button or static text lay at dx -260..-265, dy 3.5..8.5 from it. A program whose only
+# titles are "OK" (two characters, which Vision does not read) and a blank or one-character static had no anchor and
+# came back as `error` with its window drawn correctly (model run 2: qwen2.5-coder:32b, ggT and Rueckwaerts).
+WINDOW_TITLE = "AppleBridge Demo 1"
+TITLE_DX, TITLE_DY = -262, 7
 
 
 # Where a TCL program's first window opens, title bar included, with room to spare. Read on its own when the full
@@ -225,7 +238,7 @@ def run(spec, keep=False, shots=None):
             origin = find_origin(spec, names, panes, read_region(shot0, START_REGION))
         out["origin"] = origin
         if origin is None:
-            raise RuntimeError("the program's window was not found (no button title read on screen)")
+            raise RuntimeError("the program's window was not found (no button, static or window title read on screen)")
         by = {q["name"]: q for q in panes}
         kind = {q["id"]: q["kind"] for q in spec["panes"]}
         ok = True
