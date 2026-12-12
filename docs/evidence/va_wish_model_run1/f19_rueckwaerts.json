@@ -1,0 +1,222 @@
+{
+ "wish": "f19_rueckwaerts",
+ "t1": "f19",
+ "model": "qwen14-s20b1",
+ "options": {
+  "num_ctx": 8192,
+  "num_predict": 3000,
+  "temperature": 0.2,
+  "use_mmap": false
+ },
+ "rounds": [
+  {
+   "round": 1,
+   "model_call": {
+    "seconds": 57.4,
+    "prompt_tokens": 206,
+    "reply_tokens": 380
+   },
+   "reply": "```json\n{\n  \"name\": \"EchoReverser\",\n  \"panes\": [\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 20,\n      \"v\": 20,\n      \"w\": 360\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 180,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"\",\n      \"h\": 20,\n      \"v\": 100,\n      \"w\": 360,\n      \"height\": 48\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"field\",\n        \"result\"\n      ]\n    },\n    {\n      \"edge\": \"top\",\n      \"panes\": [\n        \"ok\",\n        \"result\"\n      ]\n    }\n  ],\n  \"handlers\": {\n    \"ok\": \"Str255 s, rev;\\nshort i, n;\\nfMain_field->GetTextString(s);\\nn = s[0];\\nfor (i = 1; i <= n; i++)\\n\\trev[n - i + 1] = s[i];\\nrev[0] = n;\\nfMain_result->SetTextString(rev);\\nfMain_field->SetTextString(\\\"\\\\p\\\");\"\n  },\n  \"test\": [\n    {\n      \"type\": \"Hello World!\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"!dlroW olleH\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "Rueckwaerts",
+    "panes": [
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 20,
+      "v": 20,
+      "w": 360
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 180,
+      "v": 60
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "",
+      "h": 20,
+      "v": 100,
+      "w": 360,
+      "height": 48
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "field",
+       "result"
+      ]
+     },
+     {
+      "edge": "top",
+      "panes": [
+       "ok",
+       "result"
+      ]
+     }
+    ],
+    "handlers": {
+     "ok": "Str255 s, rev;\nshort i, n;\nfMain_field->GetTextString(s);\nn = s[0];\nfor (i = 1; i <= n; i++)\n\trev[n - i + 1] = s[i];\nrev[0] = n;\nfMain_result->SetTextString(rev);\nfMain_field->SetTextString(\"\\p\");"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "Mond 42"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "dnoM"
+     },
+     {
+      "expect": "24 dnoM"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "Rotne"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "entoR"
+     }
+    ],
+    "wish": "ein Programm, das einen eingetippten Satz nach Return rueckwaerts geschrieben darunter anzeigt"
+   },
+   "verdict": "invalid",
+   "problems": [
+    "panes[2].title: a static needs a title"
+   ]
+  },
+  {
+   "round": 2,
+   "model_call": {
+    "seconds": 35.6,
+    "prompt_tokens": 41,
+    "reply_tokens": 237
+   },
+   "reply": "{\"name\":\"EchoReverser\",\"panes\":[{\"id\":\"field\",\"kind\":\"edit\",\"text\":\"\",\"h\":20,\"v\":20,\"w\":360},{\"id\":\"ok\",\"kind\":\"button\",\"title\":\"OK\",\"h\":180,\"v\":60},{\"id\":\"result\",\"kind\":\"static\",\"title\":\" \",\"h\":20,\"v\":100,\"w\":360,\"height\":48}],\"align\":[{\"edge\":\"left\",\"panes\":[\"field\",\"result\"]},{\"edge\":\"top\",\"panes\":[\"ok\",\"result\"]}],\"handlers\":{\"ok\":\"Str255 s, rev;\\nshort i, n;\\nfMain_field->GetTextString(s);\\nn = s[0];\\nfor (i = 1; i <= n; i++)\\n\\trev[n - i + 1] = s[i];\\nrev[0] = n;\\nfMain_result->SetTextString(rev);\\nfMain_field->SetTextString(\\\"\\\\p\\\");\"},\"test\":[{\"type\":\"Hello World!\"},{\"click\":\"ok\"},{\"expect\":\"!dlroW olleH\"}]}",
+   "spec": {
+    "name": "Rueckwaerts",
+    "panes": [
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 20,
+      "v": 20,
+      "w": 360
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 180,
+      "v": 60
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": " ",
+      "h": 20,
+      "v": 100,
+      "w": 360,
+      "height": 48
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "field",
+       "result"
+      ]
+     },
+     {
+      "edge": "top",
+      "panes": [
+       "ok",
+       "result"
+      ]
+     }
+    ],
+    "handlers": {
+     "ok": "Str255 s, rev;\nshort i, n;\nfMain_field->GetTextString(s);\nn = s[0];\nfor (i = 1; i <= n; i++)\n\trev[n - i + 1] = s[i];\nrev[0] = n;\nfMain_result->SetTextString(rev);\nfMain_field->SetTextString(\"\\p\");"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "Mond 42"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "dnoM"
+     },
+     {
+      "expect": "24 dnoM"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "Rotne"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "entoR"
+     }
+    ],
+    "wish": "ein Programm, das einen eingetippten Satz nach Return rueckwaerts geschrieben darunter anzeigt"
+   },
+   "first_error": "RuntimeError(\"the program's window was not found (no button title read on screen)\")",
+   "result": {
+    "spec": "Rueckwaerts",
+    "verdict": "error",
+    "steps": [],
+    "t": {
+     "layout": 28.1,
+     "code": 101.4,
+     "build": 121.8,
+     "total": 129.3
+    },
+    "names": {
+     "field": "Edit10",
+     "ok": "Butn11",
+     "result": "Stat12"
+    },
+    "layout": [],
+    "build": {
+     "compiled": true,
+     "errors": [],
+     "seconds": 41.3
+    },
+    "app": {
+     "size": "575203",
+     "creator": "????"
+    },
+    "origin": null,
+    "error": "RuntimeError(\"the program's window was not found (no button title read on screen)\")"
+   },
+   "verdict": "error"
+  }
+ ],
+ "final": "error"
+}

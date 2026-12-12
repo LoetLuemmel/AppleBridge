@@ -1,0 +1,232 @@
+{
+ "wish": "f03_ggt",
+ "t1": "f03",
+ "model": "qwen14-s20b1",
+ "options": {
+  "num_ctx": 8192,
+  "num_predict": 3000,
+  "temperature": 0.2,
+  "use_mmap": false
+ },
+ "rounds": [
+  {
+   "round": 1,
+   "model_call": {
+    "seconds": 87.7,
+    "prompt_tokens": 216,
+    "reply_tokens": 592
+   },
+   "reply": "```json\n{\n  \"name\": \"GCD\",\n  \"wish\": \"A program that shows the greatest common divisor of two typed numbers. The input line reads '12 18' and below it 'ggT: 6'. Interaction: type two numbers separated by a space, press Return to compute. Return shows the result and empties the input field.\",\n  \"panes\": [\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 20,\n      \"v\": 20,\n      \"w\": 160\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"-\",\n      \"h\": 120,\n      \"v\": 84,\n      \"w\": 120\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"field\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"members\": \"long gcd(long a, long b) {\\n\\twhile (b != 0) {\\n\\t\\tlong t = b;\\n\\t\\tb = a % b;\\n\\t\\ta = t;\\n\\t}\\n\\treturn a;\\n}\",\n  \"handlers\": {\n    \"ok\": \"Str255 s, out;\\nshort i, n;\\nlong num1, num2;\\nfMain_field->GetTextString(s);\\nif (s[0] >= 3 && StringToNum(s + 1, &num1) == noErr && StringToNum(s + 1 + s[1], &num2) == noErr) {\\n\\tlong g = gcd(num1, num2);\\n\\tBlockMove(\\\"\\\\pggT: \\\", out, 6);\\n\\tn = out[0];\\n\\tNumToString(g, s);\\n\\tfor (i = 1; i <= s[0] && n < 250; i++)\\n\\t\\tout[++n] = s[i];\\n\\tout[0] = n;\\n\\tfMain_result->SetTextString(out);\\n} else {\\n\\tfMain_result->SetTextString(\\\"\\\\p-\\\");\\n}\\nfMain_field->SetTextString(\\\"\\\\p\\\")\"\n  },\n  \"test\": [\n    {\n      \"type\": \"12 18\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"ggT: 6\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "GroessterTeiler",
+    "wish": "ein Programm, das den groessten gemeinsamen Teiler von zwei eingetippten, durch ein Leerzeichen getrennten Zahlen anzeigt",
+    "panes": [
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 20,
+      "v": 20,
+      "w": 160
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 60
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "-",
+      "h": 120,
+      "v": 84,
+      "w": 120
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "field",
+       "ok"
+      ]
+     }
+    ],
+    "members": "long gcd(long a, long b) {\n\twhile (b != 0) {\n\t\tlong t = b;\n\t\tb = a % b;\n\t\ta = t;\n\t}\n\treturn a;\n}",
+    "handlers": {
+     "ok": "Str255 s, out;\nshort i, n;\nlong num1, num2;\nfMain_field->GetTextString(s);\nif (s[0] >= 3 && StringToNum(s + 1, &num1) == noErr && StringToNum(s + 1 + s[1], &num2) == noErr) {\n\tlong g = gcd(num1, num2);\n\tBlockMove(\"\\pggT: \", out, 6);\n\tn = out[0];\n\tNumToString(g, s);\n\tfor (i = 1; i <= s[0] && n < 250; i++)\n\t\tout[++n] = s[i];\n\tout[0] = n;\n\tfMain_result->SetTextString(out);\n} else {\n\tfMain_result->SetTextString(\"\\p-\");\n}\nfMain_field->SetTextString(\"\\p\")"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "84 36"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "ggT: 12"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "91 65"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "ggT: 13"
+     }
+    ]
+   },
+   "result": {
+    "spec": "GroessterTeiler",
+    "verdict": "compile",
+    "steps": [],
+    "t": {
+     "layout": 28.7,
+     "code": 101.5,
+     "total": 101.5
+    },
+    "names": {
+     "field": "Edit10",
+     "ok": "Butn11",
+     "result": "Stat12"
+    },
+    "layout": [],
+    "build": {
+     "compiled": false,
+     "errors": [
+      {
+       "part": "handlers.ok",
+       "file": "CMain.cp",
+       "line": 63,
+       "message": "voids have no value, ctors and dtors have no return value"
+      },
+      {
+       "part": "handlers.ok",
+       "file": "CMain.cp",
+       "line": 76,
+       "message": "';' expected"
+      }
+     ],
+     "seconds": 41.2
+    }
+   },
+   "verdict": "compile"
+  },
+  {
+   "round": 2,
+   "model_call": {
+    "seconds": 90.7,
+    "prompt_tokens": 58,
+    "reply_tokens": 593
+   },
+   "reply": "```json\n{\n  \"name\": \"GCD\",\n  \"wish\": \"A program that shows the greatest common divisor of two typed numbers. The input line reads '12 18' and below it 'ggT: 6'. Interaction: type two numbers separated by a space, press Return to compute. Return shows the result and empties the input field.\",\n  \"panes\": [\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 20,\n      \"v\": 20,\n      \"w\": 160\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"-\",\n      \"h\": 120,\n      \"v\": 84,\n      \"w\": 120\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"field\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"members\": \"long gcd(long a, long b) {\\n\\twhile (b != 0) {\\n\\t\\tlong t = b;\\n\\t\\tb = a % b;\\n\\t\\ta = t;\\n\\t}\\n\\treturn a;\\n}\",\n  \"handlers\": {\n    \"ok\": \"Str255 s, out;\\nshort i, n;\\nlong num1, num2;\\nfMain_field->GetTextString(s);\\nif (s[0] >= 3 && StringToNum(s + 1, &num1) == noErr && StringToNum(s + 1 + s[1], &num2) == noErr) {\\n\\tlong g = gcd(num1, num2);\\n\\tBlockMove(\\\"\\\\pggT: \\\", out, 6);\\n\\tn = out[0];\\n\\tNumToString(g, s);\\n\\tfor (i = 1; i <= s[0] && n < 250; i++)\\n\\t\\tout[++n] = s[i];\\n\\tout[0] = n;\\n\\tfMain_result->SetTextString(out);\\n} else {\\n\\tfMain_result->SetTextString(\\\"\\\\p-\\\");\\n}\\nfMain_field->SetTextString(\\\"\\\\p\\\");\"\n  },\n  \"test\": [\n    {\n      \"type\": \"12 18\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"ggT: 6\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "GroessterTeiler",
+    "wish": "ein Programm, das den groessten gemeinsamen Teiler von zwei eingetippten, durch ein Leerzeichen getrennten Zahlen anzeigt",
+    "panes": [
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 20,
+      "v": 20,
+      "w": 160
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 60
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "-",
+      "h": 120,
+      "v": 84,
+      "w": 120
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "field",
+       "ok"
+      ]
+     }
+    ],
+    "members": "long gcd(long a, long b) {\n\twhile (b != 0) {\n\t\tlong t = b;\n\t\tb = a % b;\n\t\ta = t;\n\t}\n\treturn a;\n}",
+    "handlers": {
+     "ok": "Str255 s, out;\nshort i, n;\nlong num1, num2;\nfMain_field->GetTextString(s);\nif (s[0] >= 3 && StringToNum(s + 1, &num1) == noErr && StringToNum(s + 1 + s[1], &num2) == noErr) {\n\tlong g = gcd(num1, num2);\n\tBlockMove(\"\\pggT: \", out, 6);\n\tn = out[0];\n\tNumToString(g, s);\n\tfor (i = 1; i <= s[0] && n < 250; i++)\n\t\tout[++n] = s[i];\n\tout[0] = n;\n\tfMain_result->SetTextString(out);\n} else {\n\tfMain_result->SetTextString(\"\\p-\");\n}\nfMain_field->SetTextString(\"\\p\");"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "84 36"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "ggT: 12"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "91 65"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "ggT: 13"
+     }
+    ]
+   },
+   "result": {
+    "spec": "GroessterTeiler",
+    "verdict": "compile",
+    "steps": [],
+    "t": {
+     "layout": 27.5,
+     "code": 100.2,
+     "total": 100.2
+    },
+    "names": {
+     "field": "Edit10",
+     "ok": "Butn11",
+     "result": "Stat12"
+    },
+    "layout": [],
+    "build": {
+     "compiled": false,
+     "errors": [
+      {
+       "part": "handlers.ok",
+       "file": "CMain.cp",
+       "line": 63,
+       "message": "voids have no value, ctors and dtors have no return value"
+      }
+     ],
+     "seconds": 41.3
+    }
+   },
+   "verdict": "compile"
+  }
+ ],
+ "final": "compile"
+}

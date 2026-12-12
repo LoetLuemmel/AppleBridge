@@ -1,0 +1,349 @@
+{
+ "wish": "f01_einmaleins",
+ "t1": "f01",
+ "model": "qwen14-s20b1",
+ "options": {
+  "num_ctx": 8192,
+  "num_predict": 3000,
+  "temperature": 0.2,
+  "use_mmap": false
+ },
+ "rounds": [
+  {
+   "round": 1,
+   "model_call": {
+    "seconds": 182.1,
+    "prompt_tokens": 2325,
+    "reply_tokens": 925
+   },
+   "reply": "```json\n{\n  \"name\": \"Einmaleins\",\n  \"wish\": \"ein Programm, das zu einer eingetippten Zahl von 1 bis 10 die Einmaleins-Reihe bis zehn untereinander zeigt. Die Zeilen sind der Form '1 x 7 = 7' bis '10 x 7 = 70'. Return zeigt das Ergebnis und leert die Eingabe.\",\n  \"panes\": [\n    {\n      \"id\": \"label\",\n      \"kind\": \"static\",\n      \"title\": \"Zahl (1-10):\",\n      \"h\": 20,\n      \"v\": 20\n    },\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 140,\n      \"v\": 18,\n      \"w\": 60\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"-\",\n      \"h\": 20,\n      \"v\": 90,\n      \"w\": 380,\n      \"height\": 140\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"label\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"members\": \"long number;\",\n  \"init\": \"number = 0;\",\n  \"handlers\": {\n    \"ok\": \"Str255 s, line;\\nshort i, n;\\nfMain_field->GetTextString(s);\\nif (s[0] >= 1 && s[0] <= 2) {\\n\\tStringToNum(s, &number);\\n\\tif (number >= 1 && number <= 10) {\\n\\t\\tStr255 out = \\\"\\\";\\n\\t\\tshort y = 90;\\n\\t\\tfor (i = 1; i <= 10; i++) {\\n\\t\\t\\tNumToString(i, line);\\n\\t\\t\\tBlockMove(line, s + 1, line[0]);\\n\\t\\t\\ts[line[0] + 1] = ' ';\\n\\t\\t\\tBlockMove(\\\"\\\\px \\\", s + line[0] + 2, 3);\\n\\t\\t\\tNumToString(number, line);\\n\\t\\t\\tBlockMove(line, s + line[0] + 5, line[0]);\\n\\t\\t\\ts[line[0] + 5] = ' ';\\n\\t\\t\\tBlockMove(\\\"\\\\p= \\\", s + line[0] + 6, 3);\\n\\t\\t\\tlong product = (long)i * number;\\n\\t\\t\\tNumToString(product, line);\\n\\t\\t\\tBlockMove(line, s + line[0] + 9, line[0]);\\n\\t\\t\\ts[line[0] + 9] = '\\\\r';\\n\\t\\t\\ts[0] = line[0] + 10;\\n\\t\\t\\tfMain_result->SetTextString(s);\\n\\t\\t}\\n\\t} else {\\n\\t\\tfMain_result->SetTextString(\\\"\\\\pBitte 1 bis 10 eingeben\\\");\\n\\t}\\n} else {\\n\\tfMain_result->SetTextString(\\\"\\\\pBitte 1 bis 10 eingeben\\\");\\n}\\nfMain_field->SetTextString(\\\"\\\\p\\\");\"\n  },\n  \"test\": [\n    {\n      \"type\": \"7\",\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"1 x 7 = 7\\r2 x 7 = 14\\r3 x 7 = 21\\r4 x 7 = 28\\r5 x 7 = 35\\r6 x 7 = 42\\r7 x 7 = 49\\r8 x 7 = 56\\r9 x 7 = 63\\r10 x 7 = 70\"\n    },\n    {\n      \"click\": \"ok\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "Einmaleins",
+    "wish": "ein Programm, das zu einer eingetippten Zahl von 1 bis 10 die Einmaleins-Reihe bis zehn untereinander zeigt",
+    "panes": [
+     {
+      "id": "label",
+      "kind": "static",
+      "title": "Zahl (1-10):",
+      "h": 20,
+      "v": 20
+     },
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 140,
+      "v": 18,
+      "w": 60
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 60
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "-",
+      "h": 20,
+      "v": 90,
+      "w": 380,
+      "height": 140
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "label",
+       "ok"
+      ]
+     }
+    ],
+    "members": "long number;",
+    "init": "number = 0;",
+    "handlers": {
+     "ok": "Str255 s, line;\nshort i, n;\nfMain_field->GetTextString(s);\nif (s[0] >= 1 && s[0] <= 2) {\n\tStringToNum(s, &number);\n\tif (number >= 1 && number <= 10) {\n\t\tStr255 out = \"\";\n\t\tshort y = 90;\n\t\tfor (i = 1; i <= 10; i++) {\n\t\t\tNumToString(i, line);\n\t\t\tBlockMove(line, s + 1, line[0]);\n\t\t\ts[line[0] + 1] = ' ';\n\t\t\tBlockMove(\"\\px \", s + line[0] + 2, 3);\n\t\t\tNumToString(number, line);\n\t\t\tBlockMove(line, s + line[0] + 5, line[0]);\n\t\t\ts[line[0] + 5] = ' ';\n\t\t\tBlockMove(\"\\p= \", s + line[0] + 6, 3);\n\t\t\tlong product = (long)i * number;\n\t\t\tNumToString(product, line);\n\t\t\tBlockMove(line, s + line[0] + 9, line[0]);\n\t\t\ts[line[0] + 9] = '\\r';\n\t\t\ts[0] = line[0] + 10;\n\t\t\tfMain_result->SetTextString(s);\n\t\t}\n\t} else {\n\t\tfMain_result->SetTextString(\"\\pBitte 1 bis 10 eingeben\");\n\t}\n} else {\n\tfMain_result->SetTextString(\"\\pBitte 1 bis 10 eingeben\");\n}\nfMain_field->SetTextString(\"\\p\");"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "7"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "= 63"
+     },
+     {
+      "expect": "= 70"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "3"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "= 27"
+     },
+     {
+      "expect": "= 30"
+     }
+    ]
+   },
+   "verdict": "invalid",
+   "problems": [
+    "panes[3].height: the pane ends outside the window (200)"
+   ]
+  },
+  {
+   "round": 2,
+   "model_call": {
+    "seconds": 144.8,
+    "prompt_tokens": 46,
+    "reply_tokens": 925
+   },
+   "reply": "```json\n{\n  \"name\": \"Einmaleins\",\n  \"wish\": \"ein Programm, das zu einer eingetippten Zahl von 1 bis 10 die Einmaleins-Reihe bis zehn untereinander zeigt. Die Zeilen sind der Form '1 x 7 = 7' bis '10 x 7 = 70'. Return zeigt das Ergebnis und leert die Eingabe.\",\n  \"panes\": [\n    {\n      \"id\": \"label\",\n      \"kind\": \"static\",\n      \"title\": \"Zahl (1-10):\",\n      \"h\": 20,\n      \"v\": 20\n    },\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 140,\n      \"v\": 18,\n      \"w\": 60\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"-\",\n      \"h\": 20,\n      \"v\": 90,\n      \"w\": 380,\n      \"height\": 110\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"label\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"members\": \"long number;\",\n  \"init\": \"number = 0;\",\n  \"handlers\": {\n    \"ok\": \"Str255 s, line;\\nshort i, n;\\nfMain_field->GetTextString(s);\\nif (s[0] >= 1 && s[0] <= 2) {\\n\\tStringToNum(s, &number);\\n\\tif (number >= 1 && number <= 10) {\\n\\t\\tStr255 out = \\\"\\\";\\n\\t\\tshort y = 90;\\n\\t\\tfor (i = 1; i <= 10; i++) {\\n\\t\\t\\tNumToString(i, line);\\n\\t\\t\\tBlockMove(line, s + 1, line[0]);\\n\\t\\t\\ts[line[0] + 1] = ' ';\\n\\t\\t\\tBlockMove(\\\"\\\\px \\\", s + line[0] + 2, 3);\\n\\t\\t\\tNumToString(number, line);\\n\\t\\t\\tBlockMove(line, s + line[0] + 5, line[0]);\\n\\t\\t\\ts[line[0] + 5] = ' ';\\n\\t\\t\\tBlockMove(\\\"\\\\p= \\\", s + line[0] + 6, 3);\\n\\t\\t\\tlong product = (long)i * number;\\n\\t\\t\\tNumToString(product, line);\\n\\t\\t\\tBlockMove(line, s + line[0] + 9, line[0]);\\n\\t\\t\\ts[line[0] + 9] = '\\\\r';\\n\\t\\t\\ts[0] = line[0] + 10;\\n\\t\\t\\tfMain_result->SetTextString(s);\\n\\t\\t}\\n\\t} else {\\n\\t\\tfMain_result->SetTextString(\\\"\\\\pBitte 1 bis 10 eingeben\\\");\\n\\t}\\n} else {\\n\\tfMain_result->SetTextString(\\\"\\\\pBitte 1 bis 10 eingeben\\\");\\n}\\nfMain_field->SetTextString(\\\"\\\\p\\\");\"\n  },\n  \"test\": [\n    {\n      \"type\": \"7\",\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"1 x 7 = 7\\r2 x 7 = 14\\r3 x 7 = 21\\r4 x 7 = 28\\r5 x 7 = 35\\r6 x 7 = 42\\r7 x 7 = 49\\r8 x 7 = 56\\r9 x 7 = 63\\r10 x 7 = 70\"\n    },\n    {\n      \"click\": \"ok\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "Einmaleins",
+    "wish": "ein Programm, das zu einer eingetippten Zahl von 1 bis 10 die Einmaleins-Reihe bis zehn untereinander zeigt",
+    "panes": [
+     {
+      "id": "label",
+      "kind": "static",
+      "title": "Zahl (1-10):",
+      "h": 20,
+      "v": 20
+     },
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 140,
+      "v": 18,
+      "w": 60
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 60
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "-",
+      "h": 20,
+      "v": 90,
+      "w": 380,
+      "height": 110
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "label",
+       "ok"
+      ]
+     }
+    ],
+    "members": "long number;",
+    "init": "number = 0;",
+    "handlers": {
+     "ok": "Str255 s, line;\nshort i, n;\nfMain_field->GetTextString(s);\nif (s[0] >= 1 && s[0] <= 2) {\n\tStringToNum(s, &number);\n\tif (number >= 1 && number <= 10) {\n\t\tStr255 out = \"\";\n\t\tshort y = 90;\n\t\tfor (i = 1; i <= 10; i++) {\n\t\t\tNumToString(i, line);\n\t\t\tBlockMove(line, s + 1, line[0]);\n\t\t\ts[line[0] + 1] = ' ';\n\t\t\tBlockMove(\"\\px \", s + line[0] + 2, 3);\n\t\t\tNumToString(number, line);\n\t\t\tBlockMove(line, s + line[0] + 5, line[0]);\n\t\t\ts[line[0] + 5] = ' ';\n\t\t\tBlockMove(\"\\p= \", s + line[0] + 6, 3);\n\t\t\tlong product = (long)i * number;\n\t\t\tNumToString(product, line);\n\t\t\tBlockMove(line, s + line[0] + 9, line[0]);\n\t\t\ts[line[0] + 9] = '\\r';\n\t\t\ts[0] = line[0] + 10;\n\t\t\tfMain_result->SetTextString(s);\n\t\t}\n\t} else {\n\t\tfMain_result->SetTextString(\"\\pBitte 1 bis 10 eingeben\");\n\t}\n} else {\n\tfMain_result->SetTextString(\"\\pBitte 1 bis 10 eingeben\");\n}\nfMain_field->SetTextString(\"\\p\");"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "7"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "= 63"
+     },
+     {
+      "expect": "= 70"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "3"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "= 27"
+     },
+     {
+      "expect": "= 30"
+     }
+    ]
+   },
+   "result": {
+    "spec": "Einmaleins",
+    "verdict": "fail",
+    "steps": [
+     {
+      "step": {
+       "click": "field"
+      },
+      "at": [
+       170,
+       64
+      ]
+     },
+     {
+      "step": {
+       "type": "7"
+      }
+     },
+     {
+      "step": {
+       "click": "ok"
+      },
+      "at": [
+       49,
+       108
+      ]
+     },
+     {
+      "step": {
+       "expect": "= 63"
+      },
+      "found": false,
+      "read": [
+       "AppleBridge Demo 1",
+       "Zahl (1-101:",
+       "01 Ок 0=",
+       "7",
+       "File",
+       "Edit",
+       "01 0н 0=",
+       "7",
+       "Asplebimidge aliss"
+      ]
+     },
+     {
+      "step": {
+       "expect": "= 70"
+      },
+      "found": false,
+      "read": [
+       "AppleBridge Demo 1",
+       "Zahl (1-101:",
+       "01 Ок 0=",
+       "7",
+       "File",
+       "Edit",
+       "01 0н 0=",
+       "7",
+       "Asplebimidge aliss"
+      ]
+     },
+     {
+      "step": {
+       "click": "field"
+      },
+      "at": [
+       170,
+       64
+      ]
+     },
+     {
+      "step": {
+       "type": "3"
+      }
+     },
+     {
+      "step": {
+       "click": "ok"
+      },
+      "at": [
+       49,
+       108
+      ]
+     },
+     {
+      "step": {
+       "expect": "= 27"
+      },
+      "found": false,
+      "read": [
+       "AppleBridge Demo 1",
+       "Zahl (1-101:",
+       "01 Ок 0=",
+       "3",
+       "File",
+       "Edit",
+       "01 0н 0=",
+       "3",
+       "Apoletr idge alias"
+      ]
+     },
+     {
+      "step": {
+       "expect": "= 30"
+      },
+      "found": false,
+      "read": [
+       "AppleBridge Demo 1",
+       "Zahl (1-101:",
+       "01 Ок 0=",
+       "3",
+       "File",
+       "Edit",
+       "01 0н 0=",
+       "3",
+       "Apoletr idge alias"
+      ]
+     }
+    ],
+    "t": {
+     "layout": 32.3,
+     "code": 106.2,
+     "build": 126.4,
+     "total": 184.9
+    },
+    "names": {
+     "label": "Stat10",
+     "field": "Edit11",
+     "ok": "Butn12",
+     "result": "Stat13"
+    },
+    "layout": [],
+    "build": {
+     "compiled": true,
+     "errors": [],
+     "seconds": 41.9
+    },
+    "app": {
+     "size": "576198",
+     "creator": "????"
+    },
+    "origin": [
+     0,
+     38
+    ]
+   },
+   "verdict": "fail"
+  }
+ ],
+ "final": "fail"
+}

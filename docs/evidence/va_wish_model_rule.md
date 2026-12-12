@@ -32,7 +32,7 @@ feasibility probe of the **author**. With n = 6 it is descriptive and makes **no
 - **Rounds:** one draw (round 1). If the verdict is `invalid` or `compile`, **one** repair round (round 2): the
   same conversation plus the validator's problems, or the compile errors mapped to their handler
   (`va_code.map_errors`). There is no repair after `fail`, because a wrong answer gets no hint.
-- **Pipeline:** `va_wish.run()` as merged in PR #394, guest mbp2013.
+- **Pipeline:** `va_wish.run()` at commit `2714335` (main), guest mbp2013.
 
 ## Counted
 
@@ -49,3 +49,9 @@ feasibility probe of the **author**. With n = 6 it is descriptive and makes **no
 ## Not decided here
 
 Whether this route goes into the Mission 2 pipeline. That needs a larger, frozen wish set and a rule of its own.
+
+---
+
+**Amendment 2026-12-12, after the run, wording only:** the pipeline line named the version by its pull request (#394).
+It now names the same version by its commit, `2714335`, because the repository's doc check refuses progress wording
+in this folder. Nothing that counts changed.

@@ -1,0 +1,40 @@
+{
+ "wish": "f04_binaer",
+ "t1": "f04",
+ "model": "qwen14-s20b1",
+ "options": {
+  "num_ctx": 8192,
+  "num_predict": 3000,
+  "temperature": 0.2,
+  "use_mmap": false
+ },
+ "rounds": [
+  {
+   "round": 1,
+   "model_call": {
+    "seconds": 90.2,
+    "prompt_tokens": 199,
+    "reply_tokens": 583
+   },
+   "reply": "```json\n{\n  \"name\": \"BinaryConverter\",\n  \"wish\": \"A program that converts an entered decimal number to its binary form. Show '0' or '1' below the input field after Return is pressed. The button OK also computes and shows the result, then empties the input field.\",\n  \"panes\": [\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 20,\n      \"v\": 20,\n      \"w\": 160\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"-\",\n      \"h\": 20,\n      \"v\": 100,\n      \"w\": 160\n    }\n  ],\n  \"handlers\": {\n    \"ok\": \"Str255 s, msg;\\nshort i, n;\\nlong num = 0;\\nfMain_field->GetTextString(s);\\nif (s[0] > 0 && StringToNum(s, &num) == noErr && num >= 0) {\\n\\tmsg[0] = 0;\\n\\tfor (i = 31; i >= 0; i--) {\\n\\t\\tif ((num >> i) & 1) {\\n\\t\\t\\tmsg[++msg[0]] = '1';\\n\\t\\t} else {\\n\\t\\t\\tmsg[++msg[0]] = '0';\\n\\t\\t}\\n\\t}\\n\\twhile (msg[0] > 1 && msg[1] == '0') {\\n\\t\\tBlockMove(msg + 2, msg + 1, msg[0]);\\n\\t\\tmsg[0]--;\\n\\t}\\n} else {\\n\\tBlockMove(\\\"\\\\p-\\0\\\", msg, 2);\\n}\\nfMain_result->SetTextString(msg);\\nfMain_field->SetTextString(\\\"\\\\p\\\");\"\n  },\n  \"test\": [\n    {\n      \"type\": \"10\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"1010\"\n    },\n    {\n      \"type\": \"255\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"11111111\"\n    },\n    {\n      \"type\": \"0\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"0\"\n    }\n  ]\n}\n```",
+   "verdict": "invalid",
+   "problems": [
+    "the JSON does not parse: Invalid \\escape: line 30 column 436 (char 1074)"
+   ]
+  },
+  {
+   "round": 2,
+   "model_call": {
+    "seconds": 88.5,
+    "prompt_tokens": 55,
+    "reply_tokens": 583
+   },
+   "reply": "```json\n{\n  \"name\": \"BinaryConverter\",\n  \"wish\": \"A program that converts an entered decimal number to its binary form. Show '0' or '1' below the input field after Return is pressed. The button OK also computes and shows the result, then empties the input field.\",\n  \"panes\": [\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 20,\n      \"v\": 20,\n      \"w\": 160\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"-\",\n      \"h\": 20,\n      \"v\": 100,\n      \"w\": 160\n    }\n  ],\n  \"handlers\": {\n    \"ok\": \"Str255 s, msg;\\nshort i, n;\\nlong num = 0;\\nfMain_field->GetTextString(s);\\nif (s[0] > 0 && StringToNum(s, &num) == noErr && num >= 0) {\\n\\tmsg[0] = 0;\\n\\tfor (i = 31; i >= 0; i--) {\\n\\t\\tif ((num >> i) & 1) {\\n\\t\\t\\tmsg[++msg[0]] = '1';\\n\\t\\t} else {\\n\\t\\t\\tmsg[++msg[0]] = '0';\\n\\t\\t}\\n\\t}\\n\\twhile (msg[0] > 1 && msg[1] == '0') {\\n\\t\\tBlockMove(msg + 2, msg + 1, msg[0]);\\n\\t\\tmsg[0]--;\\n\\t}\\n} else {\\n\\tBlockMove(\\\"\\\\p-\\0\\\", msg, 2);\\n}\\nfMain_result->SetTextString(msg);\\nfMain_field->SetTextString(\\\"\\\\p\\\");\"\n  },\n  \"test\": [\n    {\n      \"type\": \"10\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"1010\"\n    },\n    {\n      \"type\": \"255\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"11111111\"\n    },\n    {\n      \"type\": \"0\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"0\"\n    }\n  ]\n}\n```",
+   "verdict": "invalid",
+   "problems": [
+    "the JSON does not parse: Invalid \\escape: line 30 column 436 (char 1074)"
+   ]
+  }
+ ],
+ "final": "invalid"
+}
