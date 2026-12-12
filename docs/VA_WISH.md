@@ -139,7 +139,7 @@ test step not met), `compile`, `layout`, `invalid` (the spec), or `error` (the p
 The template's alert 128 shows `^0` only. The first Greeter spec passed three strings to `ParamText` and expected
 "Hello, World!"; the run read "Hello," and answered `fail`, which was right: the spec, not the pipeline, was wrong.
 
-The first measurement, six T1 wishes, is in [evidence/va_wish_run1.md](evidence/va_wish_run1.md). The first model trial (qwen14-s20b1 as the author, 0/6) is in [evidence/va_wish_model_run1.md](evidence/va_wish_model_run1.md), under the rule [evidence/va_wish_model_rule.md](evidence/va_wish_model_rule.md). The second trial, two untrained models (qwen3-coder:30b and qwen2.5-coder:32b), runs under [evidence/va_wish_model_rule2.md](evidence/va_wish_model_rule2.md); its result is in [evidence/va_wish_model_run2.md](evidence/va_wish_model_run2.md).
+The first measurement, six T1 wishes, is in [evidence/va_wish_run1.md](evidence/va_wish_run1.md). The first model trial (qwen14-s20b1 as the author, 0/6) is in [evidence/va_wish_model_run1.md](evidence/va_wish_model_run1.md), under the rule [evidence/va_wish_model_rule.md](evidence/va_wish_model_rule.md). The second trial, two untrained models (qwen3-coder:30b and qwen2.5-coder:32b), runs under [evidence/va_wish_model_rule2.md](evidence/va_wish_model_rule2.md); its result is in [evidence/va_wish_model_run2.md](evidence/va_wish_model_run2.md). The third, the 30B again with the template's Pascal-string helpers, runs under [evidence/va_wish_model_rule3.md](evidence/va_wish_model_rule3.md); its result is in [evidence/va_wish_model_run3.md](evidence/va_wish_model_run3.md).
 
 ## Limits
 
