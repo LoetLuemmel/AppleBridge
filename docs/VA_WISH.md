@@ -130,6 +130,8 @@ test step not met), `compile`, `layout`, `invalid` (the spec), or `error` (the p
 The template's alert 128 shows `^0` only. The first Greeter spec passed three strings to `ParamText` and expected
 "Hello, World!"; the run read "Hello," and answered `fail`, which was right: the spec, not the pipeline, was wrong.
 
+The first measurement, six T1 wishes, is in [evidence/va_wish_run1.md](evidence/va_wish_run1.md).
+
 ## Limits
 
 - One window, five pane kinds. Menus beyond VA's defaults, popups, pictures and lists are out of scope here: each
