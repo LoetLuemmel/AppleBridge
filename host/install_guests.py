@@ -33,9 +33,12 @@ import host_config          # noqa: E402
 
 AGENTS_DIR = os.path.expanduser("~/Library/LaunchAgents")
 SUPPORT = os.path.expanduser("~/Library/Application Support/AppleBridge")
-WATCH_FILES = {"hangwatch": ["hang_watch.py", "guest_boot.py", "fb_export.py", "guest_remote.py", "screenshot_decode.py"],
+# Every module a watcher imports must be here: operator_notify.py and guest_input.py were not, and only hand-copied
+# files from earlier deploys made the agents start (found 2026-12-12; tests/test_install_guests.py now checks it).
+WATCH_FILES = {"hangwatch": ["hang_watch.py", "guest_boot.py", "fb_export.py", "guest_remote.py", "screenshot_decode.py",
+                             "operator_notify.py", "net_helper.py"],
                "dialogwatch": ["dialog_watch.py", "guest_boot.py", "fb_export.py", "guest_remote.py",
-                               "screenshot_decode.py"]}
+                               "screenshot_decode.py", "operator_notify.py", "net_helper.py", "guest_input.py"]}
 WATCH_SCRIPT = {"hangwatch": "hang_watch.py", "dialogwatch": "dialog_watch.py"}
 
 

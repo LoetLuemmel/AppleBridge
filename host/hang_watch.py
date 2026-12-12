@@ -50,7 +50,9 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import guest_remote  # noqa: E402
+import net_helper  # noqa: E402
 import operator_notify  # noqa: E402
+from net_helper import HELPER, helper_state  # noqa: E402,F401  (helper_state: tests and callers)
 
 
 def local_env(key, default=""):
@@ -180,26 +182,6 @@ class DetachJudge:
         return "ok"
 
 
-HELPER = "etherhelpertool"
-
-
-def helper_state(ps_text, emu_pid):
-    """`ps -A -o pid=,ppid=,stat=,comm=` -> "alive" | "dead" | "missing" for the emulator's network helper.
-    alive: a child whose command ends in etherhelpertool and is not a zombie. dead: no live helper, but a zombie child
-    (BasiliskII does not reap it; ps shows it as "<defunct>" or by name). missing: no such child at all."""
-    zombie = False
-    for line in (ps_text or "").splitlines():
-        parts = line.split(None, 3)
-        if len(parts) < 4 or not parts[1].isdigit() or int(parts[1]) != emu_pid:
-            continue
-        stat, comm = parts[2], parts[3].strip()
-        if stat.startswith("Z"):
-            zombie = True
-        elif comm.endswith(HELPER):
-            return "alive"
-    return "dead" if zombie else "missing"
-
-
 class HelperJudge:
     """observe(pid, expected, state) -> "ok" | "dead" (once per episode) | "back"
 
@@ -254,22 +236,8 @@ def emulator_cpu(pid):
 
 
 def helper_probe(pid):
-    """-> (expected, state) for the emulator's network helper, each None when it cannot be read."""
-    try:
-        r = sh(["/bin/sh", "-c", "grep -i '^ether' \"$HOME/.basilisk_ii_prefs\"; echo END"])
-        lines = (r.stdout or "").split("\n")
-        expected = None if "END" not in lines else any(
-            ln.split()[1:2] and ln.split()[1].lower().startswith("etherhelper") for ln in lines if ln.strip() != "END")
-    except Exception:
-        expected = None
-    state = None
-    if expected:
-        try:
-            r = sh(["ps", "-A", "-o", "pid=,ppid=,stat=,comm="])
-            state = helper_state(r.stdout, pid) if r.returncode == 0 else None
-        except Exception:
-            state = None
-    return expected, state
+    """-> (expected, state) for the emulator's network helper, each None when it cannot be read (net_helper.py)."""
+    return net_helper.probe(pid)
 
 
 def frame_hash():

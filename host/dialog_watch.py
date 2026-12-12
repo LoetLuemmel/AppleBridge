@@ -15,7 +15,10 @@ Every CHECK_S seconds, from the framebuffer (fb_export: no bridge traffic, works
      ip_conflict           -> NO input, spoken alert                ; screenshot + log + notification
      system_error (the bomb)  -> click Restart, guest_boot.py        ; screenshot + log + notification (2026-11-17, see below)
   bridge silent on THREE checks in a row (two fired twice on 2026-10-09 during a daemon reconnect), emulator present and NOT busy (cpu < 50 %)
-     -> an unknown modal is likely: screenshot + spoken alert + notification, NO input (a person decides what to click)
+     -> the emulator's network helper is dead (net_helper.py, etherhelper backend only): NOT a dialog. Screenshot + log
+        only; hang_watch.py, installed beside this watcher, speaks and notifies (2026-12-12: dev2019's etherhelpertool
+        died at 07:43 and this watcher called it "a modal is likely")
+     -> otherwise an unknown modal is likely: screenshot + spoken alert + notification, NO input (a person decides what to click)
 
 The bomb (2026-11-17: S19's "Begruessung" stopped mbp2013 with "error type 10" at 09:13; nothing reacted - this watcher
 skipped it because its unknown-modal rule wants < 50 % CPU and a bombed Basilisk spins at 100 %, hang_watch would have
@@ -33,6 +36,7 @@ import os, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import fb_export, guest_remote, screenshot_decode
 import guest_boot as GB
+import net_helper
 import operator_notify
 
 PORT = GB.PORT
@@ -163,7 +167,14 @@ def main():
         # three CHECK_S intervals of silence, by the clock: the 5 s boot checks must not make it fire after 15 s
         if silent and time.time() - silent_t0 >= 3 * CHECK_S and f is not None and alerted != "unknown":
             cpu = emulator_cpu()
-            if cpu is not None and cpu < 50:                      # a hang (>= 90 %) belongs to hang_watch.py
+            expected, helper = net_helper.probe() if cpu is not None and cpu < 50 else (None, None)
+            if expected and helper in ("dead", "missing"):    # no network, not a dialog: hang_watch reports it aloud
+                p = shot(f, "helper_" + helper)
+                log(f"bridge silent on {silent} checks, emulator at {cpu:.0f} % CPU - NOT a dialog: the network helper "
+                    f"{net_helper.HELPER} is {helper} ({'a zombie' if helper == 'dead' else 'not running'}); the guest has no "
+                    f"network. Only a relaunch of Basilisk helps. hang_watch reports it ({p})")
+                alerted = "unknown"
+            elif cpu is not None and cpu < 50:                    # a hang (>= 90 %) belongs to hang_watch.py
                 p = shot(f, "bridge_silent"); log(f"bridge silent on {silent} checks, emulator at {cpu:.0f} % CPU - a modal is likely ({p})")
                 GB.say(f"Der Gast {WHERE} antwortet nicht, der Emulator ist aber ruhig. Vermutlich wartet ein Dialog. Ein Bildschirmfoto liegt bereit.")
                 notify(f"antwortet nicht, Emulator ruhig ({cpu:.0f} % CPU) - vermutlich wartet ein Dialog. Bildschirmfoto: {p}")
