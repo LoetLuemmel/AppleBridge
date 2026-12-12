@@ -1,7 +1,7 @@
 # VA wish route, first model trial: qwen14-s20b1 (2026-12-12, mbp2013)
 
 Rule: [va_wish_model_rule.md](va_wish_model_rule.md), committed before the first call (`93c1ac8`). Harness:
-`mac/legacy_poc/va_abrg/va_model.py`. The six T1 wish texts, verbatim: `specs/v4/t1_wishes.json`. Every round (request, reply, spec, verdict), the system prompt and two screenshots: [va_wish_model_run1/](va_wish_model_run1/).
+`mac/legacy_poc/va_abrg/va_model.py`. The six T1 wish texts, verbatim: `specs/v4/t1_wishes.json`. Every round (request, reply, spec, verdict) and the system prompt: [va_wish_model_run1/](va_wish_model_run1/). Screenshots are not tracked (`*.png` is ignored); what they show is described below.
 
 ## Result
 
