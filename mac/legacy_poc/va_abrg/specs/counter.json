@@ -2,16 +2,62 @@
   "name": "Counter",
   "wish": "A counter: a number and two buttons, plus one and reset.",
   "panes": [
-    {"id": "value", "kind": "static", "title": "0", "h": 20, "v": 20, "w": 80},
-    {"id": "plus", "kind": "button", "title": "+1", "h": 20, "v": 60},
-    {"id": "reset", "kind": "button", "title": "Reset", "h": 90, "v": 60}
+    {
+      "id": "value",
+      "kind": "static",
+      "title": "Count: 0",
+      "h": 20,
+      "v": 20,
+      "w": 120
+    },
+    {
+      "id": "plus",
+      "kind": "button",
+      "title": "+1",
+      "h": 20,
+      "v": 60
+    },
+    {
+      "id": "reset",
+      "kind": "button",
+      "title": "Reset",
+      "h": 90,
+      "v": 60
+    }
   ],
-  "align": [{"edge": "top", "panes": ["plus", "reset"]}],
+  "align": [
+    {
+      "edge": "top",
+      "panes": [
+        "plus",
+        "reset"
+      ]
+    }
+  ],
   "members": "long count;",
   "init": "count = 0;",
   "handlers": {
-    "plus": "Str255 s;\ncount++;\nNumToString(count, s);\nfMain_value->SetTextString(s);",
-    "reset": "count = 0;\nfMain_value->SetTextString(\"\\p0\");"
+    "plus": "Str255 s, msg;\nshort i, n;\ncount++;\nNumToString(count, s);\nBlockMove(\"\\pCount: \", msg, 8);\nn = msg[0];\nfor (i = 1; i <= s[0]; i++)\n\tmsg[++n] = s[i];\nmsg[0] = n;\nfMain_value->SetTextString(msg);",
+    "reset": "count = 0;\nfMain_value->SetTextString(\"\\pCount: 0\");"
   },
-  "test": [{"click": "plus"}, {"click": "plus"}, {"click": "plus"}, {"expect": "3"}, {"click": "reset"}, {"expect": "0"}]
+  "test": [
+    {
+      "click": "plus"
+    },
+    {
+      "click": "plus"
+    },
+    {
+      "click": "plus"
+    },
+    {
+      "expect": "Count: 3"
+    },
+    {
+      "click": "reset"
+    },
+    {
+      "expect": "Count: 0"
+    }
+  ]
 }

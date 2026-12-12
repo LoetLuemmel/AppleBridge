@@ -18,7 +18,18 @@ sys.path.insert(0, VA)
 import va_layout as L  # noqa: E402
 
 
+# Counter as V1 built it on mbp2013 (2026-12-12): the example in specs/ has since given its value a label (V3), and
+# the recorded nams reply below belongs to this text.
+COUNTER_V1 = {"name": "Counter", "panes": [
+    {"id": "value", "kind": "static", "title": "0", "h": 20, "v": 20, "w": 80},
+    {"id": "plus", "kind": "button", "title": "+1", "h": 20, "v": 60},
+    {"id": "reset", "kind": "button", "title": "Reset", "h": 90, "v": 60}],
+    "align": [{"edge": "top", "panes": ["plus", "reset"]}]}
+
+
 def spec(name):
+    if name == "counter":
+        return json.loads(json.dumps(COUNTER_V1))
     with open(os.path.join(VA, "specs", name + ".json"), encoding="utf-8") as f:
         return json.load(f)
 

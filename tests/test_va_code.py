@@ -30,9 +30,26 @@ class x_CMain : public CDocument
 """
 
 
+# The Counter spec exactly as the live V2 run compiled it (mbp2013, 2026-12-12); frozen here because the example in
+# specs/ has moved on (V3 gave its value a label) and the recorded error line belongs to this text.
+COUNTER_V2 = {
+    "name": "Counter",
+    "wish": "A counter: a number and two buttons, plus one and reset.",
+    "panes": [
+        {"id": "value", "kind": "static", "title": "0", "h": 20, "v": 20, "w": 80},
+        {"id": "plus", "kind": "button", "title": "+1", "h": 20, "v": 60},
+        {"id": "reset", "kind": "button", "title": "Reset", "h": 90, "v": 60}],
+    "align": [{"edge": "top", "panes": ["plus", "reset"]}],
+    "members": "long count;",
+    "init": "count = 0;",
+    "handlers": {
+        "plus": "Str255 s;\ncount++;\nNumToString(count, s);\nfMain_value->SetTextString(s);",
+        "reset": "count = 0;\nfMain_value->SetTextString(\"\\p0\");"},
+}
+
+
 def counter():
-    with open(os.path.join(VA, "specs", "counter.json"), encoding="utf-8") as f:
-        return json.load(f)
+    return json.loads(json.dumps(COUNTER_V2))
 
 
 NAMES = {"value": "Stat10", "plus": "Butn11", "reset": "Butn12"}

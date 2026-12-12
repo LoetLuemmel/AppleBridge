@@ -2,13 +2,50 @@
   "name": "Greeter",
   "wish": "A window with a name field and a button that greets the name in an alert.",
   "panes": [
-    {"id": "label", "kind": "static", "title": "Name:", "h": 20, "v": 20},
-    {"id": "field", "kind": "edit", "text": "World", "h": 80, "v": 18, "w": 160},
-    {"id": "greet", "kind": "button", "title": "Greet", "h": 20, "v": 60}
+    {
+      "id": "label",
+      "kind": "static",
+      "title": "Name:",
+      "h": 20,
+      "v": 20
+    },
+    {
+      "id": "field",
+      "kind": "edit",
+      "text": "World",
+      "h": 80,
+      "v": 18,
+      "w": 160
+    },
+    {
+      "id": "greet",
+      "kind": "button",
+      "title": "Greet",
+      "h": 20,
+      "v": 60
+    }
   ],
-  "align": [{"edge": "left", "panes": ["label", "greet"]}],
+  "align": [
+    {
+      "edge": "left",
+      "panes": [
+        "label",
+        "greet"
+      ]
+    }
+  ],
   "handlers": {
-    "greet": "Str255 name;\nfMain_field->GetTextString(name);\nParamText(\"\\pHello, \", name, \"\\p!\", \"\\p\");\nNoteAlert(128, NULL);"
+    "greet": "Str255 name, msg;\nshort i, n;\nfMain_field->GetTextString(name);\nBlockMove(\"\\pHello, \", msg, 8);\nn = msg[0];\nfor (i = 1; i <= name[0] && n < 250; i++)\n\tmsg[++n] = name[i];\nmsg[++n] = '!';\nmsg[0] = n;\nParamText(msg, \"\\p\", \"\\p\", \"\\p\");\nNoteAlert(128, NULL);"
   },
-  "test": [{"click": "greet"}, {"expect": "Hello, World!"}]
+  "test": [
+    {
+      "click": "greet"
+    },
+    {
+      "expect": "Hello, World!"
+    },
+    {
+      "key": "return"
+    }
+  ]
 }
