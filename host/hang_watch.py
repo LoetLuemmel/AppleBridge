@@ -22,6 +22,13 @@ A refused control port (host server down) is no evidence at all: the window neit
 Then: TERM, KILL after 10 s, relaunch the bundle, run guest_boot.py (login, alerts, volumes), say what happened, log it.
 After a kill the judge waits for the bridge to answer again before it can kill a second time — no kill loop.
 
+DEAD NETWORK HELPER (2026-12-12): on the `etherhelper` backend BasiliskII talks to the NIC through a root child,
+`etherhelpertool`. On 2026-12-12 07:43 that child died on dev2019 and stayed a zombie (`<defunct>`): the emulator ran
+on at idle CPU, the guest lost its network ("AppleTalk interrupted", the AppleShare volume gone, the daemon never
+reconnected), and the watchers said "a dialog is likely". `HelperJudge` reports it, naming the cause. It kills and
+relaunches nothing, because a relaunch on `etherhelper` asks for two passwords and cannot run unattended. It looks
+only when the emulator's prefs say `ether etherhelper...`. On slirp there is no helper.
+
 Configuration (environment, or host/local.env):
   APPLEBRIDGE_CTRL_PORT         the guest's control port (9001 local, 9011 for the 2013 guest)
   APPLEBRIDGE_GUEST_SSH         unset: the emulator runs on this Mac; user@host: it runs THERE (guest_remote.py)
@@ -173,6 +180,56 @@ class DetachJudge:
         return "ok"
 
 
+HELPER = "etherhelpertool"
+
+
+def helper_state(ps_text, emu_pid):
+    """`ps -A -o pid=,ppid=,stat=,comm=` -> "alive" | "dead" | "missing" for the emulator's network helper.
+    alive: a child whose command ends in etherhelpertool and is not a zombie. dead: no live helper, but a zombie child
+    (BasiliskII does not reap it; ps shows it as "<defunct>" or by name). missing: no such child at all."""
+    zombie = False
+    for line in (ps_text or "").splitlines():
+        parts = line.split(None, 3)
+        if len(parts) < 4 or not parts[1].isdigit() or int(parts[1]) != emu_pid:
+            continue
+        stat, comm = parts[2], parts[3].strip()
+        if stat.startswith("Z"):
+            zombie = True
+        elif comm.endswith(HELPER):
+            return "alive"
+    return "dead" if zombie else "missing"
+
+
+class HelperJudge:
+    """observe(pid, expected, state) -> "ok" | "dead" (once per episode) | "back"
+
+    expected: True if the emulator's prefs choose the etherhelper backend, False if not, None if unreadable.
+    state: helper_state(), or None if ps could not be read. A helper is DEAD when it is a zombie, or when it was seen
+    alive under this emulator process and has vanished. "missing" before it was ever alive is a launch still waiting
+    for its password, not a death. Two looks in a row are needed, so one odd ps reading reports nothing."""
+
+    def __init__(self, looks=2):
+        self.looks = looks
+        self.pid, self.seen, self.bad, self.reported = None, False, 0, False
+
+    def observe(self, pid, expected, state):
+        if pid != self.pid:
+            self.pid, self.seen, self.bad, self.reported = pid, False, 0, False
+        if pid is None or not expected or state is None:
+            return "ok"
+        if state == "alive":
+            back = self.reported
+            self.seen, self.bad, self.reported = True, 0, False
+            return "back" if back else "ok"
+        if state == "missing" and not self.seen:
+            return "ok"
+        self.bad += 1
+        if self.bad >= self.looks and not self.reported:
+            self.reported = True
+            return "dead"
+        return "ok"
+
+
 # -- the machine the emulator runs on ----------------------------------------------------------------------------------
 def sh(argv, timeout=20):
     """argv on the emulator's machine -> CompletedProcess"""
@@ -194,6 +251,25 @@ def emulator_cpu(pid):
         return float(sh(["ps", "-o", "%cpu=", "-p", str(pid)]).stdout.strip().replace(",", "."))
     except Exception:
         return None
+
+
+def helper_probe(pid):
+    """-> (expected, state) for the emulator's network helper, each None when it cannot be read."""
+    try:
+        r = sh(["/bin/sh", "-c", "grep -i '^ether' \"$HOME/.basilisk_ii_prefs\"; echo END"])
+        lines = (r.stdout or "").split("\n")
+        expected = None if "END" not in lines else any(
+            ln.split()[1:2] and ln.split()[1].lower().startswith("etherhelper") for ln in lines if ln.strip() != "END")
+    except Exception:
+        expected = None
+    state = None
+    if expected:
+        try:
+            r = sh(["ps", "-A", "-o", "pid=,ppid=,stat=,comm="])
+            state = helper_state(r.stdout, pid) if r.returncode == 0 else None
+        except Exception:
+            state = None
+    return expected, state
 
 
 def frame_hash():
@@ -362,26 +438,43 @@ def observe_once(judge):
 
 
 def main(argv):
-    judge = HangJudge(); detach = DetachJudge()
+    judge = HangJudge(); detach = DetachJudge(); helper = HelperJudge()
     if "--notify-test" in argv:                  # one test message, then exit
         return 0 if notify(" ".join(a for a in argv if a != "--notify-test") or "Testnachricht von hang_watch.") else 1
     if "--once" in argv:
-        print(observe_once(judge)[:4])
+        verdict, pid, answered, cpu, _ = observe_once(judge)
+        print((verdict, pid, answered, cpu), "helper (etherhelper?, state):", helper_probe(pid) if pid else None)
         return 0
     log(f"watching the guest on {WHERE}, control port {PORT}: silent {SILENT_S:.0f} s at >= {CPU_MIN:.0f} % CPU -> restart")
     # the first observation, in full, proves the watchdog can SEE from where it runs (launchd: SSH key, fb dump, ps)
     pid = emulator_pid(); fr = frame_hash() if pid else None
     log(f"first look: emulator pid {pid}, cpu {emulator_cpu(pid) if pid else None}, bridge answers {bridge_answers()}, "
-        f"frame {'unreadable' if fr is None else 'readable'}, relaunch path {APP or 'NOT SET'}")
+        f"frame {'unreadable' if fr is None else 'readable'}, network helper (etherhelper?, state) "
+        f"{helper_probe(pid) if pid else None}, relaunch path {APP or 'NOT SET'}")
     while True:
         try:
             verdict, pid, answered, cpu, frame = observe_once(judge)
+            hv, hstate = "ok", None
+            if pid and verdict != "kill":
+                expected, hstate = helper_probe(pid)
+                hv = helper.observe(pid, expected, hstate)
+            if hv == "dead":
+                guest = "Der Gast auf dem zweiten Mac" if REMOTE else "Der lokale Gast"
+                log(f"network helper dead: {HELPER} under emulator pid {pid} is {hstate} - the guest has no network")
+                say(f"{guest} hat kein Netz mehr: der Netzwerkhelfer von Basilisk ist tot.")
+                notify(f"Basilisk läuft (pid {pid}), aber sein Netzwerkhelfer {HELPER} ist {'ein Zombie' if hstate == 'dead' else 'verschwunden'}: "
+                       "der Gast hat kein Netz (AppleTalk unterbrochen, AppleShare weg, Daemon ohne Verbindung). Kein Dialog. "
+                       "Nur ein Neustart von Basilisk hilft: Special > Shut Down im Gast, dann neu starten (zwei Passwortabfragen).")
+            elif hv == "back":
+                log(f"network helper alive again under emulator pid {pid}")
+                notify(f"Netzwerkhelfer {HELPER} läuft wieder.")
             dv = detach.observe(pid, daemon_state(answered)) if verdict != "kill" else "ok"
             if dv == "detached":
                 log(f"detached: emulator pid {pid} alive, the bridge has not answered for {DETACHED_S / 60:.0f} min")
+                cause = (f" Ursache: der Netzwerkhelfer {HELPER} ist tot, kein Dialog - nur ein Neustart von Basilisk hilft."
+                         if helper.reported else " Bildschirm prüfen (Dialog? z. B. 'file server has closed down'), dann guest_boot.py.")
                 notify(f"Gast ohne Verbindung: Basilisk läuft (pid {pid}), aber die Brücke antwortet seit "
-                       f"{DETACHED_S / 60:.0f} Minuten nicht. Jobs warten dort ins Leere. Bildschirm prüfen "
-                       f"(Dialog? z. B. 'file server has closed down'), dann guest_boot.py.")
+                       f"{DETACHED_S / 60:.0f} Minuten nicht. Jobs warten dort ins Leere." + cause)
             elif dv == "back":
                 log("the bridge answers again after a detached report")
                 notify("Gast wieder verbunden - die Brücke antwortet wieder.")

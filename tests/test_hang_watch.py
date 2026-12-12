@@ -98,4 +98,38 @@ check("daemon_state: a reply without Finder -> None (no evidence)", HW.daemon_st
 check("daemon_state: answered -> True", HW.daemon_state(True) is True)
 check("daemon_state: control port refused -> None", HW.daemon_state(None) is None)
 
+# DEAD NETWORK HELPER (2026-12-12): dev2019's etherhelpertool died and stayed a zombie; the guest had no network.
+# ps lines exactly as macOS prints them (`ps -A -o pid=,ppid=,stat=,comm=`): the live one and the zombie of 2026-12-12.
+LIVE = ("10753     1 S    /Users/p/Basilisk/BasiliskII-ab.app/Contents/MacOS/BasiliskII\n"
+        "10764 10753 S    /Users/p/Basilisk/BasiliskII-ab.app/Contents/Resources/etherhelpertool\n")
+ZOMBIE = ("4490     1 S    /Users/p/Basilisk/BasiliskII-ab.app/Contents/MacOS/BasiliskII\n"
+          " 4507  4490 Z    <defunct>\n")
+check("helper_state: a live etherhelpertool child -> alive", HW.helper_state(LIVE, 10753) == "alive")
+check("helper_state: a zombie child (<defunct>) -> dead", HW.helper_state(ZOMBIE, 4490) == "dead")
+check("helper_state: no child at all -> missing", HW.helper_state(LIVE, 4490) == "missing")
+check("helper_state: another process's helper does not count", HW.helper_state(LIVE.replace(" 10753 S", " 99 S"), 10753) == "missing")
+
+def run_helper(steps):
+    """steps: (pid, expected, state) one per look -> the verdicts"""
+    j = HW.HelperJudge()
+    return [j.observe(p, e, st) for p, e, st in steps]
+v = run_helper([(1, True, "alive")] * 2 + [(1, True, "dead")] * 5)
+check("helper: alive, then a zombie on two looks -> dead, reported once", v.count("dead") == 1 and v[3] == "dead", v)
+v = run_helper([(1, True, "alive"), (1, True, "dead"), (1, True, "alive")])
+check("helper: one odd look reports nothing", "dead" not in v, v)
+v = run_helper([(1, True, "missing")] * 10)
+check("helper: missing since launch (password still pending) is not a death", "dead" not in v, v)
+v = run_helper([(1, True, "alive")] + [(1, True, "missing")] * 2)
+check("helper: seen alive, then vanished -> dead", v[-1] == "dead", v)
+v = run_helper([(1, True, "dead")] * 2)
+check("helper: a zombie counts even if never seen alive", v[-1] == "dead", v)
+v = run_helper([(1, False, "dead")] * 5 + [(1, None, "dead")] * 5)
+check("helper: slirp (not expected) or unreadable prefs -> never reported", set(v) == {"ok"}, v)
+v = run_helper([(1, True, "alive")] + [(1, True, "dead")] * 3 + [(2, True, "missing")] * 3 + [(2, True, "alive")])
+check("helper: a relaunched emulator starts a new episode (no stale 'back')", v.count("dead") == 1 and "back" not in v, v)
+v = run_helper([(1, True, "alive")] + [(1, True, "dead")] * 2 + [(1, True, "alive")] * 2)
+check("helper: 'back' once when the same emulator's helper lives again", v[-2:] == ["back", "ok"], v)
+v = run_helper([(1, True, "alive")] + [(1, True, None)] * 5)
+check("helper: ps unreadable is no evidence", set(v) == {"ok"}, v)
+
 print(f"\n{PASS} passed, {FAIL} failed"); sys.exit(1 if FAIL else 0)
