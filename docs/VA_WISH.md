@@ -48,6 +48,19 @@ The validator refuses what would break the guest rather than the build: an endle
 daemon starves), and `ExitToShell`. It also refuses a pane outside the window, a handler on a pane that sends no
 click, unbalanced braces, and characters MacRoman cannot hold.
 
+## Building the layout
+
+`mac/legacy_poc/va_abrg/va_layout.py` copies the template project (SayHello) to a throwaway folder, opens it in THINK
+Project Manager **first** and then in VA (the other order makes VA show "THINK Project Manager is not running", a
+modal alert), opens the `Main` view with one double-click on VA's view list, clears it and builds the spec's panes
+with `crea`, `text`, `move`, `size` and the Align commands. `crea` snaps to VA's grid (an edit text asked for at v 18
+landed at 16), so every pane is moved to its exact position afterwards. `verify()` compares the result with `nams`:
+class, text, position (for an aligned pane the group's common edge) and any size the spec gives.
+
+Measured on mbp2013 on 2026-12-12: the three example specs came out exact, in 29–34 s each including the copy,
+both launches and the clean-up. VA refuses `quit` with a `saveOptions` parameter (−1708); a plain `quit` after
+`save` ends it.
+
 ## Where handler code goes
 
 VA rewrites the `x_` files and `MainItems.h` on every Generate All; the user files (`CMain.cp`, `CMain.h`) are

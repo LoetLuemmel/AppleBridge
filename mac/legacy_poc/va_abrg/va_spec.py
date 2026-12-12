@@ -37,10 +37,10 @@ ALIGN = {"left": 360, "right": 361, "top": 362, "bottom": 363}
 # `#define cmdSayHello 512`) and TCL's are below 512, so 2000+ stays clear of both.
 COMMAND_BASE = 2001
 
-# The SayHello "Main" view is the template; a pane must lie inside its content area. Measured in V1 on mbp2013;
-# until then a conservative box.
-WINDOW_W = 400
-WINDOW_H = 240
+# The SayHello "Main" view is the template; a pane must lie inside its content area. VA's view editor shows it
+# about 518 x 208 pixels (mbp2013, 2026-12-12); the box keeps a margin.
+WINDOW_W = 500
+WINDOW_H = 200
 
 MAX_PANES = 12
 IDENT = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,23}$")
