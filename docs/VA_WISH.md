@@ -76,6 +76,20 @@ the spec:
 VA's own command table (the Commands dialog, 350) is not used: it is a modal editor with no Apple Event path, and
 the user class reaches the same result without it.
 
+The generator is `mac/legacy_poc/va_abrg/va_code.py`. It reads the pointer block of the freshly generated
+`x_CMain.h`, writes the user class, and keeps a line map from every generated line of a handler, of `init` and of
+`members` back to that part of the spec. `map_errors` uses it to turn THINK Project Manager's `CERR` entries into
+problems that name the part: on mbp2013 (2026-12-12) an undefined identifier placed in Counter's `reset` handler
+came back as `handlers.reset`, `CMain.cp` line 76, "undefined identifier 'undefinedThing'". An error outside the
+spec's code maps to no part, which marks it as the pipeline's fault rather than the author's.
+
+The TCL calls a handler may rely on were checked against the TCL 2.0 headers on the guest: `CButton::SetClickCmd`
+(a `CCheckBox` is a `CButton`), `CCheckBox::IsChecked`, `CDialogText::GetTextString` and
+`CAbstractText::SetTextString`.
+
+Measured on mbp2013 (2026-12-12): the first `KAHL/MAKE` of a fresh copy takes about 32 s and makes the following
+Generate All hands-free (answer 0); compiling the generated user class takes 32–41 s.
+
 ## Checking the result
 
 The build is judged by THINK Project Manager's own reply to `KAHL/MAKE` (`CMPD`, `CERR`; daemon 0.8d84 or later),

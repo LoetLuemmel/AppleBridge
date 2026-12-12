@@ -21,6 +21,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import va_client as V  # noqa: E402
+import va_code as C    # noqa: E402
 import va_spec as S    # noqa: E402
 
 T = V.T
@@ -143,6 +144,41 @@ class Project:
 
     def verify(self, spec, names):
         return verify(spec, names, self.va.panes())
+
+    # -- code (V2) ---------------------------------------------------------------------------------------------
+    def read_text(self, rel):
+        local = os.path.join(os.environ.get("TMPDIR", "/tmp"), "va_" + rel.replace(":", "_"))
+        r = T.mac_get_file(mac_path=self.folder + rel, host_path=local, format="data")
+        if not r.get("success"):
+            raise RuntimeError(f"cannot read {rel}: {r.get('error')}")
+        with open(local, "rb") as f:
+            return f.read().decode("mac_roman").replace("\r", "\n")
+
+    def generate(self):
+        """make() once (on a fresh copy it takes the two prompts out of Generate All, README.md), then Generate
+        All -> x_CMain.h's pointers {VA identifier: class}."""
+        t0 = time.time()
+        first = self.va.make()
+        if not first["compiled"]:
+            raise RuntimeError(f"the template does not compile: {first['errors'][:3]}")
+        r = self.va.generate_all()
+        h = self.read_text("Source:x_CMain.h")
+        return C.parse_pointers(h), {"make_s": round(time.time() - t0, 1), "generate": r}
+
+    def write_user_class(self, spec, names, pointers):
+        h, cp, linemap = C.generate(spec, names, pointers)
+        for rel, text in (("Source:CMain.h", h), ("Source:CMain.cp", cp)):
+            r = T.mac_write_file(path=self.folder + rel, content=text, type="TEXT", creator="KAHL")
+            if not r.get("success"):
+                raise RuntimeError(f"cannot write {rel}: {r.get('error')}")
+        return linemap
+
+    def compile(self, linemap):
+        """KAHL/MAKE on the project as it is on disk -> {"compiled", "errors" (mapped to the spec), "seconds"}."""
+        t0 = time.time()
+        r = self.va.make()
+        return {"compiled": r["compiled"], "errors": C.map_errors(r["errors"], linemap),
+                "seconds": round(time.time() - t0, 1)}
 
 
 def verify(spec, names, panes):
