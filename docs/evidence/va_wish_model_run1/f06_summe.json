@@ -1,0 +1,244 @@
+{
+ "wish": "f06_summe",
+ "t1": "f06",
+ "model": "qwen14-s20b1",
+ "options": {
+  "num_ctx": 8192,
+  "num_predict": 3000,
+  "temperature": 0.2,
+  "use_mmap": false
+ },
+ "rounds": [
+  {
+   "round": 1,
+   "model_call": {
+    "seconds": 79.0,
+    "prompt_tokens": 194,
+    "reply_tokens": 537
+   },
+   "reply": "```json\n{\n  \"name\": \"Summation\",\n  \"panes\": [\n    {\n      \"id\": \"label\",\n      \"kind\": \"static\",\n      \"title\": \"Eingabe N: \",\n      \"h\": 20,\n      \"v\": 20\n    },\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 100,\n      \"v\": 18,\n      \"w\": 60\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"-\",\n      \"h\": 180,\n      \"v\": 64,\n      \"w\": 300\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"label\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"members\": \"long sum;\",\n  \"init\": \"sum = 0;\",\n  \"handlers\": {\n    \"ok\": \"Str255 s, out;\\nshort i, n;\\nlong num;\\nfMain_field->GetTextString(s);\\nif (s[0] > 0 && StringToNum(s, &num) == noErr && num >= 1) {\\n\\tsum = num * (num + 1) / 2;\\n\\tBlockMove(\\\"\\\\pSumme 1 bis \\\", out, 14);\\nn = out[0];\\nfor (i = 1; i <= s[0] && n < 250; i++)\\n\\tout[++n] = s[i];\\nBlockMove(\\\": \\\", &out[++n], 2);\\nNumToString(sum, &out[++n]);\\nout[0] = n;\\nfMain_result->SetTextString(out);\\n} else {\\nfMain_result->SetTextString(\\\"\\\\pBitte eine Zahl >= 1 eingeben\\\");\\n}\\nfMain_field->SetTextString(\\\"\\\\p\\\");\"\n  },\n  \"test\": [\n    {\n      \"type\": \"3\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"Summe 1 bis 3 = 6\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "Summe bis N",
+    "panes": [
+     {
+      "id": "label",
+      "kind": "static",
+      "title": "Eingabe N: ",
+      "h": 20,
+      "v": 20
+     },
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 100,
+      "v": 18,
+      "w": 60
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 60
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "-",
+      "h": 180,
+      "v": 64,
+      "w": 300
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "label",
+       "ok"
+      ]
+     }
+    ],
+    "members": "long sum;",
+    "init": "sum = 0;",
+    "handlers": {
+     "ok": "Str255 s, out;\nshort i, n;\nlong num;\nfMain_field->GetTextString(s);\nif (s[0] > 0 && StringToNum(s, &num) == noErr && num >= 1) {\n\tsum = num * (num + 1) / 2;\n\tBlockMove(\"\\pSumme 1 bis \", out, 14);\nn = out[0];\nfor (i = 1; i <= s[0] && n < 250; i++)\n\tout[++n] = s[i];\nBlockMove(\": \", &out[++n], 2);\nNumToString(sum, &out[++n]);\nout[0] = n;\nfMain_result->SetTextString(out);\n} else {\nfMain_result->SetTextString(\"\\pBitte eine Zahl >= 1 eingeben\");\n}\nfMain_field->SetTextString(\"\\p\");"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "10"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "= 55"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "100"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "= 5050"
+     }
+    ],
+    "wish": "ein Programm, das die Summe aller Zahlen von 1 bis zu einer eingetippten Zahl anzeigt"
+   },
+   "result": {
+    "spec": "Summe bis N",
+    "verdict": "compile",
+    "steps": [],
+    "t": {
+     "layout": 33.3,
+     "code": 107.0,
+     "total": 107.0
+    },
+    "names": {
+     "label": "Stat10",
+     "field": "Edit11",
+     "ok": "Butn12",
+     "result": "Stat13"
+    },
+    "layout": [],
+    "build": {
+     "compiled": false,
+     "errors": [
+      {
+       "part": "handlers.ok",
+       "file": "CMain.cp",
+       "line": 67,
+       "message": "voids have no value, ctors and dtors have no return value"
+      }
+     ],
+     "seconds": 41.6
+    }
+   },
+   "verdict": "compile"
+  },
+  {
+   "round": 2,
+   "model_call": {
+    "seconds": 76.2,
+    "prompt_tokens": 51,
+    "reply_tokens": 448
+   },
+   "reply": "{\"name\": \"Summation\", \"panes\": [{\"id\": \"label\", \"kind\": \"static\", \"title\": \"Eingabe N: \", \"h\": 20, \"v\": 20}, {\"id\": \"field\", \"kind\": \"edit\", \"text\": \"\", \"h\": 100, \"v\": 18, \"w\": 60}, {\"id\": \"ok\", \"kind\": \"button\", \"title\": \"OK\", \"h\": 20, \"v\": 60}, {\"id\": \"result\", \"kind\": \"static\", \"title\": \"-\", \"h\": 180, \"v\": 64, \"w\": 300}], \"align\": [{\"edge\": \"left\", \"panes\": [\"label\", \"ok\"]}], \"members\": \"long sum;\", \"init\": \"sum = 0;\", \"handlers\": {\"ok\": \"Str255 s, out;\\nshort i, n;\\nlong num;\\nfMain_field->GetTextString(s);\\nif (s[0] > 0 && StringToNum(s, &num) == noErr && num >= 1) {\\n\\tsum = num * (num + 1) / 2;\\n\\tBlockMove(\\\"\\\\pSumme 1 bis \\\", out, 14);\\nn = out[0];\\nfor (i = 1; i <= s[0] && n < 250; i++)\\n\\tout[++n] = s[i];\\nBlockMove(\\\": \\\", &out[++n], 2);\\nNumToString(sum, &out[++n]);\\nout[0] = n;\\nfMain_result->SetTextString(out);\\n} else {\\nfMain_result->SetTextString(\\\"\\\\pBitte eine Zahl >= 1 eingeben\\\");\\n}\\nfMain_field->SetTextString(\\\"\\\\p\\\");\"}, \"test\": [{\"type\": \"3\"}, {\"click\": \"ok\"}, {\"expect\": \"Summe 1 bis 3 = 6\"}]}",
+   "spec": {
+    "name": "Summe bis N",
+    "panes": [
+     {
+      "id": "label",
+      "kind": "static",
+      "title": "Eingabe N: ",
+      "h": 20,
+      "v": 20
+     },
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 100,
+      "v": 18,
+      "w": 60
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 60
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "-",
+      "h": 180,
+      "v": 64,
+      "w": 300
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "label",
+       "ok"
+      ]
+     }
+    ],
+    "members": "long sum;",
+    "init": "sum = 0;",
+    "handlers": {
+     "ok": "Str255 s, out;\nshort i, n;\nlong num;\nfMain_field->GetTextString(s);\nif (s[0] > 0 && StringToNum(s, &num) == noErr && num >= 1) {\n\tsum = num * (num + 1) / 2;\n\tBlockMove(\"\\pSumme 1 bis \", out, 14);\nn = out[0];\nfor (i = 1; i <= s[0] && n < 250; i++)\n\tout[++n] = s[i];\nBlockMove(\": \", &out[++n], 2);\nNumToString(sum, &out[++n]);\nout[0] = n;\nfMain_result->SetTextString(out);\n} else {\nfMain_result->SetTextString(\"\\pBitte eine Zahl >= 1 eingeben\");\n}\nfMain_field->SetTextString(\"\\p\");"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "10"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "= 55"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "100"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "= 5050"
+     }
+    ],
+    "wish": "ein Programm, das die Summe aller Zahlen von 1 bis zu einer eingetippten Zahl anzeigt"
+   },
+   "result": {
+    "spec": "Summe bis N",
+    "verdict": "compile",
+    "steps": [],
+    "t": {
+     "layout": 33.8,
+     "code": 107.3,
+     "total": 107.3
+    },
+    "names": {
+     "label": "Stat10",
+     "field": "Edit11",
+     "ok": "Butn12",
+     "result": "Stat13"
+    },
+    "layout": [],
+    "build": {
+     "compiled": false,
+     "errors": [
+      {
+       "part": "handlers.ok",
+       "file": "CMain.cp",
+       "line": 67,
+       "message": "voids have no value, ctors and dtors have no return value"
+      }
+     ],
+     "seconds": 41.1
+    }
+   },
+   "verdict": "compile"
+  }
+ ],
+ "final": "compile"
+}

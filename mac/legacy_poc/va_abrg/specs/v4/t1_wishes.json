@@ -1,0 +1,44 @@
+{
+  "f01_einmaleins": {
+    "t1": "f01",
+    "name": "Einmaleins",
+    "wunsch": "ein Programm, das zu einer eingetippten Zahl von 1 bis 10 die Einmaleins-Reihe bis zehn untereinander zeigt",
+    "window_content": "Zehn Zeilen der Form '1 x 7 = 7' bis '10 x 7 = 70'",
+    "interaction": "Zahl tippen und Return druecken, die Reihe erscheint. Return zeigt das Ergebnis und leert die Eingabe."
+  },
+  "f03_ggt": {
+    "t1": "f03",
+    "name": "GroessterTeiler",
+    "wunsch": "ein Programm, das den groessten gemeinsamen Teiler von zwei eingetippten, durch ein Leerzeichen getrennten Zahlen anzeigt",
+    "window_content": "Eingabezeile '12 18' und darunter 'ggT: 6'",
+    "interaction": "Zwei Zahlen mit Leerzeichen tippen, Return berechnet. Return zeigt das Ergebnis und leert die Eingabe."
+  },
+  "f04_binaer": {
+    "t1": "f04",
+    "name": "Binaerzahl",
+    "wunsch": "ein Programm, das eine eingetippte Dezimalzahl nach Return als Binaerzahl anzeigt",
+    "window_content": "Dezimalzahl und darunter die Folge aus Nullen und Einsen",
+    "interaction": "Zahl tippen, Return druecken, Binaerdarstellung lesen. Return zeigt das Ergebnis und leert die Eingabe."
+  },
+  "f05_kreis": {
+    "t1": "f05",
+    "name": "Kreisflaeche",
+    "wunsch": "ein Programm, das aus einem eingetippten Radius Umfang und Flaeche des Kreises mit zwei Nachkommastellen (Dezimalpunkt) anzeigt",
+    "window_content": "Radius, darunter 'Umfang: ...' und 'Flaeche: ...'",
+    "interaction": "Radius tippen, Return druecken. Return zeigt das Ergebnis und leert die Eingabe."
+  },
+  "f06_summe": {
+    "t1": "f06",
+    "name": "Summe bis N",
+    "wunsch": "ein Programm, das die Summe aller Zahlen von 1 bis zu einer eingetippten Zahl anzeigt",
+    "window_content": "Eingabe N und 'Summe 1 bis N = ...'",
+    "interaction": "Zahl tippen, Return druecken. Return zeigt das Ergebnis und leert die Eingabe."
+  },
+  "f19_rueckwaerts": {
+    "t1": "f19",
+    "name": "Rueckwaerts",
+    "wunsch": "ein Programm, das einen eingetippten Satz nach Return rueckwaerts geschrieben darunter anzeigt",
+    "window_content": "Oben die getippte Zeile, darunter nach Return derselbe Text in umgekehrter Zeichenfolge",
+    "interaction": "Text tippen, Backspace loescht, Return zeigt die umgedrehte Fassung"
+  }
+}

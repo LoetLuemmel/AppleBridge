@@ -1,0 +1,204 @@
+{
+ "wish": "f05_kreis",
+ "t1": "f05",
+ "model": "qwen14-s20b1",
+ "options": {
+  "num_ctx": 8192,
+  "num_predict": 3000,
+  "temperature": 0.2,
+  "use_mmap": false
+ },
+ "rounds": [
+  {
+   "round": 1,
+   "model_call": {
+    "seconds": 125.0,
+    "prompt_tokens": 210,
+    "reply_tokens": 848
+   },
+   "reply": "```json\n{\n  \"name\": \"Kreisberechnung\",\n  \"wish\": \"ein Programm, das aus einem eingetippten Radius Umfang und Flaeche des Kreises mit zwei Nachkommastellen (Dezimalpunkt) anzeigt\",\n  \"panes\": [\n    {\n      \"id\": \"label_radius\",\n      \"kind\": \"static\",\n      \"title\": \"Radius:\",\n      \"h\": 20,\n      \"v\": 20\n    },\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 80,\n      \"v\": 18,\n      \"w\": 60\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"-\",\n      \"h\": 20,\n      \"v\": 90,\n      \"w\": 300\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"label_radius\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"members\": \"double pi = 3.141592653589793238;\",\n  \"handlers\": {\n    \"ok\": \"Str255 s, out;\\nshort i, n;\\ndouble radius, umfang, flaeche;\\nfMain_field->GetTextString(s);\\nif (s[0] > 0 && StringToNum(s, &radius) == noErr) {\\n\\tumfang = 2 * pi * radius;\\n\\tflaeche = pi * radius * radius;\\n\\tBlockMove(\\\"\\\\pUmfang: \\\", out, 9);\\nn = out[0];\\ni = (long)(umfang * 100 + 0.5) % 10;\\nNumToString((long)umfang, s);\\nfor (short j = 1; j <= s[0] && n < 250; j++)\\n\\tout[++n] = s[j];\\nif (i > 0 || n == out[0]) {\\n\\tout[++n] = '.';\\n\\tNumToString(i, s);\\n\\tfor (short k = 1; k <= s[0] && n < 250; k++)\\n\\t\\tout[++n] = s[k];\\n}\\nout[++n] = '\\\\r';\\nBlockMove(\\\"\\\\pFlaeche: \\\", out + n, 9);\\nn += 8;\\ni = (long)(flaeche * 100 + 0.5) % 10;\\nNumToString((long)flaeche, s);\\nfor (short j = 1; j <= s[0] && n < 250; j++)\\n\\tout[++n] = s[j];\\nif (i > 0 || n == out[0]) {\\n\\tout[++n] = '.';\\n\\tNumToString(i, s);\\n\\tfor (short k = 1; k <= s[0] && n < 250; k++)\\n\\t\\tout[++n] = s[k];\\n}\\nout[0] = n;\\nfMain_result->SetTextString(out);\\nfMain_field->SetTextString(\\\"\\\\p\\\");\\n}\"\n  },\n  \"test\": [\n    {\n      \"type\": \"12\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"Umfang: 75.36\\rFlaeche: 452.39\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "Kreisflaeche",
+    "wish": "ein Programm, das aus einem eingetippten Radius Umfang und Flaeche des Kreises mit zwei Nachkommastellen (Dezimalpunkt) anzeigt",
+    "panes": [
+     {
+      "id": "label_radius",
+      "kind": "static",
+      "title": "Radius:",
+      "h": 20,
+      "v": 20
+     },
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 80,
+      "v": 18,
+      "w": 60
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 60
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "-",
+      "h": 20,
+      "v": 90,
+      "w": 300
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "label_radius",
+       "ok"
+      ]
+     }
+    ],
+    "members": "double pi = 3.141592653589793238;",
+    "handlers": {
+     "ok": "Str255 s, out;\nshort i, n;\ndouble radius, umfang, flaeche;\nfMain_field->GetTextString(s);\nif (s[0] > 0 && StringToNum(s, &radius) == noErr) {\n\tumfang = 2 * pi * radius;\n\tflaeche = pi * radius * radius;\n\tBlockMove(\"\\pUmfang: \", out, 9);\nn = out[0];\ni = (long)(umfang * 100 + 0.5) % 10;\nNumToString((long)umfang, s);\nfor (short j = 1; j <= s[0] && n < 250; j++)\n\tout[++n] = s[j];\nif (i > 0 || n == out[0]) {\n\tout[++n] = '.';\n\tNumToString(i, s);\n\tfor (short k = 1; k <= s[0] && n < 250; k++)\n\t\tout[++n] = s[k];\n}\nout[++n] = '\\r';\nBlockMove(\"\\pFlaeche: \", out + n, 9);\nn += 8;\ni = (long)(flaeche * 100 + 0.5) % 10;\nNumToString((long)flaeche, s);\nfor (short j = 1; j <= s[0] && n < 250; j++)\n\tout[++n] = s[j];\nif (i > 0 || n == out[0]) {\n\tout[++n] = '.';\n\tNumToString(i, s);\n\tfor (short k = 1; k <= s[0] && n < 250; k++)\n\t\tout[++n] = s[k];\n}\nout[0] = n;\nfMain_result->SetTextString(out);\nfMain_field->SetTextString(\"\\p\");\n}"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "10"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "62.83"
+     },
+     {
+      "expect": "314.16"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "5"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "31.42"
+     },
+     {
+      "expect": "78.54"
+     }
+    ]
+   },
+   "verdict": "invalid",
+   "problems": [
+    "panes[0].id: a C identifier of letters and digits, at most 24",
+    "align[0].panes: no pane 'label_radius'"
+   ]
+  },
+  {
+   "round": 2,
+   "model_call": {
+    "seconds": 131.7,
+    "prompt_tokens": 63,
+    "reply_tokens": 848
+   },
+   "reply": "```json\n{\n  \"name\": \"Kreisberechnung\",\n  \"wish\": \"ein Programm, das aus einem eingetippten Radius Umfang und Flaeche des Kreises mit zwei Nachkommastellen (Dezimalpunkt) anzeigt\",\n  \"panes\": [\n    {\n      \"id\": \"radius_label\",\n      \"kind\": \"static\",\n      \"title\": \"Radius:\",\n      \"h\": 20,\n      \"v\": 20\n    },\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 80,\n      \"v\": 18,\n      \"w\": 60\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"-\",\n      \"h\": 20,\n      \"v\": 90,\n      \"w\": 300\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"radius_label\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"members\": \"double pi = 3.141592653589793238;\",\n  \"handlers\": {\n    \"ok\": \"Str255 s, out;\\nshort i, n;\\ndouble radius, umfang, flaeche;\\nfMain_field->GetTextString(s);\\nif (s[0] > 0 && StringToNum(s, &radius) == noErr) {\\n\\tumfang = 2 * pi * radius;\\n\\tflaeche = pi * radius * radius;\\n\\tBlockMove(\\\"\\\\pUmfang: \\\", out, 9);\\nn = out[0];\\ni = (long)(umfang * 100 + 0.5) % 10;\\nNumToString((long)umfang, s);\\nfor (short j = 1; j <= s[0] && n < 250; j++)\\n\\tout[++n] = s[j];\\nif (i > 0 || n == out[0]) {\\n\\tout[++n] = '.';\\n\\tNumToString(i, s);\\n\\tfor (short k = 1; k <= s[0] && n < 250; k++)\\n\\t\\tout[++n] = s[k];\\n}\\nout[++n] = '\\\\r';\\nBlockMove(\\\"\\\\pFlaeche: \\\", out + n, 9);\\nn += 8;\\ni = (long)(flaeche * 100 + 0.5) % 10;\\nNumToString((long)flaeche, s);\\nfor (short j = 1; j <= s[0] && n < 250; j++)\\n\\tout[++n] = s[j];\\nif (i > 0 || n == out[0]) {\\n\\tout[++n] = '.';\\n\\tNumToString(i, s);\\n\\tfor (short k = 1; k <= s[0] && n < 250; k++)\\n\\t\\tout[++n] = s[k];\\n}\\nout[0] = n;\\nfMain_result->SetTextString(out);\\nfMain_field->SetTextString(\\\"\\\\p\\\");\\n}\"\n  },\n  \"test\": [\n    {\n      \"type\": \"12\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"Umfang: 75.36\\rFlaeche: 452.39\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "Kreisflaeche",
+    "wish": "ein Programm, das aus einem eingetippten Radius Umfang und Flaeche des Kreises mit zwei Nachkommastellen (Dezimalpunkt) anzeigt",
+    "panes": [
+     {
+      "id": "radius_label",
+      "kind": "static",
+      "title": "Radius:",
+      "h": 20,
+      "v": 20
+     },
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 80,
+      "v": 18,
+      "w": 60
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 60
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "-",
+      "h": 20,
+      "v": 90,
+      "w": 300
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "radius_label",
+       "ok"
+      ]
+     }
+    ],
+    "members": "double pi = 3.141592653589793238;",
+    "handlers": {
+     "ok": "Str255 s, out;\nshort i, n;\ndouble radius, umfang, flaeche;\nfMain_field->GetTextString(s);\nif (s[0] > 0 && StringToNum(s, &radius) == noErr) {\n\tumfang = 2 * pi * radius;\n\tflaeche = pi * radius * radius;\n\tBlockMove(\"\\pUmfang: \", out, 9);\nn = out[0];\ni = (long)(umfang * 100 + 0.5) % 10;\nNumToString((long)umfang, s);\nfor (short j = 1; j <= s[0] && n < 250; j++)\n\tout[++n] = s[j];\nif (i > 0 || n == out[0]) {\n\tout[++n] = '.';\n\tNumToString(i, s);\n\tfor (short k = 1; k <= s[0] && n < 250; k++)\n\t\tout[++n] = s[k];\n}\nout[++n] = '\\r';\nBlockMove(\"\\pFlaeche: \", out + n, 9);\nn += 8;\ni = (long)(flaeche * 100 + 0.5) % 10;\nNumToString((long)flaeche, s);\nfor (short j = 1; j <= s[0] && n < 250; j++)\n\tout[++n] = s[j];\nif (i > 0 || n == out[0]) {\n\tout[++n] = '.';\n\tNumToString(i, s);\n\tfor (short k = 1; k <= s[0] && n < 250; k++)\n\t\tout[++n] = s[k];\n}\nout[0] = n;\nfMain_result->SetTextString(out);\nfMain_field->SetTextString(\"\\p\");\n}"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "10"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "62.83"
+     },
+     {
+      "expect": "314.16"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "5"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "31.42"
+     },
+     {
+      "expect": "78.54"
+     }
+    ]
+   },
+   "verdict": "invalid",
+   "problems": [
+    "panes[0].id: a C identifier of letters and digits, at most 24",
+    "align[0].panes: no pane 'radius_label'"
+   ]
+  }
+ ],
+ "final": "invalid"
+}
