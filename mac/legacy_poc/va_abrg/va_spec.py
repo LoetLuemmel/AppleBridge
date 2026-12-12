@@ -31,6 +31,12 @@ KINDS = {"static": 2, "edit": 3, "button": 4, "radio": 5, "check": 6}
 CLICKABLE = {"button", "radio", "check"}          # CControl subclasses: they send a click command
 TITLED = {"static", "button", "radio", "check"}   # crea opens VA's title editor for these
 
+KEYS = ("return", "enter", "escape", "tab")
+
+# Vision, which checks an `expect`, does not read a single character on its own at all, not in a tight crop and not
+# at 10x (a counter's "3" and "0", mbp2013, 2026-12-12); three characters read reliably.
+MIN_EXPECT = 3    # test steps: keys a dialog or the program may need
+
 ALIGN = {"left": 360, "right": 361, "top": 362, "bottom": 363}
 
 # The command numbers the user class gives its controls. VA numbers its own commands from 512 (x_CMain.cp:
@@ -209,15 +215,22 @@ def validate(spec):
     for i, step in enumerate(spec.get("test", []) or []):
         where = f"test[{i}]"
         if not isinstance(step, dict) or len(step) != 1:
-            p.append(f"{where}: one of {{click: id}}, {{type: text}}, {{expect: text}}")
+            p.append(f"{where}: one of {{click: id}}, {{type: text}}, {{key: name}}, {{expect: text}}")
             continue
         (k, v), = step.items()
         if k == "click":
             if v not in ids:
                 p.append(f"{where}.click: no pane {v!r}")
-        elif k in ("type", "expect"):
+        elif k == "type":
             if not isinstance(v, str) or not v:
-                p.append(f"{where}.{k}: a non-empty string")
+                p.append(f"{where}.type: a non-empty string")
+        elif k == "expect":
+            if not isinstance(v, str) or len(v.strip()) < MIN_EXPECT:
+                p.append(f"{where}.expect: at least {MIN_EXPECT} characters (the screen reader skips single "
+                         f"characters); show a value with a label, e.g. \"Count: 3\"")
+        elif k == "key":
+            if v not in KEYS:
+                p.append(f"{where}.key: one of {', '.join(KEYS)}")
         else:
             p.append(f"{where}: unknown step {k!r}")
     return p

@@ -103,8 +103,11 @@ def test_align_and_test_steps():
     has(bad(lambda s: s.update(align=[{"edge": "left", "panes": ["label", "ghost"]}])), "no pane 'ghost'")
     has(bad(lambda s: s.update(test=[{"click": "ghost"}])), "test[0].click")
     has(bad(lambda s: s.update(test=[{"expect": ""}])), "test[0].expect")
+    has(bad(lambda s: s.update(test=[{"expect": "3"}])), "at least 3 characters")
+    has(bad(lambda s: s.update(test=[{"key": "space"}])), "test[0].key")
     has(bad(lambda s: s.update(test=[{"wait": 1}])), "unknown step 'wait'")
-    assert bad(lambda s: s.update(test=[{"click": "greet"}, {"type": "Ann"}, {"expect": "Hello"}])) == []
+    assert bad(lambda s: s.update(test=[{"click": "greet"}, {"type": "Ann"}, {"expect": "Hello"},
+                                        {"key": "return"}])) == []
 
 
 if __name__ == "__main__":

@@ -94,8 +94,31 @@ Generate All hands-free (answer 0); compiling the generated user class takes 32â
 
 The build is judged by THINK Project Manager's own reply to `KAHL/MAKE` (`CMPD`, `CERR`; daemon 0.8d84 or later),
 not by a status. The behaviour is judged in the running program: the `test` steps click panes at the positions
-`nams` reported plus the window's origin, and the window is read back as text. A spec passes when every `expect`
+`nams` reported plus the window's origin, and the screen is read back as text. A spec passes when every `expect`
 is found.
+
+`mac/legacy_poc/va_abrg/va_wish.py` runs the whole route for one spec and prints one verdict: `pass`, `fail` (a
+test step not met), `compile`, `layout`, `invalid` (the spec), or `error` (the pipeline). After the second
+`KAHL/MAKE` it quits VA, brings THINK Project Manager to the front for Build Application
+(`va_client.build_application`, which also Rez'es the project's `size.r`), quits it, and starts the program.
+
+- **Finding the window.** The bridge's window list is the daemon's own, so the program's window is found on
+  screen. Vision OCR (`host/ocr/ocr_boxes.swift`, built on first use into `~/.applebridge/bin/`) reads the screen,
+  and the centre of a button's title is the centre of that button's pane, so the window's content origin is that
+  point minus the pane's centre in window coordinates. An unread or ambiguous title gives no origin, never a guess.
+- **Clicking.** A TCL control tracks the real pointer, so clicks go through the virtual mouse (`mac_pointer`): a
+  check box on its box, anything else in its centre.
+- **Reading.** The program's window is read as a crop of its own: small Chicago text reads far better that way
+  ("Hello, World!" at confidence 1.00 in the crop, "fHello, worid!" on the full screen). The rest of the screen
+  counts only where it changed since the program started, which is where an alert appears; the desktop's own labels
+  never count (an expected "3" was once met by the disk icon "Apprentice 3"). A text passes at a confidence of 0.5
+  or more. `{"key": "return"}` dismisses an alert.
+- **Three characters at least.** Vision does not read a single character on its own, not in a tight crop and not
+  at 10x: a counter's "3" and "0" were never read. The validator therefore refuses an `expect` shorter than three
+  characters, and a spec shows a value with a label ("Count: 3").
+
+The template's alert 128 shows `^0` only. The first Greeter spec passed three strings to `ParamText` and expected
+"Hello, World!"; the run read "Hello," and answered `fail`, which was right: the spec, not the pipeline, was wrong.
 
 ## Limits
 
