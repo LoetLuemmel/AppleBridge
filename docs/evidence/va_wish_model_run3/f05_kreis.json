@@ -1,0 +1,254 @@
+{
+ "wish": "f05_kreis",
+ "t1": "f05",
+ "model": "qwen3-coder:30b",
+ "options": {
+  "num_ctx": 8192,
+  "num_predict": 3000,
+  "temperature": 0.2,
+  "use_mmap": false
+ },
+ "rounds": [
+  {
+   "round": 1,
+   "model_call": {
+    "seconds": 60.2,
+    "prompt_tokens": 2375,
+    "reply_tokens": 761
+   },
+   "reply": "```json\n{\n  \"name\": \"CircleCalculator\",\n  \"wish\": \"ein Programm, das aus einem eingetippten Radius Umfang und Flaeche des Kreises mit zwei Nachkommastellen (Dezimalpunkt) anzeigt\\nWindow content: Radius, darunter 'Umfang: ...' und 'Flaeche: ...'\\nInteraction: Radius tippen, Return druecken. Return zeigt das Ergebnis und leert die Eingabe.\",\n  \"panes\": [\n    {\n      \"id\": \"label\",\n      \"kind\": \"static\",\n      \"title\": \"Radius:\",\n      \"h\": 20,\n      \"v\": 20\n    },\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 80,\n      \"v\": 18,\n      \"w\": 120\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"Umfang: \\rFlaeche: \",\n      \"h\": 20,\n      \"v\": 100,\n      \"w\": 200,\n      \"height\": 48\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"label\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"handlers\": {\n    \"ok\": \"Str255 input, output;\\nlong radius, circumference, area;\\nfloat pi = 3.141592653589793;\\nfMain_field->GetTextString(input);\\nif (input[0] > 0) {\\n\\tStringToNum(input, &radius);\\n\\tcircumference = (long)(2 * pi * radius * 100 + 0.5);\\n\\tarea = (long)(pi * radius * radius * 100 + 0.5);\\n\\toutput[0] = 0;\\n\\tCat(output, \\\"\\\\pUmfang: \\\");\\n\\tCatNum(output, circumference / 100);\\n\\tCatC(output, '.');\\n\\tCatNum(output, (circumference % 100) / 10);\\n\\tCatNum(output, circumference % 10);\\n\\tCat(output, \\\"\\\\rFlaeche: \\\");\\n\\tCatNum(output, area / 100);\\n\\tCatC(output, '.');\\n\\tCatNum(output, (area % 100) / 10);\\n\\tCatNum(output, area % 10);\\n\\tfMain_result->SetTextString(output);\\n\\tfMain_field->SetTextString(\\\"\\\\p\\\");\\n}\"\n  },\n  \"test\": [\n    {\n      \"type\": \"5\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"Umfang: 31.40\\rFlaeche: 78.50\"\n    },\n    {\n      \"type\": \"2\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"Umfang: 12.56\\rFlaeche: 12.56\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "Kreisflaeche",
+    "wish": "ein Programm, das aus einem eingetippten Radius Umfang und Flaeche des Kreises mit zwei Nachkommastellen (Dezimalpunkt) anzeigt",
+    "panes": [
+     {
+      "id": "label",
+      "kind": "static",
+      "title": "Radius:",
+      "h": 20,
+      "v": 20
+     },
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 80,
+      "v": 18,
+      "w": 120
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 60
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "Umfang: \rFlaeche: ",
+      "h": 20,
+      "v": 100,
+      "w": 200,
+      "height": 48
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "label",
+       "ok"
+      ]
+     }
+    ],
+    "handlers": {
+     "ok": "Str255 input, output;\nlong radius, circumference, area;\nfloat pi = 3.141592653589793;\nfMain_field->GetTextString(input);\nif (input[0] > 0) {\n\tStringToNum(input, &radius);\n\tcircumference = (long)(2 * pi * radius * 100 + 0.5);\n\tarea = (long)(pi * radius * radius * 100 + 0.5);\n\toutput[0] = 0;\n\tCat(output, \"\\pUmfang: \");\n\tCatNum(output, circumference / 100);\n\tCatC(output, '.');\n\tCatNum(output, (circumference % 100) / 10);\n\tCatNum(output, circumference % 10);\n\tCat(output, \"\\rFlaeche: \");\n\tCatNum(output, area / 100);\n\tCatC(output, '.');\n\tCatNum(output, (area % 100) / 10);\n\tCatNum(output, area % 10);\n\tfMain_result->SetTextString(output);\n\tfMain_field->SetTextString(\"\\p\");\n}"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "10"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "62.83"
+     },
+     {
+      "expect": "314.16"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "5"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "31.42"
+     },
+     {
+      "expect": "78.54"
+     }
+    ]
+   },
+   "result": {
+    "spec": "Kreisflaeche",
+    "verdict": "compile",
+    "steps": [],
+    "t": {
+     "layout": 32.1,
+     "code": 105.6,
+     "total": 105.6
+    },
+    "names": {
+     "label": "Stat10",
+     "field": "Edit11",
+     "ok": "Butn12",
+     "result": "Stat13"
+    },
+    "layout": [],
+    "build": {
+     "compiled": false,
+     "errors": [
+      {
+       "part": "handlers.ok",
+       "file": "CMain.cp",
+       "line": 74,
+       "message": "cannot implicitly convert\rfrom: char *\rto  : unsigned char const *"
+      }
+     ],
+     "seconds": 41.6
+    }
+   },
+   "verdict": "compile"
+  },
+  {
+   "round": 2,
+   "model_call": {
+    "seconds": 68.4,
+    "prompt_tokens": 3187,
+    "reply_tokens": 761
+   },
+   "reply": "```json\n{\n  \"name\": \"CircleCalculator\",\n  \"wish\": \"ein Programm, das aus einem eingetippten Radius Umfang und Flaeche des Kreises mit zwei Nachkommastellen (Dezimalpunkt) anzeigt\\nWindow content: Radius, darunter 'Umfang: ...' und 'Flaeche: ...'\\nInteraction: Radius tippen, Return druecken. Return zeigt das Ergebnis und leert die Eingabe.\",\n  \"panes\": [\n    {\n      \"id\": \"label\",\n      \"kind\": \"static\",\n      \"title\": \"Radius:\",\n      \"h\": 20,\n      \"v\": 20\n    },\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 80,\n      \"v\": 18,\n      \"w\": 120\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"Umfang: \\rFlaeche: \",\n      \"h\": 20,\n      \"v\": 100,\n      \"w\": 200,\n      \"height\": 48\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"label\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"handlers\": {\n    \"ok\": \"Str255 input, output;\\nlong radius, circumference, area;\\nfloat pi = 3.141592653589793;\\nfMain_field->GetTextString(input);\\nif (input[0] > 0) {\\n\\tStringToNum(input, &radius);\\n\\tcircumference = (long)(2 * pi * radius * 100 + 0.5);\\n\\tarea = (long)(pi * radius * radius * 100 + 0.5);\\n\\toutput[0] = 0;\\n\\tCat(output, \\\"\\\\pUmfang: \\\");\\n\\tCatNum(output, circumference / 100);\\n\\tCatC(output, '.');\\n\\tCatNum(output, (circumference % 100) / 10);\\n\\tCatNum(output, circumference % 10);\\n\\tCat(output, \\\"\\\\rFlaeche: \\\");\\n\\tCatNum(output, area / 100);\\n\\tCatC(output, '.');\\n\\tCatNum(output, (area % 100) / 10);\\n\\tCatNum(output, area % 10);\\n\\tfMain_result->SetTextString(output);\\n\\tfMain_field->SetTextString(\\\"\\\\p\\\");\\n}\"\n  },\n  \"test\": [\n    {\n      \"type\": \"5\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"Umfang: 31.40\\rFlaeche: 78.50\"\n    },\n    {\n      \"type\": \"2\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"Umfang: 12.56\\rFlaeche: 12.56\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "Kreisflaeche",
+    "wish": "ein Programm, das aus einem eingetippten Radius Umfang und Flaeche des Kreises mit zwei Nachkommastellen (Dezimalpunkt) anzeigt",
+    "panes": [
+     {
+      "id": "label",
+      "kind": "static",
+      "title": "Radius:",
+      "h": 20,
+      "v": 20
+     },
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 80,
+      "v": 18,
+      "w": 120
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 60
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "Umfang: \rFlaeche: ",
+      "h": 20,
+      "v": 100,
+      "w": 200,
+      "height": 48
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "label",
+       "ok"
+      ]
+     }
+    ],
+    "handlers": {
+     "ok": "Str255 input, output;\nlong radius, circumference, area;\nfloat pi = 3.141592653589793;\nfMain_field->GetTextString(input);\nif (input[0] > 0) {\n\tStringToNum(input, &radius);\n\tcircumference = (long)(2 * pi * radius * 100 + 0.5);\n\tarea = (long)(pi * radius * radius * 100 + 0.5);\n\toutput[0] = 0;\n\tCat(output, \"\\pUmfang: \");\n\tCatNum(output, circumference / 100);\n\tCatC(output, '.');\n\tCatNum(output, (circumference % 100) / 10);\n\tCatNum(output, circumference % 10);\n\tCat(output, \"\\rFlaeche: \");\n\tCatNum(output, area / 100);\n\tCatC(output, '.');\n\tCatNum(output, (area % 100) / 10);\n\tCatNum(output, area % 10);\n\tfMain_result->SetTextString(output);\n\tfMain_field->SetTextString(\"\\p\");\n}"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "10"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "62.83"
+     },
+     {
+      "expect": "314.16"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "5"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "31.42"
+     },
+     {
+      "expect": "78.54"
+     }
+    ]
+   },
+   "result": {
+    "spec": "Kreisflaeche",
+    "verdict": "compile",
+    "steps": [],
+    "t": {
+     "layout": 30.6,
+     "code": 102.4,
+     "total": 102.4
+    },
+    "names": {
+     "label": "Stat10",
+     "field": "Edit11",
+     "ok": "Butn12",
+     "result": "Stat13"
+    },
+    "layout": [],
+    "build": {
+     "compiled": false,
+     "errors": [
+      {
+       "part": "handlers.ok",
+       "file": "CMain.cp",
+       "line": 74,
+       "message": "cannot implicitly convert\rfrom: char *\rto  : unsigned char const *"
+      }
+     ],
+     "seconds": 40.7
+    }
+   },
+   "verdict": "compile"
+  }
+ ],
+ "final": "compile"
+}

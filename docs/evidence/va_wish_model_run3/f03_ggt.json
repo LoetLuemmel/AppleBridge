@@ -1,0 +1,202 @@
+{
+ "wish": "f03_ggt",
+ "t1": "f03",
+ "model": "qwen3-coder:30b",
+ "options": {
+  "num_ctx": 8192,
+  "num_predict": 3000,
+  "temperature": 0.2,
+  "use_mmap": false
+ },
+ "rounds": [
+  {
+   "round": 1,
+   "model_call": {
+    "seconds": 62.7,
+    "prompt_tokens": 2381,
+    "reply_tokens": 784
+   },
+   "reply": "```json\n{\n  \"name\": \"GGT Calculator\",\n  \"wish\": \"ein Programm, das den groessten gemeinsamen Teiler von zwei eingetippten, durch ein Leerzeichen getrennten Zahlen anzeigt. Window content: Eingabezeile '12 18' und darunter 'ggT: 6'. Interaction: Zwei Zahlen mit Leerzeichen tippen, Return berechnet. Return zeigt das Ergebnis und leert die Eingabe.\",\n  \"panes\": [\n    {\n      \"id\": \"label\",\n      \"kind\": \"static\",\n      \"title\": \"Eingabezeile '12 18'\",\n      \"h\": 20,\n      \"v\": 20\n    },\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"12 18\",\n      \"h\": 20,\n      \"v\": 40,\n      \"w\": 160\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 80\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"ggT: 6\",\n      \"h\": 20,\n      \"v\": 120,\n      \"w\": 160\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"label\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"handlers\": {\n    \"ok\": \"Str255 input;\\nlong num1, num2, gcd;\\nfMain_field->GetTextString(input);\\nif (input[0] > 0) {\\n\\tlong pos = 1;\\n\\twhile (pos <= input[0] && input[pos] != ' ') pos++;\\n\\tif (pos <= input[0]) {\\n\\t\\tStr255 s1, s2;\\n\\t\\ts1[0] = pos - 1;\\n\\t\\tBlockMove(&input[1], &s1[1], pos - 1);\\n\\t\\ts2[0] = input[0] - pos;\\n\\t\\tBlockMove(&input[pos + 1], &s2[1], input[0] - pos);\\n\\t\\tStringToNum(s1, &num1);\\n\\t\\tStringToNum(s2, &num2);\\n\\t\\tlong a = num1, b = num2;\\n\\t\\twhile (b != 0) {\\n\\t\\t\\tlong temp = b;\\n\\t\\t\\tb = a % b;\\n\\t\\t\\ta = temp;\\n\\t\\t}\\n\\t\\tgcd = a;\\n\\t\\tStr255 result;\\n\\t\\tresult[0] = 0;\\n\\t\\tCat(result, \\\"\\\\pggT: \\\");\\n\\t\\tCatNum(result, gcd);\\n\\t\\tfMain_result->SetTextString(result);\\n\\t\\tfMain_field->SetTextString(\\\"\\\\p\\\");\\n\\t}\\n}\"\n  },\n  \"test\": [\n    {\n      \"type\": \"12 18\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"ggT: 6\"\n    },\n    {\n      \"type\": \"24 36\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"ggT: 12\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "GroessterTeiler",
+    "wish": "ein Programm, das den groessten gemeinsamen Teiler von zwei eingetippten, durch ein Leerzeichen getrennten Zahlen anzeigt",
+    "panes": [
+     {
+      "id": "label",
+      "kind": "static",
+      "title": "Eingabezeile '12 18'",
+      "h": 20,
+      "v": 20
+     },
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "12 18",
+      "h": 20,
+      "v": 40,
+      "w": 160
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 80
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "ggT: 6",
+      "h": 20,
+      "v": 120,
+      "w": 160
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "label",
+       "ok"
+      ]
+     }
+    ],
+    "handlers": {
+     "ok": "Str255 input;\nlong num1, num2, gcd;\nfMain_field->GetTextString(input);\nif (input[0] > 0) {\n\tlong pos = 1;\n\twhile (pos <= input[0] && input[pos] != ' ') pos++;\n\tif (pos <= input[0]) {\n\t\tStr255 s1, s2;\n\t\ts1[0] = pos - 1;\n\t\tBlockMove(&input[1], &s1[1], pos - 1);\n\t\ts2[0] = input[0] - pos;\n\t\tBlockMove(&input[pos + 1], &s2[1], input[0] - pos);\n\t\tStringToNum(s1, &num1);\n\t\tStringToNum(s2, &num2);\n\t\tlong a = num1, b = num2;\n\t\twhile (b != 0) {\n\t\t\tlong temp = b;\n\t\t\tb = a % b;\n\t\t\ta = temp;\n\t\t}\n\t\tgcd = a;\n\t\tStr255 result;\n\t\tresult[0] = 0;\n\t\tCat(result, \"\\pggT: \");\n\t\tCatNum(result, gcd);\n\t\tfMain_result->SetTextString(result);\n\t\tfMain_field->SetTextString(\"\\p\");\n\t}\n}"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "84 36"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "ggT: 12"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "91 65"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "ggT: 13"
+     }
+    ]
+   },
+   "result": {
+    "spec": "GroessterTeiler",
+    "verdict": "pass",
+    "steps": [
+     {
+      "step": {
+       "click": "field"
+      },
+      "at": [
+       100,
+       90
+      ]
+     },
+     {
+      "step": {
+       "type": "84 36"
+      }
+     },
+     {
+      "step": {
+       "click": "ok"
+      },
+      "at": [
+       49,
+       132
+      ]
+     },
+     {
+      "step": {
+       "expect": "ggT: 12"
+      },
+      "found": true,
+      "read": [
+       "Eingabezeile '12 18'",
+       "ggT: 12",
+       "AppleBridge Demo 1"
+      ]
+     },
+     {
+      "step": {
+       "click": "field"
+      },
+      "at": [
+       100,
+       90
+      ]
+     },
+     {
+      "step": {
+       "type": "91 65"
+      }
+     },
+     {
+      "step": {
+       "click": "ok"
+      },
+      "at": [
+       49,
+       132
+      ]
+     },
+     {
+      "step": {
+       "expect": "ggT: 13"
+      },
+      "found": true,
+      "read": [
+       "Eingabezeile '12 18'",
+       "9gT: 13",
+       "AppleBridge Demo 1",
+       "* File Edit",
+       "RK",
+       "ggT: 13",
+       "AsoleEimidge alias"
+      ]
+     }
+    ],
+    "t": {
+     "layout": 32.0,
+     "code": 104.7,
+     "build": 125.1,
+     "total": 146.5
+    },
+    "names": {
+     "label": "Stat10",
+     "field": "Edit11",
+     "ok": "Butn12",
+     "result": "Stat13"
+    },
+    "layout": [],
+    "build": {
+     "compiled": true,
+     "errors": [],
+     "seconds": 41.8
+    },
+    "app": {
+     "size": "576060",
+     "creator": "????"
+    },
+    "origin": [
+     0,
+     42
+    ]
+   },
+   "verdict": "pass"
+  }
+ ],
+ "final": "pass"
+}

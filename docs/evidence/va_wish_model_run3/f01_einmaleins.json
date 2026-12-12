@@ -1,0 +1,203 @@
+{
+ "wish": "f01_einmaleins",
+ "t1": "f01",
+ "model": "qwen3-coder:30b",
+ "options": {
+  "num_ctx": 8192,
+  "num_predict": 3000,
+  "temperature": 0.2,
+  "use_mmap": false
+ },
+ "rounds": [
+  {
+   "round": 1,
+   "model_call": {
+    "seconds": 86.5,
+    "prompt_tokens": 2389,
+    "reply_tokens": 623
+   },
+   "reply": "```json\n{\n  \"name\": \"MultiplicationTable\",\n  \"panes\": [\n    {\n      \"id\": \"label\",\n      \"kind\": \"static\",\n      \"title\": \"Number (1-10):\",\n      \"h\": 20,\n      \"v\": 20\n    },\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 120,\n      \"v\": 18,\n      \"w\": 60\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"\",\n      \"h\": 100,\n      \"v\": 100,\n      \"w\": 150,\n      \"height\": 170\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"label\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"handlers\": {\n    \"ok\": \"Str255 input, output;\\nlong number;\\nfMain_field->GetTextString(input);\\nif (input[0] > 0) {\\n\\tStringToNum(input, &number);\\n\\tif (number >= 1 && number <= 10) {\\n\\t\\toutput[0] = 0;\\n\\t\\tfor (int i = 1; i <= 10; i++) {\\n\\t\\t\\tif (i > 1) Cat(output, \\\"\\\\r\\\");\\n\\t\\t\\tCatNum(output, number);\\n\\t\\t\\tCat(output, \\\"\\\\ x \\\");\\n\\t\\t\\tCatNum(output, i);\\n\\t\\t\\tCat(output, \\\"\\\\ = \\\");\\n\\t\\t\\tCatNum(output, number * i);\\n\\t\\t}\\n\\t\\tfMain_result->SetTextString(output);\\n\\t} else {\\n\\t\\tfMain_result->SetTextString(\\\"\\\\pNumber must be 1-10\\\");\\n\\t}\\n\\tfMain_field->SetTextString(\\\"\\\\p\\\");\\n}\"\n  },\n  \"test\": [\n    {\n      \"type\": \"7\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"7 x 1 = 7\\r7 x 2 = 14\\r7 x 3 = 21\\r7 x 4 = 28\\r7 x 5 = 35\\r7 x 6 = 42\\r7 x 7 = 49\\r7 x 8 = 56\\r7 x 9 = 63\\r7 x 10 = 70\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "Einmaleins",
+    "panes": [
+     {
+      "id": "label",
+      "kind": "static",
+      "title": "Number (1-10):",
+      "h": 20,
+      "v": 20
+     },
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 120,
+      "v": 18,
+      "w": 60
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 60
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "",
+      "h": 100,
+      "v": 100,
+      "w": 150,
+      "height": 170
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "label",
+       "ok"
+      ]
+     }
+    ],
+    "handlers": {
+     "ok": "Str255 input, output;\nlong number;\nfMain_field->GetTextString(input);\nif (input[0] > 0) {\n\tStringToNum(input, &number);\n\tif (number >= 1 && number <= 10) {\n\t\toutput[0] = 0;\n\t\tfor (int i = 1; i <= 10; i++) {\n\t\t\tif (i > 1) Cat(output, \"\\r\");\n\t\t\tCatNum(output, number);\n\t\t\tCat(output, \"\\ x \");\n\t\t\tCatNum(output, i);\n\t\t\tCat(output, \"\\ = \");\n\t\t\tCatNum(output, number * i);\n\t\t}\n\t\tfMain_result->SetTextString(output);\n\t} else {\n\t\tfMain_result->SetTextString(\"\\pNumber must be 1-10\");\n\t}\n\tfMain_field->SetTextString(\"\\p\");\n}"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "7"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "= 63"
+     },
+     {
+      "expect": "= 70"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "3"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "= 27"
+     },
+     {
+      "expect": "= 30"
+     }
+    ],
+    "wish": "ein Programm, das zu einer eingetippten Zahl von 1 bis 10 die Einmaleins-Reihe bis zehn untereinander zeigt"
+   },
+   "verdict": "invalid",
+   "problems": [
+    "panes[3].title: a static needs a title",
+    "panes[3].height: the pane ends outside the window (200)"
+   ]
+  },
+  {
+   "round": 2,
+   "model_call": {
+    "seconds": 54.6,
+    "prompt_tokens": 3072,
+    "reply_tokens": 623
+   },
+   "reply": "```json\n{\n  \"name\": \"MultiplicationTable\",\n  \"panes\": [\n    {\n      \"id\": \"label\",\n      \"kind\": \"static\",\n      \"title\": \"Number (1-10):\",\n      \"h\": 20,\n      \"v\": 20\n    },\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 120,\n      \"v\": 18,\n      \"w\": 60\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 60\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"\",\n      \"h\": 100,\n      \"v\": 100,\n      \"w\": 150,\n      \"height\": 100\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"label\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"handlers\": {\n    \"ok\": \"Str255 input, output;\\nlong number;\\nfMain_field->GetTextString(input);\\nif (input[0] > 0) {\\n\\tStringToNum(input, &number);\\n\\tif (number >= 1 && number <= 10) {\\n\\t\\toutput[0] = 0;\\n\\t\\tfor (int i = 1; i <= 10; i++) {\\n\\t\\t\\tif (i > 1) Cat(output, \\\"\\\\r\\\");\\n\\t\\t\\tCatNum(output, number);\\n\\t\\t\\tCat(output, \\\"\\\\ x \\\");\\n\\t\\t\\tCatNum(output, i);\\n\\t\\t\\tCat(output, \\\"\\\\ = \\\");\\n\\t\\t\\tCatNum(output, number * i);\\n\\t\\t}\\n\\t\\tfMain_result->SetTextString(output);\\n\\t} else {\\n\\t\\tfMain_result->SetTextString(\\\"\\\\pNumber must be 1-10\\\");\\n\\t}\\n\\tfMain_field->SetTextString(\\\"\\\\p\\\");\\n}\"\n  },\n  \"test\": [\n    {\n      \"type\": \"7\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"7 x 1 = 7\\r7 x 2 = 14\\r7 x 3 = 21\\r7 x 4 = 28\\r7 x 5 = 35\\r7 x 6 = 42\\r7 x 7 = 49\\r7 x 8 = 56\\r7 x 9 = 63\\r7 x 10 = 70\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "Einmaleins",
+    "panes": [
+     {
+      "id": "label",
+      "kind": "static",
+      "title": "Number (1-10):",
+      "h": 20,
+      "v": 20
+     },
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 120,
+      "v": 18,
+      "w": 60
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 60
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "",
+      "h": 100,
+      "v": 100,
+      "w": 150,
+      "height": 100
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "label",
+       "ok"
+      ]
+     }
+    ],
+    "handlers": {
+     "ok": "Str255 input, output;\nlong number;\nfMain_field->GetTextString(input);\nif (input[0] > 0) {\n\tStringToNum(input, &number);\n\tif (number >= 1 && number <= 10) {\n\t\toutput[0] = 0;\n\t\tfor (int i = 1; i <= 10; i++) {\n\t\t\tif (i > 1) Cat(output, \"\\r\");\n\t\t\tCatNum(output, number);\n\t\t\tCat(output, \"\\ x \");\n\t\t\tCatNum(output, i);\n\t\t\tCat(output, \"\\ = \");\n\t\t\tCatNum(output, number * i);\n\t\t}\n\t\tfMain_result->SetTextString(output);\n\t} else {\n\t\tfMain_result->SetTextString(\"\\pNumber must be 1-10\");\n\t}\n\tfMain_field->SetTextString(\"\\p\");\n}"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "7"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "= 63"
+     },
+     {
+      "expect": "= 70"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "3"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "= 27"
+     },
+     {
+      "expect": "= 30"
+     }
+    ],
+    "wish": "ein Programm, das zu einer eingetippten Zahl von 1 bis 10 die Einmaleins-Reihe bis zehn untereinander zeigt"
+   },
+   "verdict": "invalid",
+   "problems": [
+    "panes[3].title: a static needs a title"
+   ]
+  }
+ ],
+ "final": "invalid"
+}

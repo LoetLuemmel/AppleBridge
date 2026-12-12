@@ -1,0 +1,198 @@
+{
+ "wish": "f06_summe",
+ "t1": "f06",
+ "model": "qwen3-coder:30b",
+ "options": {
+  "num_ctx": 8192,
+  "num_predict": 3000,
+  "temperature": 0.2,
+  "use_mmap": false
+ },
+ "rounds": [
+  {
+   "round": 1,
+   "model_call": {
+    "seconds": 36.0,
+    "prompt_tokens": 2359,
+    "reply_tokens": 459
+   },
+   "reply": "```json\n{\n  \"name\": \"SumCalculator\",\n  \"panes\": [\n    {\n      \"id\": \"label\",\n      \"kind\": \"static\",\n      \"title\": \"Eingabe N\",\n      \"h\": 20,\n      \"v\": 20\n    },\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 20,\n      \"v\": 40,\n      \"w\": 100\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 80\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"Summe 1 bis N = \",\n      \"h\": 20,\n      \"v\": 120,\n      \"w\": 200\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"label\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"handlers\": {\n    \"ok\": \"Str255 input, output;\\nlong n, sum = 0;\\nfMain_field->GetTextString(input);\\nStringToNum(input, &n);\\nfor (long i = 1; i <= n; i++)\\n\\tsum += i;\\noutput[0] = 0;\\nCat(output, \\\"\\\\pSumme 1 bis N = \\\");\\nCatNum(output, sum);\\nfMain_result->SetTextString(output);\\nfMain_field->SetTextString(\\\"\\\\p\\\");\"\n  },\n  \"test\": [\n    {\n      \"type\": \"5\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"Summe 1 bis N = 15\"\n    },\n    {\n      \"type\": \"3\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"Summe 1 bis N = 6\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "Summe bis N",
+    "panes": [
+     {
+      "id": "label",
+      "kind": "static",
+      "title": "Eingabe N",
+      "h": 20,
+      "v": 20
+     },
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 20,
+      "v": 40,
+      "w": 100
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 80
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "Summe 1 bis N = ",
+      "h": 20,
+      "v": 120,
+      "w": 200
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "label",
+       "ok"
+      ]
+     }
+    ],
+    "handlers": {
+     "ok": "Str255 input, output;\nlong n, sum = 0;\nfMain_field->GetTextString(input);\nStringToNum(input, &n);\nfor (long i = 1; i <= n; i++)\n\tsum += i;\noutput[0] = 0;\nCat(output, \"\\pSumme 1 bis N = \");\nCatNum(output, sum);\nfMain_result->SetTextString(output);\nfMain_field->SetTextString(\"\\p\");"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "10"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "= 55"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "100"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "= 5050"
+     }
+    ],
+    "wish": "ein Programm, das die Summe aller Zahlen von 1 bis zu einer eingetippten Zahl anzeigt"
+   },
+   "result": {
+    "spec": "Summe bis N",
+    "verdict": "pass",
+    "steps": [
+     {
+      "step": {
+       "click": "field"
+      },
+      "at": [
+       70,
+       88
+      ]
+     },
+     {
+      "step": {
+       "type": "10"
+      }
+     },
+     {
+      "step": {
+       "click": "ok"
+      },
+      "at": [
+       49,
+       130
+      ]
+     },
+     {
+      "step": {
+       "expect": "= 55"
+      },
+      "found": true,
+      "read": [
+       "AppleBridge Demo 1",
+       "Eingabe N",
+       "Summe 1 bis N = 55"
+      ]
+     },
+     {
+      "step": {
+       "click": "field"
+      },
+      "at": [
+       70,
+       88
+      ]
+     },
+     {
+      "step": {
+       "type": "100"
+      }
+     },
+     {
+      "step": {
+       "click": "ok"
+      },
+      "at": [
+       49,
+       130
+      ]
+     },
+     {
+      "step": {
+       "expect": "= 5050"
+      },
+      "found": true,
+      "read": [
+       "AppleBridge Demo 1",
+       "Eingabe N",
+       "Summe 1 bis N = 5050"
+      ]
+     }
+    ],
+    "t": {
+     "layout": 32.0,
+     "code": 105.4,
+     "build": 126.6,
+     "total": 145.2
+    },
+    "names": {
+     "label": "Stat10",
+     "field": "Edit11",
+     "ok": "Butn12",
+     "result": "Stat13"
+    },
+    "layout": [],
+    "build": {
+     "compiled": true,
+     "errors": [],
+     "seconds": 41.6
+    },
+    "app": {
+     "size": "575910",
+     "creator": "????"
+    },
+    "origin": [
+     0,
+     40
+    ]
+   },
+   "verdict": "pass"
+  }
+ ],
+ "final": "pass"
+}
