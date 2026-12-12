@@ -105,7 +105,10 @@ test step not met), `compile`, `layout`, `invalid` (the spec), or `error` (the p
 - **Finding the window.** The bridge's window list is the daemon's own, so the program's window is found on
   screen. Vision OCR (`host/ocr/ocr_boxes.swift`, built on first use into `~/.applebridge/bin/`) reads the screen,
   and the centre of a button's title is the centre of that button's pane, so the window's content origin is that
-  point minus the pane's centre in window coordinates. An unread or ambiguous title gives no origin, never a guess.
+  point minus the pane's centre in window coordinates; failing a button, a static text's left edge and first line
+  do the same. When the full screen gives no unambiguous title, the corner where a new window opens is read again,
+  enlarged ("OK" read "0K" and "Zahl:" at 0.3 on the full screen, "Zahl:" at 1.00 in the enlarged corner). An
+  unread or ambiguous title gives no origin, never a guess.
 - **Clicking.** A TCL control tracks the real pointer, so clicks go through the virtual mouse (`mac_pointer`): a
   check box on its box, anything else in its centre.
 - **Reading.** The program's window is read as a crop of its own: small Chicago text reads far better that way
@@ -116,6 +119,13 @@ test step not met), `compile`, `layout`, `invalid` (the spec), or `error` (the p
 - **Three characters at least.** Vision does not read a single character on its own, not in a tight crop and not
   at 10x: a counter's "3" and "0" were never read. The validator therefore refuses an `expect` shorter than three
   characters, and a spec shows a value with a label ("Count: 3").
+
+- **Quitting.** The generated `CMain::Close` clears CDirector's `dirty` flag, because the window is a form and not
+  a file. Without that, typing into an edit field marks the document dirty, and Quit asks "Save changes before
+  quitting?". Nobody answers, so the program stays open, holds its folder busy, and the next run finds no copy to
+  work in. In the first V4 run every run after a pass failed for that reason. `SetAskToSave(FALSE)` is *not* the
+  cure: it means "save without asking", and an untitled document then opens Save As. Cmd-Q goes only to a program
+  that was started, after it has been brought to the front.
 
 The template's alert 128 shows `^0` only. The first Greeter spec passed three strings to `ParamText` and expected
 "Hello, World!"; the run read "Hello," and answered `fail`, which was right: the spec, not the pipeline, was wrong.

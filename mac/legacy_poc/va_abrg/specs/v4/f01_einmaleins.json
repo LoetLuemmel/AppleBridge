@@ -1,0 +1,73 @@
+{
+  "name": "Einmaleins",
+  "wish": "ein Programm, das zu einer eingetippten Zahl von 1 bis 10 die Einmaleins-Reihe bis zehn untereinander zeigt",
+  "panes": [
+    {
+      "id": "label",
+      "kind": "static",
+      "title": "Zahl:",
+      "h": 20,
+      "v": 20
+    },
+    {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 80,
+      "v": 18,
+      "w": 120
+    },
+    {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 220,
+      "v": 16
+    },
+    {
+      "id": "result",
+      "kind": "static",
+      "title": "-",
+      "h": 20,
+      "v": 40,
+      "w": 440,
+      "height": 160
+    }
+  ],
+  "members": "void Cat(Str255 d, const unsigned char *s)\n{\n\tshort i;\n\tfor (i = 1; i <= s[0] && d[0] < 255; i++)\n\t\td[++d[0]] = s[i];\n}\nvoid CatC(Str255 d, char c)\n{\n\tif (d[0] < 255)\n\t\td[++d[0]] = c;\n}\nvoid CatNum(Str255 d, long n)\n{\n\tStr255 t;\n\tNumToString(n, t);\n\tCat(d, t);\n}\n",
+  "handlers": {
+    "ok": "Str255 in, out;\nlong n;\nfMain_field->GetTextString(in);\nStringToNum(in, &n);\nout[0] = 0;\nshort i;\nif (n < 1 || n > 10)\n\tCat(out, \"\\pBitte 1 bis 10\");\nelse\n\tfor (i = 1; i <= 10; i++) {\n\t\tCatNum(out, i);\n\t\tCat(out, \"\\p x \");\n\t\tCatNum(out, n);\n\t\tCat(out, \"\\p = \");\n\t\tCatNum(out, i * n);\n\t\tif (i < 10)\n\t\t\tCatC(out, '\\r');\n\t}\nfMain_result->SetTextString(out);\nfMain_field->SetTextString(\"\\p\");"
+  },
+  "test": [
+    {
+      "click": "field"
+    },
+    {
+      "type": "7"
+    },
+    {
+      "click": "ok"
+    },
+    {
+      "expect": "= 63"
+    },
+    {
+      "expect": "= 70"
+    },
+    {
+      "click": "field"
+    },
+    {
+      "type": "3"
+    },
+    {
+      "click": "ok"
+    },
+    {
+      "expect": "= 27"
+    },
+    {
+      "expect": "= 30"
+    }
+  ]
+}

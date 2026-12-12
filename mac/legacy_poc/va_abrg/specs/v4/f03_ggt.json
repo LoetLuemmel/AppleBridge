@@ -1,0 +1,67 @@
+{
+  "name": "GroessterTeiler",
+  "wish": "ein Programm, das den groessten gemeinsamen Teiler von zwei eingetippten, durch ein Leerzeichen getrennten Zahlen anzeigt",
+  "panes": [
+    {
+      "id": "label",
+      "kind": "static",
+      "title": "Zahlen:",
+      "h": 20,
+      "v": 20
+    },
+    {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 80,
+      "v": 18,
+      "w": 120
+    },
+    {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 220,
+      "v": 16
+    },
+    {
+      "id": "result",
+      "kind": "static",
+      "title": "-",
+      "h": 20,
+      "v": 56,
+      "w": 440,
+      "height": 40
+    }
+  ],
+  "members": "void Cat(Str255 d, const unsigned char *s)\n{\n\tshort i;\n\tfor (i = 1; i <= s[0] && d[0] < 255; i++)\n\t\td[++d[0]] = s[i];\n}\nvoid CatC(Str255 d, char c)\n{\n\tif (d[0] < 255)\n\t\td[++d[0]] = c;\n}\nvoid CatNum(Str255 d, long n)\n{\n\tStr255 t;\n\tNumToString(n, t);\n\tCat(d, t);\n}\n",
+  "handlers": {
+    "ok": "Str255 in, out;\nlong a = 0, b = 0, t;\nshort i = 1;\nfMain_field->GetTextString(in);\nout[0] = 0;\nwhile (i <= in[0] && in[i] == ' ') i++;\nwhile (i <= in[0] && in[i] >= '0' && in[i] <= '9') a = a * 10 + (in[i++] - '0');\nwhile (i <= in[0] && in[i] == ' ') i++;\nwhile (i <= in[0] && in[i] >= '0' && in[i] <= '9') b = b * 10 + (in[i++] - '0');\nif (a == 0 || b == 0)\n\tCat(out, \"\\pZwei Zahlen > 0\");\nelse {\n\twhile (b != 0) {\n\t\tt = a % b;\n\t\ta = b;\n\t\tb = t;\n\t}\n\tCat(out, \"\\pggT: \");\n\tCatNum(out, a);\n}\nfMain_result->SetTextString(out);\nfMain_field->SetTextString(\"\\p\");"
+  },
+  "test": [
+    {
+      "click": "field"
+    },
+    {
+      "type": "84 36"
+    },
+    {
+      "click": "ok"
+    },
+    {
+      "expect": "ggT: 12"
+    },
+    {
+      "click": "field"
+    },
+    {
+      "type": "91 65"
+    },
+    {
+      "click": "ok"
+    },
+    {
+      "expect": "ggT: 13"
+    }
+  ]
+}

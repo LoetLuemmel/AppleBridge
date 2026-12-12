@@ -1,0 +1,70 @@
+{
+  "name": "Rueckwaerts",
+  "wish": "ein Programm, das einen eingetippten Satz nach Return rueckwaerts geschrieben darunter anzeigt",
+  "panes": [
+    {
+      "id": "label",
+      "kind": "static",
+      "title": "Satz:",
+      "h": 20,
+      "v": 20
+    },
+    {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 80,
+      "v": 18,
+      "w": 120
+    },
+    {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 220,
+      "v": 16
+    },
+    {
+      "id": "result",
+      "kind": "static",
+      "title": "-",
+      "h": 20,
+      "v": 56,
+      "w": 440,
+      "height": 40
+    }
+  ],
+  "members": "void Cat(Str255 d, const unsigned char *s)\n{\n\tshort i;\n\tfor (i = 1; i <= s[0] && d[0] < 255; i++)\n\t\td[++d[0]] = s[i];\n}\nvoid CatC(Str255 d, char c)\n{\n\tif (d[0] < 255)\n\t\td[++d[0]] = c;\n}\nvoid CatNum(Str255 d, long n)\n{\n\tStr255 t;\n\tNumToString(n, t);\n\tCat(d, t);\n}\n",
+  "handlers": {
+    "ok": "Str255 in, out;\nshort i;\nfMain_field->GetTextString(in);\nout[0] = 0;\nfor (i = in[0]; i >= 1; i--)\n\tCatC(out, (char) in[i]);\nfMain_result->SetTextString(out);\nfMain_field->SetTextString(\"\\p\");"
+  },
+  "test": [
+    {
+      "click": "field"
+    },
+    {
+      "type": "Mond 42"
+    },
+    {
+      "click": "ok"
+    },
+    {
+      "expect": "dnoM"
+    },
+    {
+      "expect": "24 dnoM"
+    },
+    {
+      "click": "field"
+    },
+    {
+      "type": "Rotne"
+    },
+    {
+      "click": "ok"
+    },
+    {
+      "expect": "entoR"
+    }
+  ]
+}

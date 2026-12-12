@@ -68,6 +68,13 @@ def test_found():
     assert not W.found("quiet", boxes)
 
 
+def test_spacing_does_not_count():
+    boxes = [{"text": "10 н 7 =70", "conf": 0.3}]
+    assert W.found("= 70", boxes, W.WINDOW_CONF)
+    assert not W.found("= 70", boxes)          # below the floor for the rest of the screen
+    assert not W.found("= 71", boxes, W.WINDOW_CONF)
+
+
 def test_desktop_labels_do_not_count():
     """Counter, mbp2013 2026-12-12: an expected "3" was met by the desktop's "Apprentice 3". Only what is new since
     the program started may count outside the window."""

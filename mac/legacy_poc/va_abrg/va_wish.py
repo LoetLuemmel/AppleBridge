@@ -47,9 +47,16 @@ def ocr_bin():
     return OCR_BIN
 
 
-def screen(path):
-    r = T.mac_screenshot()
-    if not r.get("success") or not r.get("image"):
+def screen(path, tries=3, pause=10.0):
+    """One capture, retried: a single control-server timeout (V4 run 4, 2026-12-12) otherwise turned one stall of
+    the bridge into an `error` verdict and left the program running."""
+    for i in range(tries):
+        r = T.mac_screenshot()
+        if r.get("success") and r.get("image"):
+            break
+        if i + 1 < tries:
+            time.sleep(pause)
+    else:
         raise RuntimeError(f"no screenshot: {r.get('error')}")
     with open(path, "wb") as f:
         f.write(base64.b64decode(r["image"]))
@@ -71,9 +78,21 @@ def norm(s):
     return " ".join(s.split())
 
 
+def squeeze(s):
+    return "".join(s.split())
+
+
 def found(text, boxes, min_conf=0.5):
-    want = norm(text)
-    return any(want in norm(b["text"]) for b in boxes if b.get("conf", 0) >= min_conf)
+    """Spacing is the reader's, not the program's: Vision read "10 x 7 = 70" as "10 н 7 =70" and "= 70" in the
+    same picture at another scale (Einmaleins, 2026-12-12), so blanks do not count."""
+    want = squeeze(text)
+    return any(want in squeeze(b["text"]) for b in boxes if b.get("conf", 0) >= min_conf)
+
+
+# Inside the program's own window a lower confidence is enough. Vision gives only 0.3, 0.5 or 1.0, and an
+# unfamiliar line ("9 x 7 = 63", its x read as a Cyrillic letter) gets 0.3 with every digit right. Three characters
+# or more, read in the program's window, do not match by chance. Elsewhere on the screen, 0.5 still applies.
+WINDOW_CONF = 0.3
 
 
 def new_boxes(boxes, baseline, slack=6):
@@ -108,7 +127,7 @@ def expect_met(text, shot, origin, baseline):
     whole screen: "Hello, World!" 1.00 in the crop, "fHello, worid!" on the full screen); the rest of the screen
     counts only where it changed since the start, which is where an alert appears."""
     win = read_region(shot, window_region(origin))
-    if found(text, win):
+    if found(text, win, WINDOW_CONF):
         return True, [b["text"] for b in win]
     fresh = new_boxes(read_screen(shot), baseline)
     return found(text, fresh), [b["text"] for b in win] + [b["text"] for b in fresh]
@@ -142,6 +161,11 @@ def find_origin(spec, names, panes, boxes):
     return None
 
 
+# Where a TCL program's first window opens, title bar included, with room to spare. Read on its own when the full
+# screen gave no unambiguous title: Einmaleins' "OK" read "0K" and "Zahl:" at 0.3 on the full screen (2026-12-12).
+START_REGION = [0, 20, 600, 280]
+
+
 def click_point(kind, p, origin):
     """Where to click a pane: a check box or radio button on its box (left end), anything else in its centre."""
     ox, oy = origin
@@ -163,6 +187,7 @@ def run(spec, keep=False, shots=None):
     t0 = time.time()
     p = L.Project("VAW " + spec["name"][:20], keep=keep)
     app = None
+    started = False
     try:
         p.open()
         names = p.apply(spec)
@@ -191,9 +216,13 @@ def run(spec, keep=False, shots=None):
         r = T.launch_app(path=p.folder + APP_NAME, settle_seconds=5)
         if not r.get("success"):
             raise RuntimeError(f"the program did not start: {r}")
+        started = True
         app = listing.get("creator") or None
-        boxes = read_screen(screen(os.path.join(shots, f"{spec['name']}_0_start.png")))
+        shot0 = screen(os.path.join(shots, f"{spec['name']}_0_start.png"))
+        boxes = read_screen(shot0)
         origin = find_origin(spec, names, panes, boxes)
+        if origin is None:                                       # a new window opens top left: read that, enlarged
+            origin = find_origin(spec, names, panes, read_region(shot0, START_REGION))
         out["origin"] = origin
         if origin is None:
             raise RuntimeError("the program's window was not found (no button title read on screen)")
@@ -234,11 +263,13 @@ def run(spec, keep=False, shots=None):
     finally:
         out["t"]["total"] = round(time.time() - t0, 1)
         try:
-            if app and app != "????":
-                T.mac_send_apple_event(target_creator=app, event_class="aevt", event_id="quit", wait_seconds=15)
-            else:
-                T.mac_key(key="q", modifiers=["command"])
-            time.sleep(2)
+            if started:                                          # never Cmd-Q into whatever else is front
+                if app and app != "????":
+                    T.mac_send_apple_event(target_creator=app, event_class="aevt", event_id="quit", wait_seconds=15)
+                else:
+                    T.launch_app(path=p.folder + APP_NAME, settle_seconds=1)   # to the front first
+                    T.mac_key(key="q", modifiers=["command"])
+                time.sleep(2)
         except Exception:
             pass
         p.close()

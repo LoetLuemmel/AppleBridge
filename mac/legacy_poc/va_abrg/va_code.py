@@ -64,7 +64,8 @@ def generate(spec, names, pointers):
     h.add("\tvirtual\tvoid\tMakeNewContents(void);")
     h.add("\tvirtual\tvoid\tContentsToWindow(void);")
     h.add("\tvirtual\tvoid\tWindowToContents(void);")
-    h.add("\tvirtual\tvoid\tDoCommand(long theCommand);\n")
+    # Close on the same line, so the lines below (and the members' line map) do not move.
+    h.add("\tvirtual\tvoid\tDoCommand(long theCommand);\tvirtual\tBoolean\tClose(Boolean quitting);\n")
     h.add("protected:")
     for pid in cmds:
         h.add(f"\tvoid\tDo_{pid}(void);")
@@ -108,6 +109,12 @@ def generate(spec, names, pointers):
         c.add(f"void CMain::Do_{pid}()\n{{", f"handlers.{pid}")
         c.add(_indent(spec["handlers"][pid]), f"handlers.{pid}")
         c.add("}\n", f"handlers.{pid}")
+    # The window is a form, not a file. Typing into an edit field sets CDirector's dirty flag, and Quit then asked
+    # "Save changes?"; nobody answered, so the program stayed open and held its folder busy (V4, mbp2013,
+    # 2026-12-12). SetAskToSave(FALSE) is no cure: it means "save without asking" and opens Save As for an untitled
+    # document. Last in the file, so no line above moves.
+    c.add("Boolean CMain::Close(Boolean quitting)\n{\n\tdirty = FALSE;\t/* a form: nothing to save */\n"
+          "\treturn x_CMain::Close(quitting);\n}")
     return h.text(), c.text(), {"CMain.h": dict(h.map), "CMain.cp": dict(c.map)}
 
 
