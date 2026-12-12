@@ -21,9 +21,15 @@ like any other:
 box, 7 popup menu, 8 icon, 9 picture, 10 scroll bar, 11 icon button, 12 picture button, 13 table, 14 subview,
 15 panorama, 16/19 line, 17/20 rectangle, 18 round rectangle. A static text, button, radio button or check box opens
 VA's inline title editor: type the title (`mac_type`) and press Enter (`mac_key enter`); until then the editor is
-the gopher and `nams`/`crea` answer -1708. An edit text (3) opens the same editor, but there the first Enter
-did not close it, and after the second the typed text was gone (demo run 2026-12-11). Close it with Enter until
-`nams` answers again, then set the content with `text`. **Tool 21, the polygon, is refused**: its drawing loop polls the mouse
+the gopher and `nams`/`crea` answer -1708. An edit text (3) opens **no** editor: it is only selected, typed
+characters go nowhere, and Enter on a selected pane *opens* the editor (Enter again closes it, keeping its text).
+**Titles need no typing:**
+1. Close the editor with Enter until `nams` answers again.
+2. Set the title with `text`.
+3. Select the pane and press Enter twice; closing the editor makes VA size the pane to its title (an edit text keeps
+   its size).
+
+This was exact 12/12 on mbp2013 (2026-12-11). `va_client.py` does it: `VA.crea(tool, h, v, title)`. **Tool 21, the polygon, is refused**: its drawing loop polls the mouse
 without yielding while VA is in front, so the bridge starves, and neither a double-click nor a click on the start
 point ended it (2026-12-11); only a restart of the guest did.
 
@@ -85,6 +91,13 @@ reads the same table. Measured on mbp2013 (2026-12-11):
 v19 also fixes a v12 bug in `selc`: the −1728 code was loaded between the test and its branch, so the load cleared
 the Z flag, and an unknown name silently deselected everything and answered 0. It now answers −1728 and changes
 nothing.
+
+**Hands-free Generate All (2026-12-11):** with the project open in THINK Project Manager, compile it once with
+`KAHL/MAKE` (`VA.make()`), then 303 answers 0 without the "wrong THINK Project Manager file" alert and without the
+macro-file dialog. A fresh copy that TPM had not compiled showed both every time. Then `KAHL/MAKE` compiles
+(`CMPD`/`CERR` in the reply). `KAHL/RUN` started nothing. *Build Application…* is reached through the Project menu
+with `mac_pointer` (`build_application()` in `va_client.py`; delete the old application first, and `Rez -a size.r`
+afterwards). The whole path, layout to a running program, is in `docs/demo/va_2026-12-11/README.md`.
 
 **Generating code** is `cmnd` 303 (Generate All). Save first (`save`), or VA asks "Project must be saved" in an
 alert that does not yield, and the bridge drops until someone presses Return on the emulator's host. With THINK
