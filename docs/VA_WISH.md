@@ -87,6 +87,15 @@ The TCL calls a handler may rely on were checked against the TCL 2.0 headers on 
 (a `CCheckBox` is a `CButton`), `CCheckBox::IsChecked`, `CDialogText::GetTextString` and
 `CAbstractText::SetTextString`.
 
+Every generated `CMain.cp` also carries three Pascal-string helpers, so a handler never builds a string by hand:
+`Cat(s, t)` appends a Pascal string, `CatC(s, c)` one character, and `CatNum(s, n)` a `long` in decimal. `s[0] = 0`
+empties `s`. They are file-level `static` functions on the line after `extern gApplication`, which was blank, so
+no generated line moves. A spec that still declares its own `Cat`/`CatC`/`CatNum` as members keeps working, because
+inside a method the member is found first. The reason is the model trials: in 4 of the 6 programs of the untrained
+models that ran and showed a wrong result, the fault was building a Pascal string by hand
+([evidence/va_wish_model_run2.md](evidence/va_wish_model_run2.md)). The model prompt (`va_model.SYSTEM`) and its
+two string-building examples (greeter, counter) use the helpers.
+
 Measured on mbp2013 (2026-12-12): the first `KAHL/MAKE` of a fresh copy takes about 32 s and makes the following
 Generate All hands-free (answer 0); compiling the generated user class takes 32–41 s.
 

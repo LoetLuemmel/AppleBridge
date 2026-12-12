@@ -37,7 +37,7 @@
   "members": "long count;",
   "init": "count = 0;",
   "handlers": {
-    "plus": "Str255 s, msg;\nshort i, n;\ncount++;\nNumToString(count, s);\nBlockMove(\"\\pCount: \", msg, 8);\nn = msg[0];\nfor (i = 1; i <= s[0]; i++)\n\tmsg[++n] = s[i];\nmsg[0] = n;\nfMain_value->SetTextString(msg);",
+    "plus": "Str255 msg;\ncount++;\nmsg[0] = 0;\nCat(msg, \"\\pCount: \");\nCatNum(msg, count);\nfMain_value->SetTextString(msg);",
     "reset": "count = 0;\nfMain_value->SetTextString(\"\\pCount: 0\");"
   },
   "test": [

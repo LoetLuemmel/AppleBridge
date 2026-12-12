@@ -57,11 +57,18 @@ HANDLER CODE
 - A static text or edit text:   fMain_result->SetTextString(s);                   (s a Pascal string, Str255)
                                 fMain_result->SetTextString("\\pDone");           (a Pascal string literal: "\\p...")
 - A check box (CCheckBox):      if (fMain_loud->IsChecked()) ...
-- Toolbox calls you may use:    NumToString(long n, Str255 s); StringToNum(Str255 s, long *n);
+- Toolbox calls you may use:    NumToString(long n, Str255 s); StringToNum(Str255 s, long *n);  (both return nothing)
                                 BlockMove(src, dst, byteCount); ParamText(...) + NoteAlert(128, NULL) (alert 128 shows ^0 only)
 - A line break inside a static text is the character '\\r'.
-- Pascal strings: build them by hand (s[0] is the length, s[1..s[0]] the characters, at most 255). There is no
-  sprintf into a Pascal string; C library string functions work on C strings only.
+- Pascal strings (s[0] is the length, s[1..s[0]] the characters, at most 255): build every text with the three
+  helpers the window already has, never by hand:
+      s[0] = 0;              empty s
+      Cat(s, "\\pText");     append a Pascal string (a literal or another Str255)
+      CatC(s, '!');          append one character
+      CatNum(s, n);          append the long n in decimal
+  Example: Str255 s; s[0] = 0; Cat(s, "\\pSum = "); CatNum(s, sum); fMain_result->SetTextString(s);
+  Never BlockMove a "\\p..." literal, never write '\\0' into a Pascal string, never call NumToString into the middle
+  of a string. There is no sprintf into a Pascal string; C library string functions work on C strings only.
 - Plain C89 inside the bodies: declare variables at the top of a block. No floating point output functions; use
   long integer arithmetic (for example hundredths) and format the digits yourself.
 - Never: endless loops, Button(), WaitNextEvent, GetNextEvent, ExitToShell. The handler must return quickly.
