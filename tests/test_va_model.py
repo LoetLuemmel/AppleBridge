@@ -33,4 +33,9 @@ check("feedback: compile errors name the handler", "handlers.ok: undefined ident
 msgs = M.example_turns()
 check("examples: three V3 specs, none a T1 wish", len(msgs) == 6 and all("Einmaleins" not in m["content"] for m in msgs))
 
+# 2026-12-12, after model run 2: the prompt teaches the template's Pascal-string helpers, and its examples use them
+check("prompt: names Cat, CatC and CatNum", all(f in M.SYSTEM for f in ("Cat(s, ", "CatC(s, ", "CatNum(s, ")))
+check("prompt: no more 'build them by hand'", "build them by hand" not in M.SYSTEM)
+check("examples: no string built with BlockMove", all("BlockMove" not in m["content"] for m in msgs if m["role"] == "assistant"))
+
 print(f"\n{PASS} passed, {FAIL} failed"); sys.exit(1 if FAIL else 0)

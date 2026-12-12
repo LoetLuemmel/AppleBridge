@@ -35,7 +35,7 @@
     }
   ],
   "handlers": {
-    "greet": "Str255 name, msg;\nshort i, n;\nfMain_field->GetTextString(name);\nBlockMove(\"\\pHello, \", msg, 8);\nn = msg[0];\nfor (i = 1; i <= name[0] && n < 250; i++)\n\tmsg[++n] = name[i];\nmsg[++n] = '!';\nmsg[0] = n;\nParamText(msg, \"\\p\", \"\\p\", \"\\p\");\nNoteAlert(128, NULL);"
+    "greet": "Str255 name, msg;\nfMain_field->GetTextString(name);\nmsg[0] = 0;\nCat(msg, \"\\pHello, \");\nCat(msg, name);\nCatC(msg, '!');\nParamText(msg, \"\\p\", \"\\p\", \"\\p\");\nNoteAlert(128, NULL);"
   },
   "test": [
     {

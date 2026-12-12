@@ -107,6 +107,20 @@ def test_quit_never_asks_to_save():
     assert "SetAskToSave" not in c
 
 
+def test_pascal_string_helpers_are_in_every_file():
+    """After model run 2 (2026-12-12): Cat, CatC and CatNum are the template's, on the line after `extern
+    gApplication` (which was blank), so no other generated line moves."""
+    _, cp, _ = C.generate(counter(), NAMES, C.parse_pointers(X_CMAIN_H))
+    lines = cp.split("\n")
+    i = next(n for n, l in enumerate(lines) if l.startswith("extern\tCApplication"))
+    helpers = lines[i + 1]
+    for f in ("static void Cat(Str255 d, const unsigned char *s)", "static void CatC(Str255 d, char c)",
+              "static void CatNum(Str255 d, long n)"):
+        assert f in helpers, f
+    assert helpers.index("void Cat(") < helpers.index("void CatNum(")      # CatNum calls Cat: defined first
+    assert cp.count("static void Cat(") == 1
+
+
 def test_missing_pointer_refused():
     try:
         C.generate(counter(), dict(NAMES, reset="Butn99"), C.parse_pointers(X_CMAIN_H))
