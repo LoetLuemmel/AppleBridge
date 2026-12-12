@@ -98,6 +98,15 @@ def test_live_line_number_is_stable():
     assert lm["CMain.cp"][76] == "handlers.reset"
 
 
+def test_quit_never_asks_to_save():
+    """V4, 2026-12-12: an edit field made the form dirty and Quit waited on "Save changes?". SetAskToSave(FALSE)
+    opened Save As instead; clearing dirty in Close is the cure."""
+    h, c, _ = C.generate(counter(), NAMES, C.parse_pointers(X_CMAIN_H))
+    assert "Boolean\tClose(Boolean quitting);" in h
+    assert "Boolean CMain::Close(Boolean quitting)" in c and "dirty = FALSE;" in c
+    assert "SetAskToSave" not in c
+
+
 def test_missing_pointer_refused():
     try:
         C.generate(counter(), dict(NAMES, reset="Butn99"), C.parse_pointers(X_CMAIN_H))

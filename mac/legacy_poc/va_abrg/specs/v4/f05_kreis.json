@@ -1,0 +1,73 @@
+{
+  "name": "Kreisflaeche",
+  "wish": "ein Programm, das aus einem eingetippten Radius Umfang und Flaeche des Kreises mit zwei Nachkommastellen (Dezimalpunkt) anzeigt",
+  "panes": [
+    {
+      "id": "label",
+      "kind": "static",
+      "title": "Radius:",
+      "h": 20,
+      "v": 20
+    },
+    {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 80,
+      "v": 18,
+      "w": 120
+    },
+    {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 220,
+      "v": 16
+    },
+    {
+      "id": "result",
+      "kind": "static",
+      "title": "-",
+      "h": 20,
+      "v": 56,
+      "w": 440,
+      "height": 40
+    }
+  ],
+  "members": "void Cat(Str255 d, const unsigned char *s)\n{\n\tshort i;\n\tfor (i = 1; i <= s[0] && d[0] < 255; i++)\n\t\td[++d[0]] = s[i];\n}\nvoid CatC(Str255 d, char c)\n{\n\tif (d[0] < 255)\n\t\td[++d[0]] = c;\n}\nvoid CatNum(Str255 d, long n)\n{\n\tStr255 t;\n\tNumToString(n, t);\n\tCat(d, t);\n}\nvoid CatFix(Str255 d, long h)\n{\n\tCatNum(d, h / 100);\n\tCatC(d, '.');\n\tCatC(d, (char) ('0' + (h % 100) / 10));\n\tCatC(d, (char) ('0' + h % 10));\n}\n",
+  "handlers": {
+    "ok": "Str255 in, out;\nlong n;\nfMain_field->GetTextString(in);\nStringToNum(in, &n);\nout[0] = 0;\nif (n < 0 || n > 26)\n\tCat(out, \"\\pRadius 0 bis 26\");\nelse {\n\tCat(out, \"\\pUmfang: \");\n\tCatFix(out, (n * 62831853L + 50000L) / 100000L);\n\tCatC(out, '\\r');\n\tCat(out, \"\\pFlaeche: \");\n\tCatFix(out, (n * n * 3141593L + 5000L) / 10000L);\n}\nfMain_result->SetTextString(out);\nfMain_field->SetTextString(\"\\p\");"
+  },
+  "test": [
+    {
+      "click": "field"
+    },
+    {
+      "type": "10"
+    },
+    {
+      "click": "ok"
+    },
+    {
+      "expect": "62.83"
+    },
+    {
+      "expect": "314.16"
+    },
+    {
+      "click": "field"
+    },
+    {
+      "type": "5"
+    },
+    {
+      "click": "ok"
+    },
+    {
+      "expect": "31.42"
+    },
+    {
+      "expect": "78.54"
+    }
+  ]
+}

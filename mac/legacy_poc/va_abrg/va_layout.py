@@ -85,7 +85,9 @@ class Project:
         r = T.launch_app(path=VA_APP, document=self.folder + VA_DOC, settle_seconds=6)
         if not r.get("success"):
             raise RuntimeError(f"Visual Architect did not open its document: {r}")
-        if VA_DOC not in (_wait(lambda: VA_DOC in _windows() and _windows()) or []):
+        # VA's "THINK Project Manager is not running" alert comes up on most opens (TPM is still loading the
+        # project); behind it VA lists no windows. Six seconds, not twenty, before Return (measured 2026-12-12).
+        if VA_DOC not in (_wait(lambda: VA_DOC in _windows() and _windows(), timeout=6) or []):
             T.mac_key(key="return")          # an alert in front of the document (TPM check): dismiss, look again
             if not _wait(lambda: VA_DOC in _windows()):
                 raise RuntimeError(f"VA shows no view list; windows: {_windows()}")

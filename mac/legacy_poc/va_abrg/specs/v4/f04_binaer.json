@@ -1,0 +1,67 @@
+{
+  "name": "Binaerzahl",
+  "wish": "ein Programm, das eine eingetippte Dezimalzahl nach Return als Binaerzahl anzeigt",
+  "panes": [
+    {
+      "id": "label",
+      "kind": "static",
+      "title": "Zahl:",
+      "h": 20,
+      "v": 20
+    },
+    {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 80,
+      "v": 18,
+      "w": 120
+    },
+    {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 220,
+      "v": 16
+    },
+    {
+      "id": "result",
+      "kind": "static",
+      "title": "-",
+      "h": 20,
+      "v": 56,
+      "w": 440,
+      "height": 40
+    }
+  ],
+  "members": "void Cat(Str255 d, const unsigned char *s)\n{\n\tshort i;\n\tfor (i = 1; i <= s[0] && d[0] < 255; i++)\n\t\td[++d[0]] = s[i];\n}\nvoid CatC(Str255 d, char c)\n{\n\tif (d[0] < 255)\n\t\td[++d[0]] = c;\n}\nvoid CatNum(Str255 d, long n)\n{\n\tStr255 t;\n\tNumToString(n, t);\n\tCat(d, t);\n}\n",
+  "handlers": {
+    "ok": "Str255 in, out;\nlong n;\nfMain_field->GetTextString(in);\nStringToNum(in, &n);\nout[0] = 0;\nchar bits[33];\nshort k = 0;\nif (n < 0)\n\tCat(out, \"\\pNur Zahlen >= 0\");\nelse {\n\tdo {\n\t\tbits[k++] = (char) ('0' + (n & 1));\n\t\tn >>= 1;\n\t} while (n > 0 && k < 32);\n\twhile (k > 0)\n\t\tCatC(out, bits[--k]);\n}\nfMain_result->SetTextString(out);\nfMain_field->SetTextString(\"\\p\");"
+  },
+  "test": [
+    {
+      "click": "field"
+    },
+    {
+      "type": "13"
+    },
+    {
+      "click": "ok"
+    },
+    {
+      "expect": "1101"
+    },
+    {
+      "click": "field"
+    },
+    {
+      "type": "255"
+    },
+    {
+      "click": "ok"
+    },
+    {
+      "expect": "11111111"
+    }
+  ]
+}
