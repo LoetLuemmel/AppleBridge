@@ -1,0 +1,14 @@
+{
+  "name": "Options",
+  "wish": "A check box 'Loud' and a button; the button reports whether the box is ticked.",
+  "panes": [
+    {"id": "loud", "kind": "check", "title": "Loud", "h": 20, "v": 20},
+    {"id": "report", "kind": "button", "title": "Report", "h": 20, "v": 60},
+    {"id": "status", "kind": "static", "title": "-", "h": 120, "v": 64, "w": 120}
+  ],
+  "align": [{"edge": "left", "panes": ["loud", "report"]}],
+  "handlers": {
+    "report": "if (fMain_loud->IsChecked())\n\tfMain_status->SetTextString(\"\\pLOUD\");\nelse\n\tfMain_status->SetTextString(\"\\pquiet\");"
+  },
+  "test": [{"click": "report"}, {"expect": "quiet"}, {"click": "loud"}, {"click": "report"}, {"expect": "LOUD"}]
+}
