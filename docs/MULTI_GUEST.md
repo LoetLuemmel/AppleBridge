@@ -49,7 +49,7 @@ R1: no addresses in tracked runtime files). One line per guest:
 # name      daemon  control  ssh                           emulator (on that machine)
 dev2019     9000    9001     -                             /Users/…/Basilisk/BasiliskII-ab.app
 mbp2013     9010    9011     pitforster@192.168.3.158      /Users/…/BasiliskII/BasiliskII-ab.app
-claudia     9020    9021     claudiaforster@192.168.3.171  /Users/…/BasiliskII/BasiliskII-ab.app
+claudia     9020    9021     test@192.168.3.167            /Users/test/Documents/BAII/BasiliskII/BasiliskII-ab.app
 odroid-c2   9030    9031     pit@192.168.3.4               /home/pit/basilisk (docker: basilisk-odroid-c2)
 ```
 
@@ -60,7 +60,7 @@ odroid-c2   9030    9031     pit@192.168.3.4               /home/pit/basilisk (d
 |---|---|---|---|
 | dev2019 | dev2019 (hub, `.232`) | `192.168.3.244` | `etherhelper` |
 | mbp2013 | MacBook Pro 2013 (`.158`) | `192.168.3.245` | `etherhelper` |
-| claudia | `.171` | `192.168.3.246` | `etherhelper` |
+| claudia | Claudia's MacBook Pro (`.167`, account `test`) | **none on the LAN**: DHCP from slirp (`10.0.2.15`); the hub sees the host's `.167` | `slirp` (since 2026-12-12; before: `etherhelper`, fixed `.246`) |
 | odroid-c2 | ODROID-C2, Linux/arm64 (`.4`) | **DHCP** from the router (seen: `192.168.3.56`) | `ether tun`, bridged to the LAN |
 
 **Do not choose a fixed address because it does not answer a ping.** On 2026-11-08 odroid-c2 was set to
@@ -82,9 +82,19 @@ On 2026-11-08 the dev2019 guest was switched to *Using DHCP Server*. The router 
 `etherhelper` the guest sits behind Basilisk's MACNAT, so the router sees `en8`'s MAC
 (`00:0c:6c:0b:0e:ad`) and not a MAC of the guest's own. Host and guest then share one IP. The daemon
 reconnected from `.154` and AppleShare stayed mounted, so nothing failed visibly, but the address was taken
-twice. The guest was set back to *Manually* `.244`. Expect the same on every `etherhelper` guest (mbp2013,
-claudia). The rule: **Linux guests on `ether tun` have their own MAC and can use DHCP. macOS guests on
+twice. The guest was set back to *Manually* `.244`. Expect the same on every `etherhelper` guest (mbp2013).
+The rule: **Linux guests on `ether tun` have their own MAC and can use DHCP. macOS guests on
 `etherhelper` do not have their own MAC and need a fixed address outside the DHCP pool.**
+
+**A guest on `slirp` needs no LAN address at all** (claudia, since 2026-12-12). On 2026-12-12 claudia's fixed
+`.246` collided again: the router had handed `.246` by DHCP to another machine on the LAN (Mac Pro, MAC
+`9c:35:eb:ee:da:e6`), because `.246` lies inside the DHCP pool. The fix without touching the router:
+`ether slirp` in the account's `~/.basilisk_ii_prefs` (backup `~/.basilisk_ii_prefs.bak-etherhelper-20261212`)
+and *Using DHCP Server* in the guest's TCP/IP control panel; slirp hands out `10.0.2.15`. The daemon dials
+out through slirp's NAT, so the hub shows the guest's **host** address (`.167`) in `Mac connected from (…)`;
+`Echo` and `Date` over control port 9021 answered at once. slirp also needs no `etherhelpertool` and therefore
+no passwords at launch, which makes unattended relaunches possible. Prefer slirp for a new macOS guest unless
+it must be reachable *from* the LAN (slirp is outbound only).
 
 ### The Linux guest (odroid-c2, since 2026-11-08)
 
