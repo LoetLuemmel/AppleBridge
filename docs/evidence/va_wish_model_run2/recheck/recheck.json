@@ -1,0 +1,335 @@
+{
+ "model_run2_32b/f03_ggt/r1": {
+  "spec": "GroessterTeiler",
+  "verdict": "fail",
+  "steps": [
+   {
+    "step": {
+     "click": "field"
+    },
+    "at": [
+     120,
+     70
+    ]
+   },
+   {
+    "step": {
+     "type": "84 36"
+    }
+   },
+   {
+    "step": {
+     "click": "ok"
+    },
+    "at": [
+     49,
+     112
+    ]
+   },
+   {
+    "step": {
+     "expect": "ggT: 12"
+    },
+    "found": false,
+    "read": [
+     "ggT: 5",
+     "AppleBridge Demo 1",
+     "RK",
+     "ggT: 5",
+     "VALD",
+     "ApokeEimidoe alias"
+    ]
+   },
+   {
+    "step": {
+     "click": "field"
+    },
+    "at": [
+     120,
+     70
+    ]
+   },
+   {
+    "step": {
+     "type": "91 65"
+    }
+   },
+   {
+    "step": {
+     "click": "ok"
+    },
+    "at": [
+     49,
+     112
+    ]
+   },
+   {
+    "step": {
+     "expect": "ggT: 13"
+    },
+    "found": false,
+    "read": [
+     "AppleBridge Demo 1",
+     "9g1: 1",
+     "RK",
+     "ggT: 1",
+     "VALD",
+     "Aopletimidge alias"
+    ]
+   }
+  ],
+  "t": {
+   "layout": 27.7,
+   "code": 100.9,
+   "build": 121.3,
+   "total": 158.8
+  },
+  "names": {
+   "field": "Edit10",
+   "ok": "Butn11",
+   "result": "Stat12"
+  },
+  "layout": [],
+  "build": {
+   "compiled": true,
+   "errors": [],
+   "seconds": 41.4
+  },
+  "app": {
+   "size": "575519",
+   "creator": "????"
+  },
+  "origin": [
+   0,
+   42
+  ]
+ },
+ "model_run2_32b/f19_rueckwaerts/r1": {
+  "spec": "Rueckwaerts",
+  "verdict": "pass",
+  "steps": [
+   {
+    "step": {
+     "click": "field"
+    },
+    "at": [
+     250,
+     70
+    ]
+   },
+   {
+    "step": {
+     "type": "Mond 42"
+    }
+   },
+   {
+    "step": {
+     "click": "ok"
+    },
+    "at": [
+     49,
+     102
+    ]
+   },
+   {
+    "step": {
+     "expect": "dnoM"
+    },
+    "found": true,
+    "read": [
+     "AppleBridge Demo 1",
+     "NK",
+     "24 dnoM"
+    ]
+   },
+   {
+    "step": {
+     "expect": "24 dnoM"
+    },
+    "found": true,
+    "read": [
+     "24 dnoM",
+     "AppleBridge Demo 1"
+    ]
+   },
+   {
+    "step": {
+     "click": "field"
+    },
+    "at": [
+     250,
+     70
+    ]
+   },
+   {
+    "step": {
+     "type": "Rotne"
+    }
+   },
+   {
+    "step": {
+     "click": "ok"
+    },
+    "at": [
+     49,
+     102
+    ]
+   },
+   {
+    "step": {
+     "expect": "entoR"
+    },
+    "found": true,
+    "read": [
+     "AppleBridge Demo 1",
+     "NK",
+     "entoR"
+    ]
+   }
+  ],
+  "t": {
+   "layout": 27.4,
+   "code": 100.7,
+   "build": 121.1,
+   "total": 142.5
+  },
+  "names": {
+   "field": "Edit10",
+   "ok": "Butn11",
+   "result": "Stat12"
+  },
+  "layout": [],
+  "build": {
+   "compiled": true,
+   "errors": [],
+   "seconds": 41.4
+  },
+  "app": {
+   "size": "575203",
+   "creator": "????"
+  },
+  "origin": [
+   0,
+   42
+  ]
+ },
+ "model_run1/f19_rueckwaerts/r2": {
+  "spec": "Rueckwaerts",
+  "verdict": "fail",
+  "steps": [
+   {
+    "step": {
+     "click": "field"
+    },
+    "at": [
+     200,
+     70
+    ]
+   },
+   {
+    "step": {
+     "type": "Mond 42"
+    }
+   },
+   {
+    "step": {
+     "click": "ok"
+    },
+    "at": [
+     209,
+     112
+    ]
+   },
+   {
+    "step": {
+     "expect": "dnoM"
+    },
+    "found": false,
+    "read": [
+     "Mond 42",
+     "AppleBridge Demo 1",
+     "* File Edit",
+     "Mond 42",
+     "VALD",
+     "ApokeEimidoe alias"
+    ]
+   },
+   {
+    "step": {
+     "expect": "24 dnoM"
+    },
+    "found": false,
+    "read": [
+     "Mond 42",
+     "AppleBridge Demo 1",
+     "* File Edit",
+     "Mond 42",
+     "VALD",
+     "ApokeEimidoe alias"
+    ]
+   },
+   {
+    "step": {
+     "click": "field"
+    },
+    "at": [
+     200,
+     70
+    ]
+   },
+   {
+    "step": {
+     "type": "Rotne"
+    }
+   },
+   {
+    "step": {
+     "click": "ok"
+    },
+    "at": [
+     209,
+     112
+    ]
+   },
+   {
+    "step": {
+     "expect": "entoR"
+    },
+    "found": false,
+    "read": [
+     "Mond 42Rotne",
+     "AppleBridge Demo 1",
+     "* File Edit",
+     "Mond 42Rotne",
+     "VALD",
+     "Aopletimidge aliss"
+    ]
+   }
+  ],
+  "t": {
+   "layout": 28.0,
+   "code": 100.8,
+   "build": 120.8,
+   "total": 168.1
+  },
+  "names": {
+   "field": "Edit10",
+   "ok": "Butn11",
+   "result": "Stat12"
+  },
+  "layout": [],
+  "build": {
+   "compiled": true,
+   "errors": [],
+   "seconds": 41.0
+  },
+  "app": {
+   "size": "575203",
+   "creator": "????"
+  },
+  "origin": [
+   0,
+   42
+  ]
+ }
+}

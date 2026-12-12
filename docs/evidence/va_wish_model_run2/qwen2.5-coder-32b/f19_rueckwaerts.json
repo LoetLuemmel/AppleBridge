@@ -1,0 +1,123 @@
+{
+ "wish": "f19_rueckwaerts",
+ "t1": "f19",
+ "model": "qwen2.5-coder:32b",
+ "options": {
+  "num_ctx": 8192,
+  "num_predict": 3000,
+  "temperature": 0.2,
+  "use_mmap": false
+ },
+ "rounds": [
+  {
+   "round": 1,
+   "model_call": {
+    "seconds": 127.6,
+    "prompt_tokens": 2310,
+    "reply_tokens": 372
+   },
+   "reply": "```json\n{\n  \"name\": \"ReverseText\",\n  \"wish\": \"ein Programm, das einen eingetippten Satz nach Return rueckwaerts geschrieben darunter anzeigt\",\n  \"panes\": [\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 20,\n      \"v\": 20,\n      \"w\": 460\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 50\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"-\",\n      \"h\": 20,\n      \"v\": 80,\n      \"w\": 460\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"field\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"handlers\": {\n    \"ok\": \"Str255 input, reversed;\\nfMain_field->GetTextString(input);\\nshort len = input[0];\\nreversed[0] = len;\\nfor (short i = 1; i <= len; i++)\\n\\treversed[i] = input[len - i + 1];\\nfMain_result->SetTextString(reversed);\\nfMain_field->SetTextString(\\\"\\\\p\\\");\"\n  },\n  \"test\": [\n    {\n      \"type\": \"Hello, World!\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"!dlroW ,olleH\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "Rueckwaerts",
+    "wish": "ein Programm, das einen eingetippten Satz nach Return rueckwaerts geschrieben darunter anzeigt",
+    "panes": [
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 20,
+      "v": 20,
+      "w": 460
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 50
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "-",
+      "h": 20,
+      "v": 80,
+      "w": 460
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "field",
+       "ok"
+      ]
+     }
+    ],
+    "handlers": {
+     "ok": "Str255 input, reversed;\nfMain_field->GetTextString(input);\nshort len = input[0];\nreversed[0] = len;\nfor (short i = 1; i <= len; i++)\n\treversed[i] = input[len - i + 1];\nfMain_result->SetTextString(reversed);\nfMain_field->SetTextString(\"\\p\");"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "Mond 42"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "dnoM"
+     },
+     {
+      "expect": "24 dnoM"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "Rotne"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "entoR"
+     }
+    ]
+   },
+   "first_error": "RuntimeError(\"the program's window was not found (no button title read on screen)\")",
+   "result": {
+    "spec": "Rueckwaerts",
+    "verdict": "error",
+    "steps": [],
+    "t": {
+     "layout": 28.0,
+     "code": 99.9,
+     "build": 119.7,
+     "total": 127.1
+    },
+    "names": {
+     "field": "Edit10",
+     "ok": "Butn11",
+     "result": "Stat12"
+    },
+    "layout": [],
+    "build": {
+     "compiled": true,
+     "errors": [],
+     "seconds": 41.4
+    },
+    "app": {
+     "size": "575203",
+     "creator": "????"
+    },
+    "origin": null,
+    "error": "RuntimeError(\"the program's window was not found (no button title read on screen)\")"
+   },
+   "verdict": "error"
+  }
+ ],
+ "final": "error"
+}

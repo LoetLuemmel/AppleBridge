@@ -1,0 +1,242 @@
+{
+ "wish": "f05_kreis",
+ "t1": "f05",
+ "model": "qwen2.5-coder:32b",
+ "options": {
+  "num_ctx": 8192,
+  "num_predict": 3000,
+  "temperature": 0.2,
+  "use_mmap": false
+ },
+ "rounds": [
+  {
+   "round": 1,
+   "model_call": {
+    "seconds": 304.0,
+    "prompt_tokens": 2314,
+    "reply_tokens": 894
+   },
+   "reply": "```json\n{\n  \"name\": \"CircleCalculator\",\n  \"wish\": \"ein Programm, das aus einem eingetippten Radius Umfang und Flaeche des Kreises mit zwei Nachkommastellen (Dezimalpunkt) anzeigt\",\n  \"panes\": [\n    {\n      \"id\": \"label\",\n      \"kind\": \"static\",\n      \"title\": \"Radius:\",\n      \"h\": 20,\n      \"v\": 20\n    },\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"\",\n      \"h\": 20,\n      \"v\": 40,\n      \"w\": 100\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 80\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"-\",\n      \"h\": 20,\n      \"v\": 120,\n      \"w\": 300,\n      \"height\": 40\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"label\",\n        \"field\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"handlers\": {\n    \"ok\": \"Str255 radiusStr, resultStr;\\nlong radius, circumference, area, temp;\\n\\nfMain_field->GetTextString(radiusStr);\\nStringToNum(radiusStr, &radius);\\n\\ncircumference = (long)(2 * 3.141592653589793 * radius * 100 + 0.5);\\narea = (long)(3.141592653589793 * radius * radius * 100 + 0.5);\\n\\nresultStr[0] = 0;\\nBlockMove(\\\"\\\\pUmfang: \\\", resultStr, 8);\\ntemp = circumference / 100;\\nNumToString(temp, &resultStr[resultStr[0] + 1]);\\nresultStr[0] += resultStr[resultStr[0] + 1];\\nresultStr[++resultStr[0]] = '.';\\ntemp = circumference % 100;\\nif (temp < 10)\\n\\tresultStr[++resultStr[0]] = '0';\\nNumToString(temp, &resultStr[resultStr[0] + 1]);\\nresultStr[0] += resultStr[resultStr[0] + 1];\\n\\nBlockMove(\\\"\\\\p, Flaeche: \\\", &resultStr[resultStr[0] + 1], 12);\\nresultStr[0] += 12;\\ntemp = area / 100;\\nNumToString(temp, &resultStr[resultStr[0] + 1]);\\nresultStr[0] += resultStr[resultStr[0] + 1];\\nresultStr[++resultStr[0]] = '.';\\ntemp = area % 100;\\nif (temp < 10)\\n\\tresultStr[++resultStr[0]] = '0';\\nNumToString(temp, &resultStr[resultStr[0] + 1]);\\nresultStr[0] += resultStr[resultStr[0] + 1];\\n\\nfMain_result->SetTextString(resultStr);\\nfMain_field->SetTextString(\\\"\\\\p\\\");\"\n  },\n  \"test\": [\n    {\n      \"type\": \"5\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"Umfang: 31.42, Flaeche: 78.54\"\n    },\n    {\n      \"type\": \"10\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"Umfang: 62.83, Flaeche: 314.16\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "Kreisflaeche",
+    "wish": "ein Programm, das aus einem eingetippten Radius Umfang und Flaeche des Kreises mit zwei Nachkommastellen (Dezimalpunkt) anzeigt",
+    "panes": [
+     {
+      "id": "label",
+      "kind": "static",
+      "title": "Radius:",
+      "h": 20,
+      "v": 20
+     },
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "",
+      "h": 20,
+      "v": 40,
+      "w": 100
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 80
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "-",
+      "h": 20,
+      "v": 120,
+      "w": 300,
+      "height": 40
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "label",
+       "field",
+       "ok"
+      ]
+     }
+    ],
+    "handlers": {
+     "ok": "Str255 radiusStr, resultStr;\nlong radius, circumference, area, temp;\n\nfMain_field->GetTextString(radiusStr);\nStringToNum(radiusStr, &radius);\n\ncircumference = (long)(2 * 3.141592653589793 * radius * 100 + 0.5);\narea = (long)(3.141592653589793 * radius * radius * 100 + 0.5);\n\nresultStr[0] = 0;\nBlockMove(\"\\pUmfang: \", resultStr, 8);\ntemp = circumference / 100;\nNumToString(temp, &resultStr[resultStr[0] + 1]);\nresultStr[0] += resultStr[resultStr[0] + 1];\nresultStr[++resultStr[0]] = '.';\ntemp = circumference % 100;\nif (temp < 10)\n\tresultStr[++resultStr[0]] = '0';\nNumToString(temp, &resultStr[resultStr[0] + 1]);\nresultStr[0] += resultStr[resultStr[0] + 1];\n\nBlockMove(\"\\p, Flaeche: \", &resultStr[resultStr[0] + 1], 12);\nresultStr[0] += 12;\ntemp = area / 100;\nNumToString(temp, &resultStr[resultStr[0] + 1]);\nresultStr[0] += resultStr[resultStr[0] + 1];\nresultStr[++resultStr[0]] = '.';\ntemp = area % 100;\nif (temp < 10)\n\tresultStr[++resultStr[0]] = '0';\nNumToString(temp, &resultStr[resultStr[0] + 1]);\nresultStr[0] += resultStr[resultStr[0] + 1];\n\nfMain_result->SetTextString(resultStr);\nfMain_field->SetTextString(\"\\p\");"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "10"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "62.83"
+     },
+     {
+      "expect": "314.16"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "5"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "31.42"
+     },
+     {
+      "expect": "78.54"
+     }
+    ]
+   },
+   "result": {
+    "spec": "Kreisflaeche",
+    "verdict": "fail",
+    "steps": [
+     {
+      "step": {
+       "click": "field"
+      },
+      "at": [
+       70,
+       90
+      ]
+     },
+     {
+      "step": {
+       "type": "10"
+      }
+     },
+     {
+      "step": {
+       "click": "ok"
+      },
+      "at": [
+       49,
+       132
+      ]
+     },
+     {
+      "step": {
+       "expect": "62.83"
+      },
+      "found": false,
+      "read": [
+       "AppleBridge Demo 1",
+       "Radius:",
+       "Umfang:06.080, Flaeche: 031.01",
+       "* File Edit",
+       "Umfang:06.080, Flaeche: 031.01",
+       "Aspletimidge aliss",
+       "WALID"
+      ]
+     },
+     {
+      "step": {
+       "expect": "314.16"
+      },
+      "found": false,
+      "read": [
+       "AppleBridge Demo 1",
+       "Radius:",
+       "Umfang:06.080, Flaeche: 031.01",
+       "* File Edit",
+       "Umfang:06.080, Flaeche: 031.01",
+       "Aspletimidge aliss",
+       "WALID"
+      ]
+     },
+     {
+      "step": {
+       "click": "field"
+      },
+      "at": [
+       70,
+       90
+      ]
+     },
+     {
+      "step": {
+       "type": "5"
+      }
+     },
+     {
+      "step": {
+       "click": "ok"
+      },
+      "at": [
+       49,
+       132
+      ]
+     },
+     {
+      "step": {
+       "expect": "31.42"
+      },
+      "found": false,
+      "read": [
+       "AppleBridge Demo 1",
+       "Hadius:",
+       "Umfang:03.040, Flaeche: 07.05",
+       "Umfang:03.040, Flaeche: 07.05",
+       "Aspletimidge aliss",
+       "WALID"
+      ]
+     },
+     {
+      "step": {
+       "expect": "78.54"
+      },
+      "found": false,
+      "read": [
+       "AppleBridge Demo 1",
+       "Hadius:",
+       "Umfang:03.040, Flaeche: 07.05",
+       "Umfang:03.040, Flaeche: 07.05",
+       "Aspletimidge aliss",
+       "WALID"
+      ]
+     }
+    ],
+    "t": {
+     "layout": 32.8,
+     "code": 106.7,
+     "build": 126.9,
+     "total": 184.8
+    },
+    "names": {
+     "label": "Stat10",
+     "field": "Edit11",
+     "ok": "Butn12",
+     "result": "Stat13"
+    },
+    "layout": [],
+    "build": {
+     "compiled": true,
+     "errors": [],
+     "seconds": 42.1
+    },
+    "app": {
+     "size": "576323",
+     "creator": "????"
+    },
+    "origin": [
+     0,
+     42
+    ]
+   },
+   "verdict": "fail"
+  }
+ ],
+ "final": "fail"
+}

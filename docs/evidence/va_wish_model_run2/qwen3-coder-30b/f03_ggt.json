@@ -1,0 +1,201 @@
+{
+ "wish": "f03_ggt",
+ "t1": "f03",
+ "model": "qwen3-coder:30b",
+ "options": {
+  "num_ctx": 8192,
+  "num_predict": 3000,
+  "temperature": 0.2,
+  "use_mmap": false
+ },
+ "rounds": [
+  {
+   "round": 1,
+   "model_call": {
+    "seconds": 51.9,
+    "prompt_tokens": 2320,
+    "reply_tokens": 659
+   },
+   "reply": "```json\n{\n  \"name\": \"GGT Calculator\",\n  \"panes\": [\n    {\n      \"id\": \"label\",\n      \"kind\": \"static\",\n      \"title\": \"Eingabezeile:\",\n      \"h\": 20,\n      \"v\": 20\n    },\n    {\n      \"id\": \"field\",\n      \"kind\": \"edit\",\n      \"text\": \"12 18\",\n      \"h\": 20,\n      \"v\": 40,\n      \"w\": 150\n    },\n    {\n      \"id\": \"ok\",\n      \"kind\": \"button\",\n      \"title\": \"OK\",\n      \"h\": 20,\n      \"v\": 80\n    },\n    {\n      \"id\": \"result\",\n      \"kind\": \"static\",\n      \"title\": \"ggT: 6\",\n      \"h\": 20,\n      \"v\": 120,\n      \"w\": 150\n    }\n  ],\n  \"align\": [\n    {\n      \"edge\": \"left\",\n      \"panes\": [\n        \"label\",\n        \"ok\"\n      ]\n    }\n  ],\n  \"handlers\": {\n    \"ok\": \"Str255 input, result;\\nshort i, j, len, spacePos;\\nlong a, b, temp;\\nfMain_field->GetTextString(input);\\nlen = input[0];\\nfor (i = 1; i <= len; i++) {\\n\\tif (input[i] == ' ') {\\n\\t\\tspacePos = i;\\n\\t\\tbreak;\\n\\t}\\n}\\ninput[spacePos] = '\\\\0';\\nStringToNum(input, &a);\\nfor (i = spacePos + 1, j = 1; i <= len; i++, j++) {\\n\\tinput[j] = input[i];\\n}\\ninput[0] = j - 1;\\nStringToNum(input, &b);\\nif (a < b) { temp = a; a = b; b = temp; }\\nwhile (b != 0) {\\n\\ttemp = b;\\n\\tb = a % b;\\n\\ta = temp;\\n}\\nNumToString(a, result);\\nBlockMove(\\\"\\\\pggT: \\\", input, 5);\\nfor (i = 1; i <= result[0]; i++)\\n\\tinput[i + 4] = result[i];\\ninput[0] = result[0] + 4;\\nfMain_result->SetTextString(input);\\nfMain_field->SetTextString(\\\"\\\\p\\\");\"\n  },\n  \"test\": [\n    {\n      \"type\": \"12 18\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"ggT: 6\"\n    },\n    {\n      \"type\": \"15 25\"\n    },\n    {\n      \"click\": \"ok\"\n    },\n    {\n      \"expect\": \"ggT: 5\"\n    }\n  ]\n}\n```",
+   "spec": {
+    "name": "GroessterTeiler",
+    "panes": [
+     {
+      "id": "label",
+      "kind": "static",
+      "title": "Eingabezeile:",
+      "h": 20,
+      "v": 20
+     },
+     {
+      "id": "field",
+      "kind": "edit",
+      "text": "12 18",
+      "h": 20,
+      "v": 40,
+      "w": 150
+     },
+     {
+      "id": "ok",
+      "kind": "button",
+      "title": "OK",
+      "h": 20,
+      "v": 80
+     },
+     {
+      "id": "result",
+      "kind": "static",
+      "title": "ggT: 6",
+      "h": 20,
+      "v": 120,
+      "w": 150
+     }
+    ],
+    "align": [
+     {
+      "edge": "left",
+      "panes": [
+       "label",
+       "ok"
+      ]
+     }
+    ],
+    "handlers": {
+     "ok": "Str255 input, result;\nshort i, j, len, spacePos;\nlong a, b, temp;\nfMain_field->GetTextString(input);\nlen = input[0];\nfor (i = 1; i <= len; i++) {\n\tif (input[i] == ' ') {\n\t\tspacePos = i;\n\t\tbreak;\n\t}\n}\ninput[spacePos] = '\\0';\nStringToNum(input, &a);\nfor (i = spacePos + 1, j = 1; i <= len; i++, j++) {\n\tinput[j] = input[i];\n}\ninput[0] = j - 1;\nStringToNum(input, &b);\nif (a < b) { temp = a; a = b; b = temp; }\nwhile (b != 0) {\n\ttemp = b;\n\tb = a % b;\n\ta = temp;\n}\nNumToString(a, result);\nBlockMove(\"\\pggT: \", input, 5);\nfor (i = 1; i <= result[0]; i++)\n\tinput[i + 4] = result[i];\ninput[0] = result[0] + 4;\nfMain_result->SetTextString(input);\nfMain_field->SetTextString(\"\\p\");"
+    },
+    "test": [
+     {
+      "click": "field"
+     },
+     {
+      "type": "84 36"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "ggT: 12"
+     },
+     {
+      "click": "field"
+     },
+     {
+      "type": "91 65"
+     },
+     {
+      "click": "ok"
+     },
+     {
+      "expect": "ggT: 13"
+     }
+    ],
+    "wish": "ein Programm, das den groessten gemeinsamen Teiler von zwei eingetippten, durch ein Leerzeichen getrennten Zahlen anzeigt"
+   },
+   "result": {
+    "spec": "GroessterTeiler",
+    "verdict": "fail",
+    "steps": [
+     {
+      "step": {
+       "click": "field"
+      },
+      "at": [
+       92,
+       90
+      ]
+     },
+     {
+      "step": {
+       "type": "84 36"
+      }
+     },
+     {
+      "step": {
+       "click": "ok"
+      },
+      "at": [
+       46,
+       132
+      ]
+     },
+     {
+      "step": {
+       "expect": "ggT: 12"
+      },
+      "found": true,
+      "read": [
+       "Eingabezeile:",
+       "ggT:12",
+       "AppleBridge Demo 1"
+      ]
+     },
+     {
+      "step": {
+       "click": "field"
+      },
+      "at": [
+       92,
+       90
+      ]
+     },
+     {
+      "step": {
+       "type": "91 65"
+      }
+     },
+     {
+      "step": {
+       "click": "ok"
+      },
+      "at": [
+       46,
+       132
+      ]
+     },
+     {
+      "step": {
+       "expect": "ggT: 13"
+      },
+      "found": false,
+      "read": [
+       "Eingabezeile:",
+       "ggT:65",
+       "AppleBridge Demo 1",
+       "* File Edit",
+       "9gT:65",
+       "Apoketinidae alias"
+      ]
+     }
+    ],
+    "t": {
+     "layout": 35.1,
+     "code": 108.3,
+     "build": 128.4,
+     "total": 157.8
+    },
+    "names": {
+     "label": "Stat10",
+     "field": "Edit11",
+     "ok": "Butn12",
+     "result": "Stat13"
+    },
+    "layout": [],
+    "build": {
+     "compiled": true,
+     "errors": [],
+     "seconds": 41.6
+    },
+    "app": {
+     "size": "575899",
+     "creator": "????"
+    },
+    "origin": [
+     -3,
+     42
+    ]
+   },
+   "verdict": "fail"
+  }
+ ],
+ "final": "fail"
+}
