@@ -2439,7 +2439,7 @@ def run_control_server(server):
                     f"passed {late:.1f}s ago, NOT executed")
                 msg = (f"the caller's deadline passed {late:.1f}s before this "
                        "reached the front of the queue, so it was NOT executed. "
-                       "Commands for the guest run one at a time; a long "
+                       "The guest link serves one command at a time; a long "
                        "one (a link, a screenshot) makes the next wait.")
                 ctrl_conn.sendall(
                     f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r".encode(
