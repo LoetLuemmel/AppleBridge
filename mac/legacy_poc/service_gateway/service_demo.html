@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AppleBridge Service Gateway – Demo</title>
+<style>
+  :root { --ink:#1d1d1f; --mute:#6e6e73; --line:#d8d8dc; --bg:#f5f5f7; --card:#fff; --acc:#0a66c2; --ok:#1f8a3b; --bad:#b3261e; --run:#b26b00; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:28px 32px 18px; border-bottom:1px solid var(--line); background:var(--card); }
+  header h1 { margin:0 0 4px; font-size:24px; letter-spacing:-.01em; }
+  header p { margin:0; color:var(--mute); max-width:62em; }
+  .health { display:inline-flex; align-items:center; gap:8px; margin-top:12px; font-size:13px; color:var(--mute); }
+  .dot { width:10px; height:10px; border-radius:50%; background:#aaa; }
+  .dot.ok { background:var(--ok); } .dot.bad { background:var(--bad); }
+  main { display:grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap:20px; padding:24px 32px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px 22px; }
+  section h2 { margin:0 0 2px; font-size:18px; }
+  .sub { margin:0 0 14px; color:var(--mute); font-size:13px; }
+  label { display:block; font-size:13px; font-weight:600; margin:12px 0 4px; }
+  select, input[type=text], input[type=number], textarea { width:100%; font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  textarea { font:12px/1.4 ui-monospace, Menlo, monospace; min-height:190px; }
+  .row { display:flex; gap:10px; } .row > * { flex:1; }
+  button { font:inherit; font-weight:600; padding:8px 16px; border-radius:8px; border:1px solid var(--acc); background:var(--acc); color:#fff; cursor:pointer; margin-top:14px; }
+  button.ghost { background:#fff; color:var(--acc); }
+  button:disabled { opacity:.5; cursor:default; }
+  .samples { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  .samples button { margin:0; padding:4px 10px; font-size:12px; font-weight:500; }
+  .job { margin-top:16px; padding:12px 14px; border-radius:10px; background:var(--bg); font-size:13px; display:none; }
+  .state { font-weight:700; } .state.done { color:var(--ok); } .state.failed { color:var(--bad); } .state.running, .state.queued { color:var(--run); }
+  .timings { display:flex; flex-wrap:wrap; gap:6px 14px; margin-top:6px; color:var(--mute); }
+  .preview { margin-top:10px; max-height:260px; overflow:auto; white-space:pre-wrap; background:#fff; border:1px solid var(--line); border-radius:8px; padding:10px; font:12.5px/1.45 Georgia, serif; }
+  .job img { display:block; margin-top:10px; max-width:100%; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  a.dl { display:inline-block; margin-top:8px; font-weight:600; color:var(--acc); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--mute); font-weight:600; }
+  .wide { grid-column: 1 / -1; }
+  footer { padding:0 32px 28px; color:var(--mute); font-size:13px; }
+  footer a { color:var(--acc); }
+  .arch { font:12px/1.5 ui-monospace, Menlo, monospace; color:var(--mute); white-space:pre; overflow:auto; margin:10px 0 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AppleBridge Service Gateway</h1>
+  <p>Historische Macintosh-Programme als moderne Dienste. Jeder Auftrag läuft auf einem echten System&nbsp;7.6.1 in einem emulierten 68030 – angesprochen per Apple Event, unverändert, ohne Quellcode. Der Aufrufer kennt nur den Vertrag: Datei rein, Ergebnis raus.</p>
+  <div class="health"><span class="dot" id="hdot"></span><span id="htext">prüfe Verbindung …</span></div>
+  <div class="arch">Browser ──REST──▶ Gateway (Queue pro Gast) ──▶ AppleBridge ──▶ System 7.6.1 ──Apple Events──▶ ClarisWorks 4.0 + MacLinkPlus · Ghostscript 8.12</div>
+</header>
+
+<main>
+  <section>
+    <h2>Altbestand-Konverter</h2>
+    <p class="sub"><code>document.convert</code> · MacWrite, Word 3–6, WordPerfect, WriteNow, AppleWorks, ClarisWorks (1984–1997) → RTF oder Word</p>
+    <label for="file">Dokument</label>
+    <input type="file" id="file">
+    <div class="samples" id="samples"></div>
+    <div class="row">
+      <div>
+        <label for="mtype">Mac-Dateityp</label>
+        <select id="mtype">
+          <option value="">automatisch (MacBinary .bin)</option>
+          <option value="MACA">MACA – MacWrite</option>
+          <option value="MW2D">MW2D – MacWrite II</option>
+          <option value="WDBN">WDBN – Word 3–5 Mac</option>
+          <option value="W6BN">W6BN – Word 6 Mac</option>
+          <option value="AWWP">AWWP – Works / AppleWorks Text</option>
+          <option value="CWWP">CWWP – ClarisWorks Text</option>
+          <option value="nX^d">nX^d – WriteNow</option>
+          <option value="TEXT">TEXT – PC-Datei (MacLinkPlus erkennt sie)</option>
+        </select>
+      </div>
+      <div>
+        <label for="cfmt">Zielformat</label>
+        <select id="cfmt">
+          <option value="rtf">RTF</option>
+          <option value="word">Word 6/7 (Windows)</option>
+          <option value="word-mac5">Word 5.1 (Mac)</option>
+          <option value="wordperfect51">WordPerfect 5.1 (DOS)</option>
+        </select>
+      </div>
+    </div>
+    <button id="convert">Umwandeln</button>
+    <div class="job" id="cjob"></div>
+  </section>
+
+  <section>
+    <h2>Vektor-Renderer</h2>
+    <p class="sub"><code>vector.render</code> · Szene als JSON → PNG, PDF, JPEG oder TIFF, gerechnet von Ghostscript auf dem 68030</p>
+    <label for="scene">Szene (Punkte, Ursprung oben links)</label>
+    <textarea id="scene"></textarea>
+    <div class="row">
+      <div><label for="rfmt">Format</label>
+        <select id="rfmt"><option>png</option><option>pdf</option><option>jpeg</option><option>tiff</option></select></div>
+      <div><label for="dpi">dpi</label><input type="number" id="dpi" value="144" min="36" max="300"></div>
+    </div>
+    <button id="render">Rendern</button>
+    <div class="job" id="rjob"></div>
+  </section>
+
+  <section class="wide">
+    <h2>Letzte Aufträge</h2>
+    <p class="sub">Ein Gast arbeitet einen Auftrag nach dem anderen ab; die Zeiten stammen vom emulierten Mac.</p>
+    <table><thead><tr><th>Zeit</th><th>Dienst</th><th>Eingabe</th><th>Ziel</th><th>Status</th><th>Dauer</th><th></th></tr></thead>
+      <tbody id="jobs"></tbody></table>
+  </section>
+</main>
+
+<footer>
+  Schnittstelle: <a href="/openapi.json">openapi.json</a> · <a href="/v1/services">/v1/services</a> · <a href="/v1/health">/v1/health</a>
+  · Token (nur wenn das Gateway einen verlangt): <input type="text" id="token" style="width:14em;display:inline-block;padding:3px 6px" placeholder="Bearer-Token">
+</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const SCENE = {
+  size: [400, 240], background: "#f4f1e8",
+  objects: [
+    { type: "rect", x: 20, y: 20, w: 360, h: 200, stroke: "#333333", width: 2 },
+    { type: "oval", x: 40, y: 50, w: 120, h: 120, fill: "#e8a33d", stroke: "#7a4f10", width: 3 },
+    { type: "polygon", points: [[220, 170], [360, 170], [290, 50]], fill: "#3d7ae8" },
+    { type: "line", points: [[40, 200], [360, 200]], stroke: "#999999", width: 1 },
+    { type: "text", x: 200, y: 215, text: "Rendered by Ghostscript on a 68030", size: 12, font: "Helvetica-Bold", align: "center" }
+  ]
+};
+$("scene").value = JSON.stringify(SCENE, null, 2);
+$("token").value = localStorage.getItem("abToken") || "";
+$("token").addEventListener("change", e => localStorage.setItem("abToken", e.target.value.trim()));
+
+function headers(json) {
+  const h = json ? { "Content-Type": "application/json" } : {};
+  const t = $("token").value.trim();
+  if (t) h["Authorization"] = "Bearer " + t;
+  return h;
+}
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: headers(!!opts.body) });
+  const ct = r.headers.get("Content-Type") || "";
+  const body = ct.includes("json") ? await r.json() : await r.blob();
+  if (!r.ok) throw new Error((body && body.error) || ("HTTP " + r.status));
+  return body;
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const secs = j => j.finished && j.created ? (j.finished - j.created).toFixed(0) + " s" : (j.created ? ((Date.now() / 1000 - j.created).toFixed(0) + " s …") : "");
+const LABEL = { upload_s: "Upload", open_s: "Öffnen", convert_s: "Umwandeln", render_s: "Rendern", download_s: "Download", restarts: "Neustarts" };
+
+function rtfToText(rtf) {
+  // A preview only: drop groups that hold no body text, control words, braces.
+  let s = rtf.replace(/\{\\(fonttbl|colortbl|stylesheet|info|\*)[^{}]*(\{[^{}]*\}[^{}]*)*\}/g, "");
+  s = s.replace(/\\par[d]?\b ?/g, "\n").replace(/\\tab\b ?/g, "\t").replace(/\\line\b ?/g, "\n");
+  s = s.replace(/\\'([0-9a-f]{2})/gi, (_, h) => macRoman(parseInt(h, 16)));
+  s = s.replace(/\\[a-zA-Z]+-?\d* ?/g, "").replace(/\\([{}\\])/g, "$1").replace(/[{}]/g, "");
+  return s.replace(/\n{3,}/g, "\n\n").trim();
+}
+const MR = "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»… ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ";
+const macRoman = c => c < 128 ? String.fromCharCode(c) : MR[c - 128] || "?";
+
+async function follow(job, box, onDone) {
+  box.style.display = "block";
+  for (;;) {
+    const t = job.timings ? Object.entries(job.timings).map(([k, v]) => `<span>${LABEL[k] || k}: ${typeof v === "number" ? v + (k === "restarts" ? "" : " s") : esc(v)}</span>`).join("") : "";
+    box.innerHTML = `Auftrag <code>${job.id.slice(0, 8)}</code> · <span class="state ${job.state}">${job.state}</span> · ${secs(job)}`
+      + (job.error ? `<div style="color:var(--bad);margin-top:6px">${esc(job.error)}</div>` : "")
+      + (t ? `<div class="timings">${t}</div>` : "");
+    if (job.state === "done" || job.state === "failed") break;
+    await new Promise(r => setTimeout(r, 2000));
+    job = await api("/v1/jobs/" + job.id);
+  }
+  loadJobs();
+  if (job.state === "done") await onDone(job, box);
+}
+
+async function resultLink(job, box, name) {
+  const blob = await api(job.result.url);
+  const url = URL.createObjectURL(blob);
+  box.insertAdjacentHTML("beforeend", `<a class="dl" href="${url}" download="${esc(name)}">Ergebnis laden (${(blob.size / 1024).toFixed(0)} KB)</a>`);
+  return blob;
+}
+
+const b64 = buf => { let s = ""; const a = new Uint8Array(buf); for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s); };
+let sampleFile = null;
+
+$("convert").onclick = async () => {
+  const f = $("file").files[0] || sampleFile;
+  if (!f) { alert("Bitte ein Dokument wählen."); return; }
+  const btn = $("convert"); btn.disabled = true;
+  try {
+    const input = { file: b64(await f.arrayBuffer()), filename: f.name };
+    if ($("mtype").value) input.mac_type = $("mtype").value;
+    const fmt = $("cfmt").value;
+    const job = await api("/v1/jobs", { method: "POST", body: JSON.stringify({ service: "document.convert", input, output: { format: fmt } }) });
+    await follow(job, $("cjob"), async (j, box) => {
+      const ext = { rtf: "rtf", word: "doc", "word-mac5": "mcw", wordperfect51: "wp5" }[fmt];
+      const blob = await resultLink(j, box, f.name.replace(/\.[^.]*$/, "") + "." + ext);
+      if (fmt === "rtf") {
+        const txt = rtfToText(await blob.text());
+        box.insertAdjacentHTML("beforeend", `<div class="preview">${esc(txt.slice(0, 4000))}${txt.length > 4000 ? "\n…" : ""}</div>`);
+      }
+    });
+  } catch (e) { $("cjob").style.display = "block"; $("cjob").innerHTML = `<span style="color:var(--bad)">${esc(e.message)}</span>`; }
+  btn.disabled = false;
+};
+
+$("render").onclick = async () => {
+  const btn = $("render"); btn.disabled = true;
+  try {
+    const scene = JSON.parse($("scene").value);
+    const fmt = $("rfmt").value;
+    const job = await api("/v1/jobs", { method: "POST", body: JSON.stringify({ service: "vector.render", input: { scene }, output: { format: fmt, dpi: +$("dpi").value } }) });
+    await follow(job, $("rjob"), async (j, box) => {
+      const blob = await resultLink(j, box, "szene." + { png: "png", pdf: "pdf", jpeg: "jpg", tiff: "tif" }[fmt]);
+      if (fmt === "png" || fmt === "jpeg") box.insertAdjacentHTML("beforeend", `<img src="${URL.createObjectURL(blob)}" alt="Ergebnis">`);
+    });
+  } catch (e) { $("rjob").style.display = "block"; $("rjob").innerHTML = `<span style="color:var(--bad)">${esc(e.message)}</span>`; }
+  btn.disabled = false;
+};
+
+async function loadSamples() {
+  try {
+    const s = await api("/demo/samples");
+    for (const name of s.samples) {
+      const b = document.createElement("button"); b.className = "ghost"; b.textContent = "Beispiel: " + name;
+      b.onclick = async () => {
+        const blob = await api("/demo/samples/" + encodeURIComponent(name));
+        sampleFile = new File([blob], name); $("file").value = ""; $("mtype").value = "";
+        document.querySelectorAll("#samples button").forEach(x => x.style.borderWidth = "1px");
+        b.style.borderWidth = "2px";
+      };
+      $("samples").appendChild(b);
+    }
+  } catch (e) { /* no samples configured */ }
+}
+$("file").addEventListener("change", () => { sampleFile = null; document.querySelectorAll("#samples button").forEach(x => x.style.borderWidth = "1px"); });
+
+async function loadJobs() {
+  try {
+    const { jobs } = await api("/v1/jobs");
+    $("jobs").innerHTML = jobs.slice().reverse().slice(0, 15).map(j => {
+      const input = j.input_summary ? esc(j.input_summary.filename) + ` <span style="color:var(--mute)">(${esc(j.input_summary.mac_type)})</span>` : "Szene";
+      const dl = j.state === "done" ? `<a href="#" data-url="${j.result.url}" data-id="${j.id}">laden</a>` : "";
+      return `<tr><td>${new Date(j.created * 1000).toLocaleTimeString()}</td><td><code>${esc(j.service)}</code></td><td>${input}</td><td>${esc(j.output.format)}</td><td><span class="state ${j.state}">${j.state}</span>${j.error ? " – " + esc(j.error) : ""}</td><td>${secs(j)}</td><td>${dl}</td></tr>`;
+    }).join("");
+    document.querySelectorAll("#jobs a[data-url]").forEach(a => a.onclick = async ev => {
+      ev.preventDefault();
+      const blob = await api(a.dataset.url);
+      const u = URL.createObjectURL(blob); const x = document.createElement("a");
+      x.href = u; x.download = a.dataset.id.slice(0, 8); x.click();
+    });
+  } catch (e) { $("jobs").innerHTML = `<tr><td colspan="7" style="color:var(--bad)">${esc(e.message)}</td></tr>`; }
+}
+
+async function health() {
+  try {
+    const h = await api("/v1/health");
+    const b = h.bridge || {};
+    const ok = b.daemon_connected && b.daemon_responding !== false;
+    $("hdot").className = "dot " + (ok ? "ok" : "bad");
+    $("htext").textContent = `Gast ${h.guest}: ` + (b.error ? b.error : ok ? (b.daemon_busy ? "verbunden, arbeitet" : "verbunden") : "nicht verbunden");
+  } catch (e) { $("hdot").className = "dot bad"; $("htext").textContent = "Gateway: " + e.message; }
+}
+health(); loadJobs(); loadSamples();
+setInterval(health, 15000); setInterval(loadJobs, 10000);
+</script>
+</body>
+</html>
