@@ -65,8 +65,10 @@ HISTORICAL_COUNTS = {
     "README.md": ["had all 33 tools available in its very first session"],
 }
 
-# The authoritative enumeration an agent reads first.
+# The authoritative enumeration an agent reads first, and the one place the
+# built-in tool count is stated.
 INVENTORY_DOC = "CLAUDE.md"
+COUNT_DOC = "CLAUDE.md"
 
 # Module and file names that share the tools' prefix and are not tools.
 NOT_TOOLS = {"mac_connection"}
@@ -171,21 +173,25 @@ def _count_claims(rel):
 
 # --- the count -------------------------------------------------------------
 
-def test_every_current_tool_count_matches_the_code():
+def test_the_count_is_stated_once_and_matches_the_code():
+    # One place, decided 2026-12-16 (Pit: "so eng sollen wir das nicht sehen"):
+    # the count was held in seven lines across four documents, each a chance to
+    # go stale, and it was never the whole truth anyway - mac_app_enable adds
+    # tools at run time. CLAUDE.md states the built-in count and says so; every
+    # other current document names the tools without a number.
     expected = len(TOOL_NAMES)
-    wrong = []
-    for rel in CURRENT_DOCS:
-        for n, claimed, line in _count_claims(rel):
-            if claimed != expected:
-                wrong.append(f"{rel}:{n} claims {claimed}, len(TOOLS) is {expected}: {line[:90]}")
-    assert not wrong, "stale tool count:\n  " + "\n  ".join(wrong)
+    claims = _count_claims(COUNT_DOC)
+    assert len(claims) == 1, f"{COUNT_DOC} must state the tool count exactly once, found {claims}"
+    n, claimed, line = claims[0]
+    assert claimed == expected, f"{COUNT_DOC}:{n} claims {claimed}, len(TOOLS) is {expected}"
+    assert "mac_app_enable" in line, f"{COUNT_DOC}:{n} must say the count is the built-in tools only"
 
 
-def test_the_count_is_actually_stated_somewhere():
-    # Guards the guard: if every count claim were deleted, the test above would
-    # pass vacuously and the next drift would go unnoticed.
-    total = sum(len(_count_claims(rel)) for rel in CURRENT_DOCS)
-    assert total >= 3, f"only {total} tool-count claims left across {CURRENT_DOCS}"
+def test_no_other_current_document_states_a_count():
+    stray = [f"{rel}:{n}: {line[:90]}" for rel in CURRENT_DOCS if rel != COUNT_DOC
+             for n, _c, line in _count_claims(rel)]
+    assert not stray, ("a tool count outside " + COUNT_DOC + " (say 'the MCP tools' instead, "
+                       "or declare the line historical):\n  " + "\n  ".join(stray))
 
 
 def test_historical_claims_are_still_present_and_still_historical():
