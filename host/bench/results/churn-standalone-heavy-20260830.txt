@@ -1,0 +1,11 @@
+#  91 enc=2 wire=  44728 elapsed=  451 ms total=  500 ms
+# 101 enc=2 wire=  46135 elapsed=  592 ms total=  638 ms
+# 111 enc=2 wire=  37654 elapsed=  450 ms total=  497 ms
+
+captures=112 in 60.3 s -> 1.86/s  errors=0  enc counts={'2': 112}
+wire bytes  p50=42634 p90=46135 max=57431  total=4.8 MB
+elapsed ms  p50=488 p90=649 max=836
+link before=ebed04a7:4 after=ebed04a7:4  same link
+
+[exited with code 0]
+frames	2334	ticks	4501

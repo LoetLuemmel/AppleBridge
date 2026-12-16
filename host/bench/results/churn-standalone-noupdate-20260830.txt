@@ -1,0 +1,19 @@
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+
+captures=0 in 60.2 s -> 0.00/s  errors=60  enc counts={}
+wire bytes  p50=0 p90=0 max=0  total=0.0 MB
+elapsed ms  p50=0 p90=0 max=0
+link before=ebed04a7:3 after=ebed04a7:3  same link
+
+[exited with code 0]
+frames 4070 ticks 4501 (standalone MPW build, sleep 6, update event never serviced)
