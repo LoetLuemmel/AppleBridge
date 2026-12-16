@@ -204,6 +204,15 @@ def test_an_enabled_program_comes_back_after_a_restart_and_leaves_when_disabled(
         T.TOOL_HANDLERS.clear(); T.TOOL_HANDLERS.update(keep[3])
 
 
+def test_an_upper_case_4_char_code_is_a_code_not_a_folded_name():
+    # ClarisWorks save `as` "TEXT" went out as type(ctxt), the class "text", and wrote a ClarisWorks file
+    # (odroid-c2, 2026-12-16). A lower-case name and an exact name still resolve as names.
+    voc = A.Vocabulary(FM)
+    assert A.value("TEXT", "type", None, voc) == "type(TEXT)"
+    assert A.value("text", "type", None, voc) == "type(ctxt)"
+    assert A.value("PICT", "type", None, voc) == "type(PICT)"
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

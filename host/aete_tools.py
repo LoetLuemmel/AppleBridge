@@ -462,7 +462,11 @@ class Vocabulary:
     @staticmethod
     def _resolve(kind, w, table):
         """A name of the vocabulary, a code it declares, or exactly 4 characters. "row" is none of these in
-        FileMaker 3 (its class is "record", crow): passed on as a code it would fail on the guest, silently."""
+        FileMaker 3 (its class is "record", crow): passed on as a code it would fail on the guest, silently.
+        An UPPER-CASE 4-character code is a code even when it folds to a name: "TEXT" is the file type, not the
+        class "text" ('ctxt') - ClarisWorks' save `as` "TEXT" wrote a ClarisWorks file instead (2026-12-16)."""
+        if len(w) == 4 and w == w.upper() and w != w.lower() and w not in table:
+            return w
         if w.lower() in table:
             return table[w.lower()]
         if w.ljust(4) in {c.ljust(4) for c in table.values()} or len(w) == 4:
