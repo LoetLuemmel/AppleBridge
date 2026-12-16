@@ -39,6 +39,14 @@
   .wide { grid-column: 1 / -1; }
   footer { padding:0 32px 28px; color:var(--mute); font-size:13px; }
   footer a { color:var(--acc); }
+  .orders { display:grid; grid-template-columns:1fr 1fr; gap:22px; }
+  @media (max-width:900px) { .orders { grid-template-columns:1fr; } }
+  .orders h3 { margin:0 0 6px; font-size:15px; }
+  .tbl { max-height:240px; overflow:auto; margin-top:8px; font-size:13px; }
+  .tbl tr.pick { cursor:pointer; } .tbl tr.pick:hover td { background:var(--bg); }
+  .items .row { grid-template-columns:2fr 1fr; }
+  .note { margin-top:10px; font-size:13px; color:var(--mute); }
+  .msg { margin-top:10px; font-size:13px; } .msg.bad { color:var(--bad); } .msg.ok { color:var(--ok); }
   .arch { font:12px/1.5 ui-monospace, Menlo, monospace; color:var(--mute); white-space:pre; overflow:auto; margin:10px 0 0; }
 </style>
 </head>
@@ -47,7 +55,7 @@
   <h1>AppleBridge Service Gateway</h1>
   <p>Historische Macintosh-Programme als moderne Dienste. Jeder Auftrag läuft auf einem echten System&nbsp;7.6.1 in einem emulierten 68030 – angesprochen per Apple Event, unverändert, ohne Quellcode. Der Aufrufer kennt nur den Vertrag: Datei rein, Ergebnis raus.</p>
   <div class="health"><span class="dot" id="hdot"></span><span id="htext">prüfe Verbindung …</span></div>
-  <div class="arch">Browser ──REST──▶ Gateway (Queue pro Gast) ──▶ AppleBridge ──▶ System 7.6.1 ──Apple Events──▶ ClarisWorks 4.0 + MacLinkPlus · Ghostscript 8.12</div>
+  <div class="arch">Browser ──REST──▶ Gateway (Queue pro Gast) ──▶ AppleBridge ──▶ System 7.6.1 ──Apple Events──▶ ClarisWorks 4.0 + MacLinkPlus · Ghostscript 8.12 · FoxPro 2.5b</div>
 </header>
 
 <main>
@@ -101,6 +109,32 @@
   </section>
 
   <section class="wide">
+    <h2>Auftragsverwaltung von 1992 (FoxPro)</h2>
+    <p class="sub"><code>orders.query</code> · <code>orders.place</code> · Microsofts Beispielanwendung für FoxPro 2.5 mit ihren eigenen DBF-Tabellen: 500 Kunden, 290 Artikel, 206 Rechnungen. Als Ressourcen unter <code>/v1/orders</code>.</p>
+    <div class="orders">
+      <div>
+        <h3>Kunden</h3>
+        <div class="row">
+          <div><label for="cname">Name enthält</label><input type="text" id="cname" placeholder="z. B. comp"></div>
+          <div><label for="ccity">Stadt beginnt mit</label><input type="text" id="ccity" placeholder="z. B. Bos"></div>
+        </div>
+        <button id="csearch">Suchen</button> <button class="ghost" id="lowstock">Artikel mit wenig Bestand</button>
+        <div class="tbl" id="cres"></div>
+        <div class="tbl" id="cdetail"></div>
+      </div>
+      <div>
+        <h3>Bestellen</h3>
+        <label for="ocno">Kundennummer</label><input type="text" id="ocno" value="A6294">
+        <div class="items" id="items"></div>
+        <button class="ghost" id="additem">+ Position</button> <button id="order">Bestellung buchen</button>
+        <div class="msg" id="omsg"></div>
+        <div class="tbl" id="ores"></div>
+        <p class="note">Die gebuchte Rechnung steht sofort in FoxPros eigener Rechnungsmaske von 1992 (<code>Inv.app</code>, Schaltfläche <em>Bottom</em>): dieselben Dateien, keine Kopie. <a href="#" id="reset">Beispieldaten zurücksetzen</a></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="wide">
     <h2>Letzte Aufträge</h2>
     <p class="sub">Ein Gast arbeitet einen Auftrag nach dem anderen ab; die Zeiten stammen vom emulierten Mac.</p>
     <table><thead><tr><th>Zeit</th><th>Dienst</th><th>Eingabe</th><th>Ziel</th><th>Status</th><th>Dauer</th><th></th></tr></thead>
@@ -144,7 +178,81 @@ async function api(path, opts = {}) {
 }
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const secs = j => j.finished && j.created ? (j.finished - j.created).toFixed(0) + " s" : (j.created ? ((Date.now() / 1000 - j.created).toFixed(0) + " s …") : "");
-const LABEL = { upload_s: "Upload", open_s: "Öffnen", convert_s: "Umwandeln", render_s: "Rendern", download_s: "Download", restarts: "Neustarts" };
+const LABEL = { upload_s: "Upload", open_s: "Öffnen", convert_s: "Umwandeln", render_s: "Rendern", download_s: "Download", restarts: "Neustarts",
+                prepare_s: "Vorbereiten", foxpro_s: "FoxPro", read_s: "Antwort lesen" };
+
+// --- the order system of 1992 ---
+const money = v => typeof v === "number" ? v.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : esc(v ?? "");
+function table(rows, cols, pick) {
+  if (!rows || !rows.length) return `<p class="note">keine Treffer</p>`;
+  return `<table><thead><tr>${cols.map(c => `<th>${esc(c[1])}</th>`).join("")}</tr></thead><tbody>` +
+    rows.map((r, i) => `<tr${pick ? ` class="pick" data-i="${i}"` : ""}>${cols.map(c => `<td>${c[2] ? c[2](r[c[0]]) : esc(r[c[0]] ?? "")}</td>`).join("")}</tr>`).join("") + "</tbody></table>";
+}
+const took = j => j && j.timings ? `<span class="note">FoxPro ${j.timings.foxpro_s} s · gesamt ${(Object.values(j.timings).reduce((a, b) => a + b, 0)).toFixed(2)} s</span>` : "";
+async function orders(path, opts) {
+  const r = await fetch(path, { ...(opts || {}), headers: headers(!!(opts && opts.body)) });
+  const body = await r.json();
+  if (r.status === 202) throw new Error("FoxPro arbeitet noch – Auftrag " + body.id.slice(0, 8));
+  if (!r.ok) throw new Error(body.error || ("HTTP " + r.status));
+  return body;
+}
+async function customers() {
+  $("cres").innerHTML = `<p class="note">frage FoxPro …</p>`; $("cdetail").innerHTML = "";
+  try {
+    const q = new URLSearchParams({ name: $("cname").value, city: $("ccity").value, limit: 50 });
+    const d = await orders("/v1/orders/customers?" + q);
+    $("cres").innerHTML = table(d.customers, [["cno", "Nr."], ["company", "Firma"], ["city", "Stadt"], ["state", ""], ["ytdpurch", "Umsatz lfd. Jahr", money]], true) + took(d.job);
+    $("cres").querySelectorAll("tr.pick").forEach(tr => tr.onclick = () => customer(d.customers[tr.dataset.i].cno));
+  } catch (e) { $("cres").innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; }
+}
+async function customer(cno) {
+  $("ocno").value = cno;
+  $("cdetail").innerHTML = `<p class="note">lade ${esc(cno)} …</p>`;
+  try {
+    const d = await orders("/v1/orders/customers/" + encodeURIComponent(cno));
+    const c = d.customer[0];
+    $("cdetail").innerHTML = `<h3 style="margin-top:12px">${esc(c.company)}</h3><p class="note">${esc(c.contact)} · ${esc(c.address)}, ${esc(c.zip)} ${esc(c.city)} ${esc(c.state)} · Filiale ${esc(c.ono)}</p>` +
+      table(d.invoices, [["ino", "Rechnung"], ["idate", "Datum"], ["itotal", "Summe", money], ["salesman", "Verkäufer"]], true) + took(d.job);
+    $("cdetail").querySelectorAll("tr.pick").forEach(tr => tr.onclick = () => invoice(d.invoices[tr.dataset.i].ino, "cdetail"));
+  } catch (e) { $("cdetail").innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; }
+}
+async function invoice(ino, box) {
+  try {
+    const d = await orders("/v1/orders/invoices/" + ino);
+    const h = d.invoice[0];
+    $(box).innerHTML = `<h3 style="margin-top:12px">Rechnung ${h.ino} · ${esc(h.company)} · ${esc(h.idate)}</h3>` +
+      table(d.lines, [["line", "#"], ["pno", "Artikel"], ["descript", ""], ["qty", "Menge"], ["price", "Preis", money], ["ltotal", "Betrag", money], ["onhand", "Bestand jetzt"]]) +
+      `<p><strong>Summe ${money(h.itotal)}</strong> · Verkäufer ${esc(h.salesman)} · Filiale ${esc(h.ono)}</p>` + took(d.job);
+  } catch (e) { $(box).innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; }
+}
+async function lowStock() {
+  $("cdetail").innerHTML = ""; $("cres").innerHTML = `<p class="note">frage FoxPro …</p>`;
+  try {
+    const d = await orders("/v1/orders/parts?low_stock=5&limit=50");
+    $("cres").innerHTML = `<h3 style="margin-top:12px">Weniger als 5 auf Lager</h3>` +
+      table(d.parts, [["pno", "Artikel"], ["descript", ""], ["onhand", "Bestand"], ["onorder", "bestellt"], ["price", "Preis", money]]) + took(d.job);
+  } catch (e) { $("cres").innerHTML = `<p class="msg bad">${esc(e.message)}</p>`; }
+}
+function addItem(pno, qty) {
+  const div = document.createElement("div"); div.className = "row";
+  div.innerHTML = `<div><label>Artikel</label><input type="text" class="pno" value="${esc(pno || "")}" placeholder="z. B. C7280"></div><div><label>Menge</label><input type="number" class="qty" min="1" max="9999" value="${qty || 1}"></div>`;
+  $("items").appendChild(div);
+}
+async function placeOrder() {
+  $("omsg").className = "msg"; $("omsg").textContent = "bucht in FoxPro …"; $("ores").innerHTML = "";
+  const items = [...document.querySelectorAll("#items .row")].map(r => ({ pno: r.querySelector(".pno").value.trim(), qty: parseInt(r.querySelector(".qty").value, 10) })).filter(i => i.pno);
+  try {
+    const d = await orders("/v1/orders", { method: "POST", body: JSON.stringify({ cno: $("ocno").value.trim(), items }) });
+    $("omsg").className = "msg ok"; $("omsg").textContent = `Gebucht: Rechnung ${d.invoice[0].ino}`;
+    await invoice(d.invoice[0].ino, "ores");
+  } catch (e) { $("omsg").className = "msg bad"; $("omsg").textContent = e.message + " – nichts wurde gebucht."; }
+  loadJobs();
+}
+$("csearch").onclick = customers; $("lowstock").onclick = lowStock; $("order").onclick = placeOrder;
+$("additem").onclick = () => addItem();
+$("reset").onclick = async ev => { ev.preventDefault(); if (!confirm("Tabellen auf Microsofts Auslieferungsstand zurücksetzen?")) return;
+  try { await orders("/v1/orders/reset", { method: "POST" }); $("omsg").className = "msg ok"; $("omsg").textContent = "Beispieldaten zurückgesetzt."; } catch (e) { $("omsg").className = "msg bad"; $("omsg").textContent = e.message; } };
+addItem("C7280", 2); addItem("M6844", 1);
 
 function rtfToText(rtf) {
   // A preview only: drop groups that hold no body text, control words, braces.
@@ -238,7 +346,9 @@ async function loadJobs() {
   try {
     const { jobs } = await api("/v1/jobs");
     $("jobs").innerHTML = jobs.slice().reverse().slice(0, 15).map(j => {
-      const input = j.input_summary ? esc(j.input_summary.filename) + ` <span style="color:var(--mute)">(${esc(j.input_summary.mac_type)})</span>` : "Szene";
+      const s = j.input_summary;
+      const input = s && s.op ? esc(s.op) + (s.cno ? " " + esc(s.cno) : "") + (s.ino ? " " + esc(s.ino) : "") + (s.items ? ` <span style="color:var(--mute)">(${s.items} Pos.)</span>` : "")
+        : s ? esc(s.filename) + ` <span style="color:var(--mute)">(${esc(s.mac_type)})</span>` : "Szene";
       const dl = j.state === "done" ? `<a href="#" data-url="${j.result.url}" data-id="${j.id}">laden</a>` : "";
       return `<tr><td>${new Date(j.created * 1000).toLocaleTimeString()}</td><td><code>${esc(j.service)}</code></td><td>${input}</td><td>${esc(j.output.format)}</td><td><span class="state ${j.state}">${j.state}</span>${j.error ? " – " + esc(j.error) : ""}</td><td>${secs(j)}</td><td>${dl}</td></tr>`;
     }).join("");
@@ -257,7 +367,8 @@ async function health() {
     const b = h.bridge || {};
     const ok = b.daemon_connected && b.daemon_responding !== false;
     $("hdot").className = "dot " + (ok ? "ok" : "bad");
-    $("htext").textContent = `Gast ${h.guest}: ` + (b.error ? b.error : ok ? (b.daemon_busy ? "verbunden, arbeitet" : "verbunden") : "nicht verbunden");
+    const say = (g, b) => `Gast ${g}: ` + (b.error ? b.error : (b.daemon_connected && b.daemon_responding !== false) ? (b.daemon_busy ? "verbunden, arbeitet" : "verbunden") : "nicht verbunden");
+    $("htext").textContent = [say(h.guest, b)].concat(Object.entries(h.services || {}).map(([f, x]) => f + " → " + say(x.guest, x.bridge || {}))).join(" · ");
   } catch (e) { $("hdot").className = "dot bad"; $("htext").textContent = "Gateway: " + e.message; }
 }
 health(); loadJobs(); loadSamples();

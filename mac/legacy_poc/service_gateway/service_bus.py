@@ -2,14 +2,17 @@
 
 A service is a CONTRACT, not a program. `document.convert` takes a word-processing file from the 1980s or 1990s
 (MacWrite, Word 4-6, WordPerfect, WriteNow, AppleWorks, ClarisWorks ...) and gives back RTF or Word;
-`vector.render` takes a scene and gives back PNG, PDF, JPEG or TIFF. The caller never learns that ClarisWorks 4.0
-with DataViz MacLinkPlus, or Ghostscript 8.12, did the work on an emulated 68030, or that it got there by Apple
-Event. The adapters below are the only place that knows; swapping a program swaps its adapter, not the contract.
+`vector.render` takes a scene and gives back PNG, PDF, JPEG or TIFF; `orders.query` / `orders.place` read and
+book orders in a business application of 1992 (Microsoft's FoxPro 2.5 Foundation sample, its own DBF tables). The
+caller never learns that ClarisWorks 4.0 with DataViz MacLinkPlus, Ghostscript 8.12 or FoxPro did the work on an
+emulated 68030, or that it got there by Apple Event. The adapters below are the only place that knows; swapping a program swaps its adapter, not the contract.
 
 Layers, each testable without a guest:
   scene_to_eps / check_eps / check_document   input -> what the program needs (deterministic, validated)
   SERVICES / catalog() / openapi()            the contracts, and the OpenAPI document generated from them
-  ClarisAdapter, GhostscriptAdapter           one job on the guest, by Apple Event, files by WRITEFILE/READFILE
+  check_orders / parse_foxpro                 an order request -> svc.prg's request; its answer -> JSON
+  ClarisAdapter, GhostscriptAdapter,
+  FoxProAdapter                               one job on the guest, by Apple Event, files by WRITEFILE/READFILE
   JobStore / Bus                              jobs as JSON files (a restart loses nothing), one queue per guest
 
 The adapters talk to the guest through mcp/tools.py's call_tool: guest routing (guests.conf), the fork-aware
@@ -17,6 +20,7 @@ transfer and mac_ae_call's typed Apple Events come for free. Stdlib only (D-007)
 """
 
 import base64
+import hashlib
 import json
 import os
 import queue
@@ -360,6 +364,158 @@ SERVICES = {
 }
 
 
+# --- orders.*: Microsoft's FoxPro 2.5 Foundation sample (1992) as an order service ------------------------------
+
+ORDER_QUERIES = ("customers", "customer", "parts", "invoice", "sales")
+MAX_ITEMS = 20
+_CODE = re.compile(r"[A-Za-z0-9]{1,5}")
+
+
+class OrderError(SceneError):
+    pass
+
+
+def _text(v, what, n=30):
+    if v is None or v == "":
+        return ""
+    if not isinstance(v, str) or len(v) > n or not all(32 <= ord(c) < 127 for c in v):
+        raise OrderError(f"{what} is printable ASCII, at most {n} characters")
+    return v.strip()
+
+
+def _whole(v, what, lo, hi, default=None):
+    if v is None or v == "":
+        if default is None:
+            raise OrderError(f"{what} is required")
+        return default
+    if isinstance(v, str) and v.strip().isdigit():
+        v = int(v.strip())
+    if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+        raise OrderError(f"{what} is a whole number {lo}..{hi}")
+    return v
+
+
+def _code(v, what, n=5):
+    if not isinstance(v, str) or not _CODE.fullmatch(v.strip()) or len(v.strip()) > n:
+        raise OrderError(f"{what} is a code of 1..{n} letters or digits")
+    return v.strip().upper()
+
+
+def check_orders(service, inp):
+    """An orders.* request -> svc.prg's request: {"op", "params": [[key, value]...], "items": [[pno, qty]...]}."""
+    if service == "orders.reset":
+        return {"op": "reset", "params": [], "items": []}
+    if service == "orders.place":
+        items = inp.get("items")
+        if not isinstance(items, list) or not 1 <= len(items) <= MAX_ITEMS:
+            raise OrderError(f"input.items is a list of 1..{MAX_ITEMS} {{pno, qty}}")
+        its = []
+        for i, it in enumerate(items):
+            if not isinstance(it, dict):
+                raise OrderError(f"input.items[{i}] is an object {{pno, qty}}")
+            its.append([_code(it.get("pno"), f"input.items[{i}].pno"),
+                        _whole(it.get("qty"), f"input.items[{i}].qty", 1, 9999)])
+        params = [["cno", _code(inp.get("cno"), "input.cno")]]
+        if inp.get("salesman"):
+            params.append(["salesman", _code(inp.get("salesman"), "input.salesman", 3)])
+        return {"op": "order", "params": params, "items": its}
+    q = inp.get("query")
+    if q not in ORDER_QUERIES:
+        raise OrderError(f"input.query is one of {', '.join(ORDER_QUERIES)}")
+    params = []
+    if q == "customers":
+        params += [["name", _text(inp.get("name"), "input.name")], ["city", _text(inp.get("city"), "input.city", 15)],
+                   ["state", _text(inp.get("state"), "input.state", 2)]]
+    if q == "customer":
+        params.append(["cno", _code(inp.get("cno"), "input.cno")])
+    if q == "invoice":
+        params.append(["ino", str(_whole(inp.get("ino"), "input.ino", 1, 999999))])
+    if q == "parts":
+        params += [["name", _text(inp.get("name"), "input.name", 24)],
+                   ["low_stock", str(_whole(inp.get("low_stock"), "input.low_stock", 0, 99999, 0))]]
+    if q in ("customers", "parts"):
+        params.append(["limit", str(_whole(inp.get("limit"), "input.limit", 1, 500, 100))])
+    return {"op": q, "params": [p for p in params if p[1] != ""], "items": []}
+
+
+def request_text(payload):
+    """The .req file svc.prg reads: key=value lines, item=PNO,QTY for each item."""
+    lines = [f"{k}={v}" for k, v in payload["params"]] + [f"item={p},{q}" for p, q in payload["items"]]
+    return "\n".join(lines) + "\n"
+
+
+def _typed(value, ftype):
+    if ftype == "C" or ftype == "M":
+        return value
+    if ftype == "D":
+        return f"{value[:4]}-{value[4:6]}-{value[6:8]}" if len(value) == 8 else None
+    if ftype == "L":
+        return value == "T"
+    if ftype.startswith("N") or ftype.startswith("F"):
+        try:
+            return int(value) if ftype[1:] in ("", "0") else float(value)
+        except ValueError:
+            return None
+    return value
+
+
+def parse_foxpro(text):
+    """svc.prg's answer -> (sections, None) or (None, (kind, message)). Sections: {"name": [{field: value}...]}.
+    Without its last line #OK / #ERR the file is not complete, and that is an error, not a short result."""
+    lines = [ln for ln in text.replace("\r", "\n").split("\n") if ln != ""]
+    if not lines or not (lines[-1] == "#OK" or lines[-1].startswith("#ERR ")):
+        raise JobFailed("FoxPro's answer is incomplete (no #OK/#ERR line)")
+    if lines[-1].startswith("#ERR "):
+        kind, _, msg = lines[-1][5:].partition(" ")
+        return None, (kind, msg)
+    sections, name, fields = {}, None, None
+    for ln in lines[:-1]:
+        if ln.startswith("@"):
+            name, fields = ln[1:], None
+            sections[name] = []
+        elif fields is None:
+            fields = [f.split(":", 1) for f in ln.split("\t")]
+        else:
+            vals = ln.split("\t")
+            sections[name].append({f[0]: _typed(vals[i] if i < len(vals) else "", f[1] if len(f) > 1 else "C")
+                                   for i, f in enumerate(fields)})
+    return sections, None
+
+
+_FOXPRO = {"program": "Microsoft FoxPro 2.5b (1993) with the Foundation sample's tables (1992)", "creator": "FOXX",
+           "via": "Apple Event misc/dosc (Do Script) running svc.prg; its answer is a file read back by READFILE"}
+_JSON_OUT = {"type": "object", "properties": {}, "description": "none: the result is JSON"}
+SERVICES.update({
+    "orders.query": {
+        "version": "1.0", "adapter": "foxpro",
+        "summary": "Read the 1992 order system: customers (by name, city, state), one customer with invoices, parts "
+                   "(by name, below a stock level), one invoice with its lines, sales per salesman and office.",
+        "input": {"type": "object", "required": ["query"], "properties": {
+            "query": {"type": "string", "enum": list(ORDER_QUERIES)},
+            "name": {"type": "string"}, "city": {"type": "string", "description": "begins with"},
+            "state": {"type": "string"}, "cno": {"type": "string"}, "ino": {"type": "integer"},
+            "low_stock": {"type": "integer"}, "limit": {"type": "integer", "minimum": 1, "maximum": 500}}},
+        "output": _JSON_OUT, "implementation": _FOXPRO,
+    },
+    "orders.place": {
+        "version": "1.0", "adapter": "foxpro",
+        "summary": "Book an order: checks the customer, every part and the stock first (nothing changes if one "
+                   "fails), then writes invoice and lines and updates stock and the year-to-date figures.",
+        "input": {"type": "object", "required": ["cno", "items"], "properties": {
+            "cno": {"type": "string"}, "salesman": {"type": "string"},
+            "items": {"type": "array", "minItems": 1, "maxItems": MAX_ITEMS, "items": {
+                "type": "object", "required": ["pno", "qty"], "properties": {
+                    "pno": {"type": "string"}, "qty": {"type": "integer", "minimum": 1, "maximum": 9999}}}}}},
+        "output": _JSON_OUT, "implementation": _FOXPRO,
+    },
+    "orders.reset": {
+        "version": "1.0", "adapter": "foxpro",
+        "summary": "Demonstration only: put the sample's tables back as Microsoft shipped them.",
+        "input": {"type": "object", "properties": {}}, "output": _JSON_OUT, "implementation": _FOXPRO,
+    },
+})
+
+
 def _int_in(v, lo, hi, what):
     if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
         raise SceneError(f"output.{what} is a whole number {lo}..{hi}")
@@ -368,6 +524,8 @@ def _int_in(v, lo, hi, what):
 
 def check_output(service, out):
     out = dict(out or {})
+    if service.startswith("orders."):
+        return {"format": "json"}
     if service == "document.convert":
         fmt = out.get("format", "rtf")
         if fmt not in CONVERT_FORMATS:
@@ -388,6 +546,8 @@ def prepare(service, inp, out):
         raise SceneError("input is a JSON object")
     if service == "document.convert":
         payload = check_document(inp)
+    elif service.startswith("orders."):
+        payload = check_orders(service, inp)
     elif service == "vector.render":
         payload = {"eps": scene_to_eps(inp.get("scene"))}
     else:
@@ -397,6 +557,8 @@ def prepare(service, inp, out):
 
 def result_format(service, out):
     """(extension, MIME type, magic) of a job's result."""
+    if service.startswith("orders."):
+        return "json", "application/json", (b"{",)
     f = (CONVERT_FORMATS if service == "document.convert" else RENDER_FORMATS)[out["format"]]
     return f[1], f[2], f[3]
 
@@ -404,6 +566,34 @@ def result_format(service, out):
 def catalog():
     return [{"name": n, "version": s["version"], "summary": s["summary"], "input": s["input"],
              "output": s["output"], "implementation": s["implementation"]} for n, s in sorted(SERVICES.items())]
+
+
+def _order_paths(err):
+    """The orders.* jobs as resources. Each one is a job that the gateway waits for (Prefer: wait=N, 30 s by
+    default); still running after that -> 202 and the job."""
+    data = {"description": "the data, plus the job that fetched it",
+            "content": {"application/json": {"schema": {"type": "object"}}}}
+    later = {"description": "still running: the job, Location /v1/jobs/{id}"}
+    q = lambda *names: [{"name": n, "in": "query", "required": False, "schema": {"type": "string"}}  # noqa: E731
+                        for n in names]
+    p = lambda name: [{"name": name, "in": "path", "required": True, "schema": {"type": "string"}}]  # noqa: E731
+    ok = {"200": data, "202": later, "404": err, "502": err}
+    return {
+        "/v1/orders/customers": {"get": {"summary": "Customers by name, city (begins with), state",
+                                         "parameters": q("name", "city", "state", "limit"), "responses": ok}},
+        "/v1/orders/customers/{cno}": {"get": {"summary": "One customer and the invoices",
+                                               "parameters": p("cno"), "responses": ok}},
+        "/v1/orders/invoices/{ino}": {"get": {"summary": "One invoice and its lines",
+                                              "parameters": p("ino"), "responses": ok}},
+        "/v1/orders/parts": {"get": {"summary": "Parts by name; low_stock=N: those with fewer on hand",
+                                     "parameters": q("name", "low_stock", "limit"), "responses": ok}},
+        "/v1/orders/sales": {"get": {"summary": "Sales per salesman and office", "responses": ok}},
+        "/v1/orders": {"post": {"summary": "Book an order", "requestBody": {"required": True, "content": {
+            "application/json": {"schema": SERVICES["orders.place"]["input"]}}},
+            "responses": {"201": {"description": "booked: the invoice, Location /v1/orders/invoices/{ino}"},
+                          "202": later, "400": err, "404": err, "422": err, "503": err}}},
+        "/v1/orders/reset": {"post": {"summary": "Demonstration: the sample's tables as shipped", "responses": ok}},
+    }
 
 
 def openapi(server_url="http://127.0.0.1:8095"):
@@ -421,7 +611,8 @@ def openapi(server_url="http://127.0.0.1:8095"):
     err = {"description": "error", "content": {"application/json": {"schema": {
         "type": "object", "properties": {"error": {"type": "string"}}}}}}
     jid = [{"name": "id", "in": "path", "required": True, "schema": {"type": "string"}}]
-    mimes = sorted({f[2] for f in list(RENDER_FORMATS.values()) + list(CONVERT_FORMATS.values())})
+    mimes = sorted({f[2] for f in list(RENDER_FORMATS.values()) + list(CONVERT_FORMATS.values())}
+                   | {"application/json"})
     return {
         "openapi": "3.0.3",
         "info": {"title": "AppleBridge Service Gateway", "version": "1.0",
@@ -449,6 +640,7 @@ def openapi(server_url="http://127.0.0.1:8095"):
                                              "responses": {"200": {"description": "the result file",
                                                                    "content": {m: {} for m in mimes}},
                                                            "404": err, "409": err}}},
+            **_order_paths(err),
         },
     }
 
@@ -456,7 +648,12 @@ def openapi(server_url="http://127.0.0.1:8095"):
 # --- the adapters: one job on the guest -------------------------------------------------------------------------
 
 class JobFailed(Exception):
-    pass
+    """A job that cannot be done. `kind` is the program's own reason where it gives one (svc.prg: NOTFOUND, STOCK,
+    INVALID, BUSY, FOX<error number>), so the HTTP layer can answer 404 or 422 instead of a bare failure."""
+
+    def __init__(self, msg, kind=None):
+        super().__init__(msg)
+        self.kind = kind
 
 
 class _Adapter:
@@ -652,6 +849,107 @@ class GhostscriptAdapter(_Adapter):
 
 # --- jobs -------------------------------------------------------------------------------------------------------
 
+class FoxProAdapter(_Adapter):
+    """orders.* on Microsoft FoxPro 2.5b: svc.prg (in foxpro/ next to this file) does the work; this side writes
+    its request, starts it by Do Script and reads its answer. Measured on dev2019, 2026-12-16:
+    - Do Script answers when the program has finished, so the answer file is there when the reply is.
+    - In the background FoxPro takes ~5.6 s for what takes 0.3 s in front, and bringing it front costs ~3.6 s:
+      it is brought front only when it is not already.
+    - FoxPro runs a cached .fxp after the .prg changed, so every version of svc.prg gets its own name
+      (svc<hash>.prg), uploaded and compiled once.
+    - A FoxPro error without a handler is a modal dialog after which FoxPro refuses every Apple Event; svc.prg
+      keeps ON ERROR on to its last line. "FoxPro Beaker" (a patched copy, same creator) must not be running:
+      an Apple Event to FOXX would not know which one it meant."""
+
+    CREATOR = "FOXX"
+    NAME = "Microsoft FoxPro"
+    BUSY = -1708
+    SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "foxpro", "svc.prg")
+
+    def __init__(self, call, raw, program="MeinMac:Microsoft FoxPro:Microsoft FoxPro",
+                 base="MeinMac:Service:foxpro:", front=True, **kw):
+        kw.setdefault("work", base + "work:")
+        kw.setdefault("wait", 120)
+        super().__init__(call, raw, **kw)
+        self.program, self.base, self.front = program, base, front
+        with open(self.SOURCE, encoding="utf-8") as fh:
+            self.source = fh.read()
+        self.svc = "svc" + hashlib.sha1(self.source.encode()).hexdigest()[:6]
+        self.installed = False
+
+    def _foxes(self):
+        try:
+            status, out, _err = self.raw("PROCLIST")
+        except Exception:                              # noqa: BLE001
+            return []
+        rows = [ln.split("\t") for ln in (out or "").replace("\r", "\n").split("\n")]
+        return [r for r in rows if status == 0 and len(r) >= 9 and r[2] == self.CREATOR]
+
+    def _ensure(self):
+        foxes = self._foxes()
+        other = [r[0] for r in foxes if r[0] != self.NAME]
+        if other:
+            raise JobFailed(f"another FoxPro is running ({', '.join(other)}); this service drives "
+                            f"'{self.NAME}' only - quit the other one", kind="BUSY")
+        if not foxes or (self.front and foxes[0][-1].strip() != "1"):
+            r = self.tool("launch_app", path=self.program)        # starts it, or brings the running one front
+            if not r.get("success"):
+                raise JobFailed(f"FoxPro did not start ({r.get('error')})")
+            if not foxes:
+                time.sleep(3)
+
+    def _dosc(self, script):
+        r = {}
+        for attempt in range(2):
+            r = self.tool("mac_ae_call", program=self.program, event="misc/dosc", args={"direct": script},
+                          wait_seconds=self.wait)
+            if r.get("status") != self.BUSY:
+                return r
+            time.sleep(3)                                          # FoxPro runs a program (or shows a dialog)
+        raise JobFailed("FoxPro refuses Apple Events (-1708): a program or a dialog holds it", kind="BUSY")
+
+    def _install(self):
+        if self.installed:
+            return
+        names = {f.get("name") for f in self.tool("mac_list_files", path=self.base).get("files", [])}
+        if self.svc + ".fxp" not in names:
+            if self.svc + ".prg" not in names:
+                w = self.tool("mac_write_file", path=self.base + self.svc + ".prg", content=self.source)
+                if not w.get("success"):
+                    raise JobFailed(f"could not place svc.prg ({w.get('error')})")
+            self._dosc(f'COMPILE "{self.base}{self.svc}.prg"')
+        self.installed = True
+
+    def run(self, job_id, payload, out, host_dir):
+        t0 = time.time()
+        name = "j" + job_id[:8]
+        self._ensure()
+        self._install()
+        t1 = time.time()
+        have = {f.get("name") for f in self.tool("mac_list_files", path=self.work).get("files", [])}
+        if name + ".out" not in have:                  # a retry after a crash must not book the order twice
+            w = self.tool("mac_write_file", path=self.work + name + ".req", content=request_text(payload))
+            if not w.get("success"):
+                raise JobFailed(f"could not write the request ({w.get('error')})")
+            r = self._dosc(f'DO "{self.base}{self.svc}.prg" WITH "{payload["op"]}", "{name}"')
+            if r.get("status") not in (0, self.TIMEOUT, None):
+                raise JobFailed(f"Do Script failed: {r.get('error') or r.get('status')}")
+        t2 = time.time()
+        got = self.tool("mac_read_file", path=self.work + name + ".out")
+        if not got.get("success"):
+            raise JobFailed("FoxPro wrote no answer (look at the guest's screen for a dialog)")
+        self.cleanup(name + ".req", name + ".out", name + ".tmp")
+        sections, err = parse_foxpro(got.get("content") or "")
+        if err:
+            raise JobFailed(f"{err[0]}: {err[1]}", kind=err[0])
+        os.makedirs(host_dir, exist_ok=True)
+        path = os.path.join(host_dir, f"{job_id}.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(sections, fh, ensure_ascii=False)
+        return path, {"prepare_s": round(t1 - t0, 2), "foxpro_s": round(t2 - t1, 2),
+                      "read_s": round(time.time() - t2, 2)}
+
+
 def default_home():
     return os.path.join(os.path.expanduser("~"), ".applebridge", "service")
 
@@ -756,10 +1054,23 @@ class Bus:
             job["input_summary"] = {"filename": payload["filename"], "mac_type": payload["type"],
                                     "type_from": payload["type_from"],
                                     "bytes": len(base64.b64decode(payload["data"]))}
+        if service.startswith("orders."):
+            job["input_summary"] = {"op": payload["op"], **{k: v for k, v in payload["params"]},
+                                    **({"items": len(payload["items"])} if payload["items"] else {})}
         self.store.save_input(job["id"], payload)
         self.store.save(job)
         self._queue(job["guest"]).put(job["id"])
         return job
+
+    def wait(self, jid, seconds):
+        """The job once it is done or failed, or as it stands after `seconds` (Prefer: wait=N). The queue does not
+        change: the caller only stays on the line instead of polling."""
+        end = time.time() + max(0.0, seconds)
+        while True:
+            job = self.store.get(jid)
+            if job["state"] in ("done", "failed") or time.time() >= end:
+                return job
+            time.sleep(0.1)
 
     def recover(self):
         """At start: a job left running was interrupted (the gateway died mid-job) - run it again, once; a queued
@@ -801,7 +1112,7 @@ class Bus:
             path, timings = self.adapter_for(job["service"], job.get("guest")).run(
                 job["id"], self.store.get_input(jid), job["output"], self.store.results_dir)
         except JobFailed as e:
-            return self._finish(job, "failed", error=str(e))
+            return self._finish(job, "failed", error=str(e), **({"error_kind": e.kind} if e.kind else {}))
         _ext, mime, _magic = result_format(job["service"], job["output"])
         job["result_path"] = path
         return self._finish(job, "done", timings=timings,

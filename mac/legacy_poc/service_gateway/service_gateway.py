@@ -11,11 +11,17 @@
   GET  /v1/jobs                 recent jobs
   GET  /v1/jobs/{id}            one job's state and timings
   GET  /v1/jobs/{id}/result     the finished job's file
+  GET  /v1/orders/customers?name=&city=&state=&limit=    the order system of 1992 (FoxPro), as resources:
+  GET  /v1/orders/customers/{cno}   /v1/orders/invoices/{ino}   /v1/orders/parts?name=&low_stock=&limit=
+  GET  /v1/orders/sales        POST /v1/orders {cno, items: [{pno, qty}], salesman?} -> 201
+  POST /v1/orders/reset        (demonstration: the sample's tables as shipped)
 
-Asynchronous by design: the guest is an emulated 68030 that runs one job at a time, so a request never waits for
-the Mac. Binds to localhost by default; any other address needs a token (APPLEBRIDGE_SERVICE_TOKEN), sent as
+Asynchronous by design: the guest is an emulated 68030 that runs one job at a time, so a request need not wait for
+the Mac. A caller who would rather wait sends `Prefer: wait=N` (at most 60 s): a job done by then comes back at
+once (200), otherwise as before (202). The /v1/orders resources are jobs too and wait 30 s unless told otherwise. Binds to localhost by default; any other address needs a token (APPLEBRIDGE_SERVICE_TOKEN), sent as
 `Authorization: Bearer <token>`. Settings: APPLEBRIDGE_SERVICE_PORT / _BIND / _TOKEN / _GUEST / _HOME, and per
-program _CLARIS_PATH / _GS_PATH. Stdlib only, /usr/bin/python3 (D-007).
+program _CLARIS_PATH / _GS_PATH / _FOXPRO_PATH; a service family on another guest: --guest-for orders=dev2019
+(or _GUEST_FOR="orders=dev2019,document=odroid-c2"). Stdlib only, /usr/bin/python3 (D-007).
 """
 
 import argparse
@@ -35,6 +41,10 @@ sys.path.insert(0, HERE)
 import service_bus as bus  # noqa: E402
 
 MAX_BODY = 8 * 1024 * 1024          # a 4 MB document, base64-encoded, plus the envelope
+MAX_WAIT = 60
+RESOURCE_WAIT = 30
+# svc.prg's reasons -> HTTP: the caller's mistake, not the gateway's
+KIND_STATUS = {"NOTFOUND": 404, "STOCK": 422, "INVALID": 422, "BUSY": 503}
 
 
 def bridge(guest):
@@ -57,8 +67,20 @@ def bridge(guest):
     return tools.call_tool, raw
 
 
-def make_bus(home=None, guest=None, claris_path=None, gs_path=None, bridge_for=bridge):
+def parse_guest_for(text):
+    """"orders=dev2019,document=odroid-c2" -> {"orders": "dev2019", "document": "odroid-c2"}."""
+    out = {}
+    for part in (text or "").replace(";", ",").split(","):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            out[k.strip()] = v.strip() or None
+    return out
+
+
+def make_bus(home=None, guest=None, claris_path=None, gs_path=None, bridge_for=bridge, guest_for=None,
+             foxpro_path=None):
     adapters = {}
+    guest_for = guest_for or {}
 
     def adapter_for(service, g):
         kind = bus.SERVICES[service]["adapter"]
@@ -68,12 +90,19 @@ def make_bus(home=None, guest=None, claris_path=None, gs_path=None, bridge_for=b
             if kind == "claris":
                 adapters[key] = bus.ClarisAdapter(call, raw, guest=g, **({"program": claris_path}
                                                                           if claris_path else {}))
+            elif kind == "foxpro":
+                adapters[key] = bus.FoxProAdapter(call, raw, guest=g, **({"program": foxpro_path}
+                                                                         if foxpro_path else {}))
             else:
                 adapters[key] = bus.GhostscriptAdapter(call, raw, guest=g, **({"program": gs_path}
                                                                                if gs_path else {}))
         return adapters[key]
 
-    return bus.Bus(bus.JobStore(home), adapter_for, guest_of=lambda service: guest)
+    def guest_of(service):
+        family = service.split(".", 1)[0]
+        return guest_for[family] if family in guest_for else guest
+
+    return bus.Bus(bus.JobStore(home), adapter_for, guest_of=guest_of)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -110,6 +139,52 @@ class Handler(BaseHTTPRequestHandler):
         return sorted(n for n in os.listdir(self.samples_dir)
                       if not n.startswith(".") and os.path.isfile(os.path.join(self.samples_dir, n)))
 
+    def _wait_for(self, default=0):
+        m = re.search(r"wait=(\d+)", self.headers.get("Prefer", ""))
+        return min(MAX_WAIT, int(m.group(1))) if m else default
+
+    def _result_json(self, job):
+        with open(job["result_path"], encoding="utf-8") as fh:
+            return json.load(fh)
+
+    def _resource(self, service, inp, created=False):
+        """A /v1/orders resource: a job like any other, waited for. Done -> its data (200/201); failed -> the
+        program's reason as an HTTP status; still running -> 202 and where to look."""
+        try:
+            job = self.the_bus.submit(service, inp)
+        except bus.SceneError as e:
+            return self._err(400, str(e))
+        job = self.the_bus.wait(job["id"], self._wait_for(RESOURCE_WAIT))
+        info = {k: job.get(k) for k in ("id", "state", "timings", "guest") if job.get(k) is not None}
+        if job["state"] == "failed":
+            return self._send(KIND_STATUS.get(job.get("error_kind"), 502),
+                              {"error": job.get("error"), "kind": job.get("error_kind"), "job": info})
+        if job["state"] != "done":
+            return self._send(202, bus.public(job), extra={"Location": f"/v1/jobs/{job['id']}"})
+        data = dict(self._result_json(job), job=info)
+        if created and data.get("invoice"):
+            ino = data["invoice"][0].get("ino")
+            return self._send(201, data, extra={"Location": f"/v1/orders/invoices/{ino}"})
+        return self._send(200, data)
+
+    def _orders_get(self, path, query):
+        q = {k: v[-1] for k, v in urllib.parse.parse_qs(query).items()}
+        if path == "/v1/orders/customers":
+            return self._resource("orders.query", {"query": "customers", **{k: q.get(k) for k in
+                                                                             ("name", "city", "state", "limit")}})
+        if path == "/v1/orders/parts":
+            return self._resource("orders.query", {"query": "parts", **{k: q.get(k) for k in
+                                                                         ("name", "low_stock", "limit")}})
+        if path == "/v1/orders/sales":
+            return self._resource("orders.query", {"query": "sales"})
+        m = re.fullmatch(r"/v1/orders/customers/([^/]+)", path)
+        if m:
+            return self._resource("orders.query", {"query": "customer", "cno": urllib.parse.unquote(m.group(1))})
+        m = re.fullmatch(r"/v1/orders/invoices/(\d+)", path)
+        if m:
+            return self._resource("orders.query", {"query": "invoice", "ino": int(m.group(1))})
+        return self._err(404, f"no route {path}")
+
     def _authorized(self):
         if not self.token:
             return True
@@ -117,7 +192,8 @@ class Handler(BaseHTTPRequestHandler):
         return got.startswith("Bearer ") and hmac.compare_digest(got[7:].strip(), self.token)
 
     def do_GET(self):                                   # noqa: N802
-        path = self.path.split("?", 1)[0].rstrip("/") or "/"
+        path, _, query = self.path.partition("?")
+        path = path.rstrip("/") or "/"
         if path == "/":                                 # the page holds no data; it asks for the token itself
             with open(os.path.join(HERE, "service_demo.html"), "rb") as fh:
                 return self._send(200, fh.read(), "text/html; charset=utf-8")
@@ -137,6 +213,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"services": bus.catalog()})
         if path == "/v1/health":
             return self._send(200, self.health())
+        if path.startswith("/v1/orders/"):
+            return self._orders_get(path, query)
         if path == "/v1/jobs":
             jobs = [bus.public(j) for j in self.the_bus.store.all()[-50:]]
             return self._send(200, {"jobs": jobs})
@@ -164,7 +242,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):                                  # noqa: N802
         if not self._authorized():
             return self._err(401, "missing or wrong bearer token")
-        if self.path.rstrip("/") != "/v1/jobs":
+        route = self.path.split("?", 1)[0].rstrip("/")
+        if route == "/v1/orders/reset":
+            return self._resource("orders.reset", {})
+        if route not in ("/v1/jobs", "/v1/orders"):
             return self._err(404, f"no route {self.path}")
         n = int(self.headers.get("Content-Length") or 0)
         if n <= 0 or n > MAX_BODY:
@@ -175,24 +256,36 @@ class Handler(BaseHTTPRequestHandler):
             return self._err(400, "the body is not JSON")
         if not isinstance(req, dict):
             return self._err(400, "the body is a JSON object")
+        if route == "/v1/orders":
+            return self._resource("orders.place", req, created=True)
         try:
             job = self.the_bus.submit(req.get("service"), req.get("input"), req.get("output"),
                                       req.get("callback"))
         except bus.SceneError as e:
             return self._err(400, str(e))
+        wait = self._wait_for()
+        if wait:
+            job = self.the_bus.wait(job["id"], wait)
+        if job["state"] in ("done", "failed"):
+            return self._send(200, bus.public(job), extra={"Location": f"/v1/jobs/{job['id']}"})
         self._send(202, bus.public(job), extra={"Location": f"/v1/jobs/{job['id']}"})
 
 
-def guest_health(guest):
-    def health():
-        out = {"gateway": "ok", "time": time.time(), "guest": guest or "(this hub's own)"}
+def guest_health(guest, guest_for=None):
+    def one(g):
         try:
-            call, _raw = bridge(guest)
-            st = call("mac_status", {"guest": guest} if guest else {})
-            out["bridge"] = {k: st.get(k) for k in ("daemon_connected", "daemon_responding", "toolserver_running",
-                                                    "daemon_busy", "link_id", "err_count")}
+            call, _raw = bridge(g)
+            st = call("mac_status", {"guest": g} if g else {})
+            return {k: st.get(k) for k in ("daemon_connected", "daemon_responding", "toolserver_running",
+                                           "daemon_busy", "link_id", "err_count")}
         except Exception as e:                          # noqa: BLE001
-            out["bridge"] = {"error": str(e)}
+            return {"error": str(e)}
+
+    def health():
+        out = {"gateway": "ok", "time": time.time(), "guest": guest or "(this hub's own)", "bridge": one(guest)}
+        if guest_for:
+            out["services"] = {fam: {"guest": g or "(this hub's own)", "bridge": one(g)}
+                               for fam, g in sorted(guest_for.items())}
         return out
     return health
 
@@ -213,15 +306,21 @@ def main(argv=None):
     ap.add_argument("--guest", default=env("APPLEBRIDGE_SERVICE_GUEST") or None,
                     help="guest name from host/guests.conf (default: this hub's own guest)")
     ap.add_argument("--home", default=env("APPLEBRIDGE_SERVICE_HOME") or None)
+    ap.add_argument("--guest-for", action="append", default=[], metavar="FAMILY=GUEST",
+                    help="run a service family on another guest, e.g. orders=dev2019 (repeatable)")
     a = ap.parse_args(argv)
     token = env("APPLEBRIDGE_SERVICE_TOKEN") or None
     if a.bind not in ("127.0.0.1", "localhost", "::1") and not token:
         sys.exit("refusing to listen on a non-loopback address without APPLEBRIDGE_SERVICE_TOKEN")
-    the_bus = make_bus(a.home, a.guest, env("APPLEBRIDGE_SERVICE_CLARIS_PATH"), env("APPLEBRIDGE_SERVICE_GS_PATH"))
+    guest_for = parse_guest_for(",".join([env("APPLEBRIDGE_SERVICE_GUEST_FOR", "")] + a.guest_for))
+    the_bus = make_bus(a.home, a.guest, env("APPLEBRIDGE_SERVICE_CLARIS_PATH"), env("APPLEBRIDGE_SERVICE_GS_PATH"),
+                       guest_for=guest_for, foxpro_path=env("APPLEBRIDGE_SERVICE_FOXPRO_PATH"))
     n = the_bus.recover()
     url = f"http://{'127.0.0.1' if a.bind in ('0.0.0.0', '::') else a.bind}:{a.port}"
-    httpd = serve(a.port, a.bind, token, the_bus, guest_health(a.guest), url, env("APPLEBRIDGE_SERVICE_SAMPLES"))
-    sys.stderr.write(f"service gateway on {url} (guest {a.guest or 'own'}, {n} job(s) resumed, "
+    httpd = serve(a.port, a.bind, token, the_bus, guest_health(a.guest, guest_for), url,
+                  env("APPLEBRIDGE_SERVICE_SAMPLES"))
+    fam = "".join(f", {k} on {v or 'own'}" for k, v in sorted(guest_for.items()))
+    sys.stderr.write(f"service gateway on {url} (guest {a.guest or 'own'}{fam}, {n} job(s) resumed, "
                      f"token {'on' if token else 'off'})\n")
     try:
         httpd.serve_forever()
