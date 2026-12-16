@@ -1,0 +1,13 @@
+cycle  1: put=ok menu=ok confirm=ok cmd-r=ok update=ok result=ok   10.2 s  got='cycle 1'
+cycle  2: put=ok menu=ok confirm=ok cmd-r=ok update=ok result=ok   10.1 s  got='cycle 2'
+cycle  3: put=ok menu=ok confirm=ok cmd-r=ok update=ok result=ok   10.0 s  got='cycle 3'
+cycle  4: put=ok menu=ok confirm=ok cmd-r=ok update=ok result=ok   10.0 s  got='cycle 4'
+cycle  5: put=ok menu=ok confirm=ok cmd-r=ok update=ok result=ok   10.0 s  got='cycle 5'
+cycle  6: put=ok menu=ok confirm=ok cmd-r=ok update=ok result=ok   10.0 s  got='cycle 6'
+cycle  7: put=ok menu=ok confirm=ok cmd-r=ok update=ok result=ok   10.1 s  got='cycle 7'
+cycle  8: put=ok menu=ok confirm=ok cmd-r=ok update=ok result=ok   10.0 s  got='cycle 8'
+cycle  9: put=ok menu=ok confirm=ok cmd-r=ok update=ok result=ok    9.9 s  got='cycle 9'
+cycle 10: put=ok menu=ok confirm=ok cmd-r=ok update=ok result=ok   10.1 s  got='cycle 10'
+
+10/10 cycles fully succeeded; mean 10.0 s per cycle
+

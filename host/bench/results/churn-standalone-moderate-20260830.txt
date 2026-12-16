@@ -1,0 +1,19 @@
+# 221 enc=2 wire=   6101 elapsed=  188 ms total=  193 ms
+# 231 enc=2 wire=  11412 elapsed=  199 ms total=  212 ms
+# 241 enc=2 wire=   9758 elapsed=  249 ms total=  297 ms
+# 251 enc=2 wire=   3474 elapsed=  142 ms total=  147 ms
+# 261 enc=2 wire=   4767 elapsed=  103 ms total=  109 ms
+# 271 enc=2 wire=   9042 elapsed=  160 ms total=  205 ms
+# 281 enc=2 wire=   6331 elapsed=  109 ms total=  153 ms
+# 291 enc=2 wire=  11819 elapsed=  253 ms total=  300 ms
+# 301 enc=2 wire=   3779 elapsed=  138 ms total=  143 ms
+# 311 enc=2 wire=  12200 elapsed=  193 ms total=  198 ms
+# 321 enc=2 wire=   5051 elapsed=  139 ms total=  144 ms
+
+captures=330 in 60.1 s -> 5.50/s  errors=0  enc counts={'3': 1, '2': 329}
+wire bytes  p50=6735 p90=10668 max=28754  total=2.4 MB
+elapsed ms  p50=149 p90=238 max=348
+link before=ebed04a7:4 after=ebed04a7:4  same link
+
+[exited with code 0]
+frames	645	ticks	4501

@@ -1,0 +1,11 @@
+bad reply: STATUS:-1|STDOUT:0|STDERR:17|Screenshot failed||
+bad reply: STATUS:-1|STDOUT:0|STDERR:17|Screenshot failed||
+bad reply: STATUS:-1|STDOUT:0|STDERR:17|Screenshot failed||
+
+captures=0 in 76.4 s -> 0.00/s  errors=3  enc counts={}
+wire bytes  p50=0 p90=0 max=0  total=0.0 MB
+elapsed ms  p50=0 p90=0 max=0
+link before=c838a14b:2 after=c838a14b:2  same link
+
+[exited with code 0]
+frames 4809 ticks 5401 (guest churn.txt, YIELD 0)

@@ -1,0 +1,16 @@
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+bad reply: STATUS:-1|STDOUT:0|STDERR:211|Mac daemon not connected - the emulator has not di
+
+captures=0 in 65.2 s -> 0.00/s  errors=70  enc counts={}
+wire bytes  p50=0 p90=0 max=0  total=0.0 MB
+elapsed ms  p50=0 p90=0 max=0
+link before=ebed04a7:1 after=ebed04a7:1  same link
+
+[exited with code 0]
