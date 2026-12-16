@@ -3374,3 +3374,32 @@ nothing", trace its AEPutParam* calls before concluding it — the absence may b
 * **A crashed guest stays "connected" until the command in flight times out.** The host held the dead link for
   the rest of `ILink`'s 240 s budget; the rebooted daemon's connection waited in the backlog meanwhile (Pit saw
   "no HELLO"). Measured: crash 10:29:28, new link 10:33:35.
+
+## 2026-12-16 — FoxPro as a service: Do Script is synchronous, and what freezes it
+
+Measured on dev2019 (FoxPro 2.5b) while building the order service (`mac/legacy_poc/service_gateway/`):
+
+* **Do Script answers when the program has finished** — a `DO svc.prg` that queries, writes a result file and
+  returns took 0.27 s, and the file was complete when the reply came. No polling needed.
+* **In the background FoxPro is ~20× slower**: 5.6 s instead of 0.3 s for the same program; `launch_app` on the
+  running FoxPro brings it front in ~3.6 s. Check PROCLIST's front flag first.
+* **`ON ERROR … RETURN TO MASTER` inside a program started by Do Script froze the guest** (bridge silent,
+  BasiliskII 100 % CPU, the operator restarted it). The handler that works records `ERROR()`/`MESSAGE()` and
+  `RETURN`s; the program checks the flag. `LINENO()` and `MESSAGE(1)` in the message find the line.
+* **An error with no handler is a modal "Program Error" dialog**, and FoxPro then refuses every Apple Event
+  (-1712 on the first, -1708 after). It came from a `RENAME` onto an existing file *after* `ON ERROR` had been
+  switched off: keep the handler on to the last line. Return pressed Cancel; FoxPro also opened the source in an
+  editor window, which then locks the file (Cmd-W).
+* **A user function's first four letters must not be a built-in's**: `getp(` is read as `GETPAD()`/`GETPRINTER()`
+  ("Syntax error", "Too few arguments"). The FoxPro README's `aT[]` trap is the same rule.
+* **`FPUTS` ends lines with CR LF**; use `FWRITE(h, line + CHR(13))` for Mac lines.
+* **A FoxPro screen with a READ holds FoxPro**: while the Foundation sample's `Inv.app` is open, Do Script gets
+  -1708. Synthetic `mac_click` reaches its push buttons (Bottom, Quit).
+
+
+## 2026-12-16 — Visual FoxPro 3.0 (G4, Classic): same dictionary, silent Do Script, late wake-ups
+
+- VFP 3.0's `aete` equals FoxPro 2.5b's: `aevt/pdoc`, `aevt/quit`, `misc/dosc` (text in, nothing out). `svc.prg` ran unchanged (only volume paths); 10 of 11 results identical to 2.5b, the free tables stay in 2.x format (header byte `03`/`F5`).
+- **`Do Script` reports nothing**: a `DO` of a missing file answered status 0, no dialog, no effect. Only the result file's end marker proves a run.
+- **Late execution under Classic**: 3 of 11 calls returned after 32 s, 50 s and the full 170 s timeout; the result file carried the timeout's timestamp, so VFP *started* late, not answered late. Isolated reruns: 0.2–4.6 s. Cause open (idle event loop not woken by the high-level event?). A G4 adapter needs a retry/wake-up before it can serve.
+- Address VFP by creator `FOXX`, not by path: a Tiger path is not in the guest's registry.

@@ -11,7 +11,8 @@ Application ──REST──┐                        ┌─ document.convert  
                     │  service_gateway       │
 Agent ─────REST─────┤  (REST, OpenAPI)       ├─ vector.render     → macps2pdf / Ghostscript 8.12 (Apple Event)
                     │  service_bus           │
-                    │  jobs, one queue/guest └─ postscript.render → macps2pdf
+                    │  jobs, one queue/guest ├─ postscript.render → macps2pdf
+                    │                        └─ orders.query / .place → FoxPro 2.5b, svc.prg (Do Script)
                     └──── call_tool (mcp/tools.py) ──▶ host_server ──▶ daemon ──▶ the program
 ```
 
@@ -83,8 +84,60 @@ any non-loopback bind; sent as `Authorization: Bearer`), `_GUEST`, `_HOME` (job 
 3. Write the adapter's `run(job_id, payload, output, host_dir) -> (path, timings)`, raising `JobFailed`.
 4. Test it against the fake guest in `tests/test_service_gateway.py`, then live.
 
+## The order system of 1992 (FoxPro)
+
+`orders.query`, `orders.place` and `orders.reset` make Microsoft's FoxPro 2.5 *Foundation* sample — an order
+system with its own DBF tables (500 customers, 290 parts, 206 invoices with 1,363 lines, 32 salesmen, 6 offices) —
+a service. Resources over the same jobs:
+
+```
+GET  /v1/orders/customers?name=comp&city=Bos&state=MA&limit=50
+GET  /v1/orders/customers/A6294          one customer and the invoices
+GET  /v1/orders/invoices/1054            one invoice and its lines
+GET  /v1/orders/parts?name=classic&low_stock=5
+GET  /v1/orders/sales                    per salesman (GROUP BY) and office
+POST /v1/orders  {"cno": "A6294", "items": [{"pno": "C7280", "qty": 2}], "salesman": "175"?}   -> 201
+POST /v1/orders/reset                    demonstration: the sample's tables as Microsoft shipped them
+```
+
+A resource waits for its job (`Prefer: wait=N`, 30 s by default) and answers with the data; still running after
+that, it answers 202 and the job. svc.prg's reasons become HTTP: NOTFOUND → 404, STOCK/INVALID → 422, BUSY (FoxPro
+refuses Apple Events: a program or a dialog holds it) → 503, a FoxPro error → 502. `Prefer: wait` works on
+`POST /v1/jobs` for every service.
+
+**How it runs.** `foxpro/svc.prg` is uploaded once per version as `svc<hash>.prg` into `MeinMac:Service:foxpro:`
+and compiled; the tables are a copy of `Goodies:Fndation:DBFS` in `MeinMac:Service:foxpro:DBFS:` (the sample
+stays untouched). A job writes `work:j<id>.req` (`key=value` lines, `item=PNO,QTY`), sends Do Script
+`DO "…svc<hash>.prg" WITH "<op>", "j<id>"`, and reads `work:j<id>.out`: sections `@name`, a header of
+`field:type` (C, N with decimals, D, L, M), TAB-separated rows, and as the last line `#OK` or `#ERR <kind> <text>`.
+Without that line the answer is incomplete and the job fails; svc.prg writes `.tmp` and renames it at the end.
+A retried job whose `.out` is already there is read, not run again (an order must not be booked twice).
+
+**Who wrote the rules.** The sample carries screens only. The booking in `order` is ours, written for this
+demonstration in the sample's schema: customer, every part and the whole order's stock are checked before
+anything is written (one failure, no change); then, under `FLOCK()` on all six tables, the next invoice number,
+the invoice and its lines at the part's current price, stock down, the part's, customer's, salesman's and office's
+year-to-date figures up. The salesman is the one given, else that of the customer's latest invoice, else the first
+of the customer's office. In a real deployment these would be the customer's own `.prg`.
+
+**The proof.** The sample's own invoice screen (`Inv.app`, copied next to `DBFS:` because it opens
+`dbfs\invoices.dbf` relative to the default folder) shows a booked order at once:
+`SET DEFAULT TO "MeinMac:Service:foxpro:"`, `DO "MeinMac:Service:foxpro:Inv.app"`, *Bottom*. While the screen is
+open FoxPro answers no Apple Event, and the API answers 503; *Quit* frees it.
+
+Measured on dev2019, 2026-12-16: a query or an order takes 0.3–0.6 s in FoxPro and under 1 s end to end; three
+orders posted at once were booked one after the other (1.0 / 1.8 / 2.8 s), while odroid-c2 converted a document
+beside them. In the background FoxPro needs ~5.6 s for the same work, so the adapter brings it front (~3.6 s, only
+when it is not already). The FoxPro traps that shaped svc.prg are in its header and in `docs/OPERATING_NOTES.md`.
+
+Run the gateway with the order family on the guest that has FoxPro:
+`--guest odroid-c2 --guest-for orders=dev2019` (or `APPLEBRIDGE_SERVICE_GUEST_FOR`), FoxPro's path in
+`APPLEBRIDGE_SERVICE_FOXPRO_PATH` if not `MeinMac:Microsoft FoxPro:Microsoft FoxPro`. Its patched copy
+*FoxPro Beaker* (same creator) must not be running; the adapter refuses rather than guess which one an Apple
+Event reaches.
+
 ## Not (yet) in the bridge
 
 No MCP tool: an agent uses the REST interface like any other client. A tool (one generic `mac_service`, D-033)
 belongs in the bridge only once a service has proven itself beyond this demonstration; the programs' paths are
-those of odroid-c2 (`APPLEBRIDGE_SERVICE_CLARIS_PATH`, `_GS_PATH` for any other guest).
+those of odroid-c2 and dev2019 (`APPLEBRIDGE_SERVICE_CLARIS_PATH`, `_GS_PATH`, `_FOXPRO_PATH` for any other guest).

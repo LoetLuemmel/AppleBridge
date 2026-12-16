@@ -95,8 +95,10 @@ def test_the_openapi_document_names_every_service_and_route():
     doc = B.openapi()
     assert doc["openapi"].startswith("3.")
     names = {s["properties"]["service"]["enum"][0] for s in doc["components"]["schemas"]["Submit"]["oneOf"]}
-    assert names == set(B.SERVICES) == {"document.convert", "vector.render", "postscript.render"}
-    for route in ("/v1/jobs", "/v1/jobs/{id}", "/v1/jobs/{id}/result", "/v1/services", "/v1/health"):
+    assert names == set(B.SERVICES) == {"document.convert", "vector.render", "postscript.render",
+                                        "orders.query", "orders.place", "orders.reset"}
+    for route in ("/v1/jobs", "/v1/jobs/{id}", "/v1/jobs/{id}/result", "/v1/services", "/v1/health",
+                  "/v1/orders", "/v1/orders/customers", "/v1/orders/invoices/{ino}", "/v1/orders/sales"):
         assert route in doc["paths"]
     json.dumps(doc)                                        # serialisable as it stands
 
@@ -330,7 +332,7 @@ def test_the_http_surface_end_to_end_with_a_token():
             assert json.loads(_http("GET", base + "/v1/health", token="s3cret")[2]) == {"gateway": "ok"}
             assert _http("GET", base + "/v1/services", token="wrong")[0] == 401
             st, _ct, body = _http("GET", base + "/v1/services", token="s3cret")
-            assert st == 200 and len(json.loads(body)["services"]) == 3
+            assert st == 200 and len(json.loads(body)["services"]) == len(B.SERVICES) == 6
             assert json.loads(_http("GET", base + "/openapi.json", token="s3cret")[2])["openapi"].startswith("3.")
             st, _ct, body = _http("POST", base + "/v1/jobs", {"service": "vector.render", "input": {"scene": {}}},
                                   token="s3cret")
@@ -410,6 +412,232 @@ def test_the_demo_page_loads_without_a_token_and_the_data_does_not():
             httpd.server_close()
     finally:
         shutil.rmtree(d)
+
+
+# --- orders.*: FoxPro ---------------------------------------------------------------------------------------------
+
+FOX_OUT = ("@invoice\r" "ino:N0\tcno:C\tcompany:C\tidate:D\titotal:N2\r"
+           "1260\tA6294\tAward Ammonia Greenhouses\t20261216\t648.48\r"
+           "@lines\r" "line:N0\tpno:C\tqty:N0\tprice:N2\r" "1\tC7280\t2\t281.37\r" "2\tM6844\t1\t85.74\r" "#OK\r")
+
+
+class FakeFox(FakeGuest):
+    """FoxPro as it answered on dev2019, 2026-12-16: PROCLIST rows, Do Script, the answer file by READFILE."""
+
+    def __init__(self, out=FOX_OUT, front="1", names=("svcX.prg",), others=(), busy=0, have_out=False):
+        super().__init__()
+        self.out, self.front, self.names, self.others, self.busy, self.have_out = out, front, names, others, busy, \
+            have_out
+
+    def call(self, name, args):
+        self.calls.append((name, args))
+        if name == "mac_list_files":
+            if args["path"].endswith("work:"):
+                return {"success": True, "files": [{"name": n} for n in ([self.job + ".out"] if self.have_out
+                                                                         else [])]}
+            return {"success": True, "files": [{"name": n} for n in self.names]}
+        if name == "mac_ae_call":
+            if self.busy:
+                self.busy -= 1
+                return {"success": False, "status": -1708, "error": "target refused the event: -1708"}
+            return {"success": True, "status": 0}
+        if name == "mac_read_file":
+            return {"success": True, "content": self.out.replace("\r", "\n")}
+        return {"success": True, "status": 0}
+
+    job = "j" + "ab" * 4
+
+    def raw(self, cmd):
+        self.raws.append(cmd)
+        if cmd == "PROCLIST":
+            rows = ["Finder\tFNDR\tMACS\t0\t1\t2\t3\t4\t0",
+                    f"Microsoft FoxPro\tAPPL\tFOXX\t0\t1\t2\t3\t4\t{self.front}"]
+            rows += [f"{o}\tAPPL\tFOXX\t0\t1\t2\t3\t4\t0" for o in self.others]
+            return 0, "\n".join(rows), ""
+        return 0, "", ""
+
+
+def test_an_order_is_checked_on_the_host_before_foxpro_sees_it():
+    ok = B.check_orders("orders.place", {"cno": "a6294", "items": [{"pno": "c7280", "qty": 2}], "salesman": "175"})
+    assert ok == {"op": "order", "params": [["cno", "A6294"], ["salesman", "175"]], "items": [["C7280", 2]]}
+    assert B.request_text(ok) == "cno=A6294\nsalesman=175\nitem=C7280,2\n"
+    for bad in ({"cno": "A6294", "items": []}, {"cno": "A6294", "items": [{"pno": "C7280", "qty": 0}]},
+                {"cno": "A6294", "items": [{"pno": "C72;80", "qty": 1}]}, {"cno": "", "items": [{"pno": "X", "qty": 1}]},
+                {"cno": "A6294", "items": [{"pno": "C7280", "qty": 1}] * 21}):
+        try:
+            B.check_orders("orders.place", bad)
+            raise AssertionError(f"accepted {bad}")
+        except B.OrderError:
+            pass
+    q = B.check_orders("orders.query", {"query": "customers", "city": "Bos"})
+    assert q == {"op": "customers", "params": [["city", "Bos"], ["limit", "100"]], "items": []}
+    assert B.check_orders("orders.query", {"query": "invoice", "ino": "1054"})["params"] == [["ino", "1054"]]
+    for bad in ({"query": "drop"}, {"query": "customers", "name": "x\ny"}, {"query": "invoice"}):
+        try:
+            B.check_orders("orders.query", bad)
+            raise AssertionError(f"accepted {bad}")
+        except B.OrderError:
+            pass
+
+
+def test_foxpros_answer_becomes_typed_json_and_an_incomplete_one_is_an_error():
+    sections, err = B.parse_foxpro(FOX_OUT)
+    assert err is None
+    assert sections["invoice"] == [{"ino": 1260, "cno": "A6294", "company": "Award Ammonia Greenhouses",
+                                    "idate": "2026-12-16", "itotal": 648.48}]
+    assert sections["lines"][1] == {"line": 2, "pno": "M6844", "qty": 1, "price": 85.74}
+    assert B.parse_foxpro("#ERR STOCK B8223 on hand 0, ordered 1\r") == (None, ("STOCK", "B8223 on hand 0, ordered 1"))
+    for partial in ("", "@x\rc:C\ra\r", FOX_OUT[:-4]):
+        try:
+            B.parse_foxpro(partial)
+            raise AssertionError("an answer without its last line was accepted")
+        except B.JobFailed:
+            pass
+
+
+def test_the_foxpro_adapter_writes_the_request_runs_svc_and_reads_the_answer():
+    g, d = FakeFox(names=()), _tmp()
+    try:
+        a = B.FoxProAdapter(g.call, g.raw, guest="dev2019")
+        p = B.check_orders("orders.place", {"cno": "A6294", "items": [{"pno": "C7280", "qty": 2}]})
+        path, tm = a.run("ab" * 16, p, {"format": "json"}, d)
+        seq = [(n, x.get("event") or x.get("path", "").rsplit(":", 1)[-1]) for n, x in g.calls]
+        assert seq == [("mac_list_files", ""), ("mac_write_file", a.svc + ".prg"), ("mac_ae_call", "misc/dosc"),
+                       ("mac_list_files", ""), ("mac_write_file", "jabababab.req"),
+                       ("mac_ae_call", "misc/dosc"), ("mac_read_file", "jabababab.out")], seq
+        assert g.calls[2][1]["args"]["direct"] == f'COMPILE "MeinMac:Service:foxpro:{a.svc}.prg"'
+        assert g.calls[4][1]["content"] == "cno=A6294\nitem=C7280,2\n"
+        assert g.calls[5][1]["args"]["direct"] == \
+            f'DO "MeinMac:Service:foxpro:{a.svc}.prg" WITH "order", "jabababab"'
+        assert all(c[1]["guest"] == "dev2019" for c in g.calls)
+        assert "DELETE:MeinMac:Service:foxpro:work:jabababab.out" in g.raws
+        assert json.load(open(path))["invoice"][0]["ino"] == 1260 and set(tm) == {"prepare_s", "foxpro_s", "read_s"}
+        a.run("cd" * 16, p, {"format": "json"}, d)          # installed once: no second upload or COMPILE
+        assert sum(1 for n, x in g.calls if n == "mac_write_file" and x["path"].endswith(".prg")) == 1
+    finally:
+        shutil.rmtree(d)
+
+
+def test_foxpro_in_the_background_is_brought_front_and_a_second_fox_is_refused():
+    g, d = FakeFox(front="0", names=("svcX.fxp",)), _tmp()
+    try:
+        a = B.FoxProAdapter(g.call, g.raw)
+        a.svc = "svcX"
+        a.run("ab" * 16, B.check_orders("orders.query", {"query": "sales"}), {}, d)
+        assert ("launch_app", {"path": "MeinMac:Microsoft FoxPro:Microsoft FoxPro"}) in g.calls
+        g2 = FakeFox(others=("FoxPro Beaker",))
+        try:
+            B.FoxProAdapter(g2.call, g2.raw).run("ab" * 16, {"op": "sales", "params": [], "items": []}, {}, d)
+            raise AssertionError("ran beside the Beaker")
+        except B.JobFailed as e:
+            assert e.kind == "BUSY" and "FoxPro Beaker" in str(e)
+    finally:
+        shutil.rmtree(d)
+
+
+def test_a_foxpro_refusal_is_retried_once_and_its_reason_becomes_the_failure_kind():
+    d = _tmp()
+    try:
+        g = FakeFox(busy=1, names=("svcX.fxp",))
+        a = B.FoxProAdapter(g.call, g.raw)
+        a.svc = "svcX"
+        a.run("ab" * 16, {"op": "sales", "params": [], "items": []}, {}, d)        # one -1708, then fine
+        g = FakeFox(busy=2, names=("svcX.fxp",))
+        a = B.FoxProAdapter(g.call, g.raw)
+        a.svc = "svcX"
+        try:
+            a.run("ab" * 16, {"op": "sales", "params": [], "items": []}, {}, d)
+            raise AssertionError("two refusals passed")
+        except B.JobFailed as e:
+            assert e.kind == "BUSY"
+        g = FakeFox(out="#ERR STOCK B8223 on hand 0, ordered 1\r", names=("svcX.fxp",))
+        a = B.FoxProAdapter(g.call, g.raw)
+        a.svc = "svcX"
+        try:
+            a.run("ab" * 16, {"op": "order", "params": [], "items": []}, {}, d)
+            raise AssertionError("an #ERR answer passed")
+        except B.JobFailed as e:
+            assert e.kind == "STOCK" and "B8223" in str(e)
+        g = FakeFox(names=("svcX.fxp",), have_out=True)                         # retry after a crash
+        a = B.FoxProAdapter(g.call, g.raw)
+        a.svc = "svcX"
+        a.run("ab" * 16, {"op": "order", "params": [], "items": []}, {}, d)
+        assert not any(n == "mac_ae_call" for n, _ in g.calls), "booked twice"
+    finally:
+        shutil.rmtree(d)
+
+
+def test_a_service_family_runs_on_its_own_guest():
+    assert G.parse_guest_for("orders=dev2019, document=odroid-c2;x=") == \
+        {"orders": "dev2019", "document": "odroid-c2", "x": None}
+    d = _tmp()
+    try:
+        b = G.make_bus(d, "odroid-c2", guest_for={"orders": "dev2019"}, bridge_for=lambda g: (None, None))
+        assert b.guest_of("orders.place") == "dev2019" and b.guest_of("vector.render") == "odroid-c2"
+    finally:
+        shutil.rmtree(d)
+
+
+class FoxResultAdapter:
+    def __init__(self, data=None, fail=None, delay=0.0):
+        self.data, self.fail, self.delay = data, fail, delay
+
+    def run(self, jid, payload, out, host_dir):
+        time.sleep(self.delay)
+        if self.fail:
+            raise B.JobFailed(self.fail[1], kind=self.fail[0])
+        os.makedirs(host_dir, exist_ok=True)
+        p = os.path.join(host_dir, jid + ".json")
+        json.dump(self.data or B.parse_foxpro(FOX_OUT)[0], open(p, "w"))
+        return p, {"foxpro_s": 0.3}
+
+
+def _gateway(adapter):
+    d = _tmp()
+    bus = B.Bus(B.JobStore(d), lambda s, g: adapter)
+    httpd = G.serve(0, "127.0.0.1", None, bus, lambda: {}, "http://x")
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return d, httpd, f"http://127.0.0.1:{httpd.server_address[1]}"
+
+
+def _http_h(method, url, body=None, headers=None):
+    req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                 headers=dict({"Content-Type": "application/json"}, **(headers or {})))
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, dict(r.headers), json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers), json.loads(e.read())
+
+
+def test_orders_as_resources_201_404_422_and_prefer_wait():
+    d, httpd, base = _gateway(FoxResultAdapter())
+    try:
+        st, h, body = _http_h("POST", base + "/v1/orders", {"cno": "A6294", "items": [{"pno": "C7280", "qty": 2}]})
+        assert st == 201 and h["Location"] == "/v1/orders/invoices/1260" and body["lines"][0]["pno"] == "C7280"
+        assert body["job"]["state"] == "done"
+        st, _h, body = _http_h("GET", base + "/v1/orders/invoices/1260")
+        assert st == 200 and body["invoice"][0]["itotal"] == 648.48
+        assert _http_h("POST", base + "/v1/orders", {"cno": "A6294", "items": []})[0] == 400
+        st, _h, body = _http_h("POST", base + "/v1/jobs", {"service": "orders.query", "input": {"query": "sales"}},
+                               headers={"Prefer": "wait=5"})
+        assert st == 200 and body["state"] == "done"
+    finally:
+        httpd.shutdown(), httpd.server_close(), shutil.rmtree(d)
+    for kind, code in (("NOTFOUND", 404), ("STOCK", 422), ("BUSY", 503), ("FOX12", 502)):
+        d, httpd, base = _gateway(FoxResultAdapter(fail=(kind, "why")))
+        try:
+            st, _h, body = _http_h("GET", base + "/v1/orders/customers/ZZZZZ")
+            assert st == code and body["kind"] == kind, (kind, st, body)
+        finally:
+            httpd.shutdown(), httpd.server_close(), shutil.rmtree(d)
+    d, httpd, base = _gateway(FoxResultAdapter(delay=1.5))
+    try:
+        st, h, body = _http_h("GET", base + "/v1/orders/sales", headers={"Prefer": "wait=1"})
+        assert st == 202 and h["Location"].startswith("/v1/jobs/") and body["state"] in ("queued", "running")
+    finally:
+        time.sleep(1)
+        httpd.shutdown(), httpd.server_close(), shutil.rmtree(d)
 
 
 if __name__ == "__main__":
