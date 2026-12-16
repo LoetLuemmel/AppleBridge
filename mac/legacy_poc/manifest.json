@@ -708,6 +708,112 @@
     }
    ],
    "why": "VA v20: cmnd answers whether the command left a new undo task (document +$28, class A5-43756); Undo (16) right after a command that changed nothing is refused (-1708, reason in 'errs') unless 'forc' is set, because it would revert the command before it"
+  },
+  {
+   "date": "2026-12-16",
+   "source": "MeinMac:Microsoft FoxPro:Microsoft FoxPro",
+   "copy": "MeinMac:Microsoft FoxPro:FoxPro Beaker",
+   "guest": "dev2019",
+   "program": "Microsoft FoxPro",
+   "original_sha256_resources": "9ba71cdcec3047d1b614a3f3180db8a23d0fca84aa26b3c90adfe4cb2655cc77",
+   "result_sha256_resources": "450f1fbc3def92bd9c0e5d258f968877297b8705f7426a8797e2fb8663e79eb4",
+   "original_sha256_rsrc": "7490b50b52185e31766a8dab4c7a69364ab663a31d0c9c3b0e846d3b77733583",
+   "result_sha256_rsrc": "78d495ebffbab50c19c456f8d3bdbc4c64213a58baf56465efbe23c589e1a880",
+   "edits": [
+    {
+     "type": "DATA",
+     "id": 0,
+     "rsrc_offset": 42346,
+     "old": "acf2cec386f6cac7dfc3d4a6",
+     "new": "ad87e4c3c7cdc3d4f2c3d5d2",
+     "resource": "DATA 0",
+     "bytes": 12
+    },
+    {
+     "type": "DATA",
+     "id": 0,
+     "rsrc_offset": 38592,
+     "old": "00001642",
+     "new": "000084ea",
+     "resource": "DATA 0",
+     "bytes": 4
+    },
+    {
+     "code": 11,
+     "offset": "0x7D2",
+     "old": "2f3c646f7363",
+     "new": "2f3c2a2a2a2a",
+     "resource": "CODE 11",
+     "rsrc_offset": 2042,
+     "bytes": 6
+    },
+    {
+     "code": 11,
+     "offset": "0x77C",
+     "old": "303cf9544e75",
+     "new": "4e714e714e71",
+     "resource": "CODE 11",
+     "rsrc_offset": 1956,
+     "bytes": 6
+    },
+    {
+     "code": 11,
+     "offset": "0x8BE",
+     "old": "303cf954",
+     "new": "4efa0ff4",
+     "resource": "CODE 11",
+     "rsrc_offset": 2278,
+     "bytes": 4
+    },
+    {
+     "code": 11,
+     "append": "0c8077686f616708303cf954600000564fefffc0204d91fc0001cb6a720012180a0100a6741fb28263022202224f2401600810180a0000a612c051cafff6224f554f2f2e00102f3c2d2d2d2d2f3c544558542f092f01303c0a0f2c8fa816301f4fef00403d400018261f740c4efafe46",
+     "resource": "CODE 11",
+     "rsrc_offset": 6364,
+     "offset": "0x18B4",
+     "bytes": 112
+    },
+    {
+     "type": "CODE",
+     "id": 231,
+     "rsrc_offset": 16,
+     "old": "00000005",
+     "new": "00000006",
+     "resource": "CODE 231",
+     "bytes": 4
+    },
+    {
+     "code": 231,
+     "append": "48e710204fefffc04ead16da2600204d91fc0001cb6a720012180a0100a6741fb28263022202224f2401600810180a0000a612c051cafff642112f03486f00044ead0da2504f4fef00404cdf04084e75",
+     "resource": "CODE 231",
+     "rsrc_offset": 1292,
+     "offset": "0x4E4",
+     "bytes": 80
+    },
+    {
+     "type": "aete",
+     "id": 0,
+     "replace": true,
+     "old_sha256": "72409dbe619ffc3c8c7d516127fdbd7a6fefca85f4dfec4e55316af61a1509a9",
+     "new": "00960000000000020e52657175697265642053756974652c4576656e74732074686174206576657279206170706c69636174696f6e2073686f756c6420737570706f727472657164000100010002055072696e740f5072696e7420616e206f626a6563746165767470646f636e756c6c006580006f626a2013546865206f626a65637420746f207072696e7400000000045175697430506572666f726d207461736b73206265666f7265207465726d696e6174696f6e2c207468656e207465726d696e61746561657674717569746e756c6c000080006e756c6c0000900000000000000000001d4d697363656c6c616e656f7573205374616e6461726473205375697465294d697363656c6c616e656f7573207374616e64617264206576656e747320616e6420636c61737365736d69736300010001000209446f205363726970741045786563757465206120736372697074206d697363646f73636e756c6c0000800054455854155468652073637269707420746f20657865637574651006000009446f2057686f616d691f52657475726e2074686520726567697374657265642075736572206e616d656d69736377686f61544558541854686520726567697374657265642075736572206e616d650000006e756c6c000080000000000000000000",
+     "note": "misc suite: event 'Do Whoami' misc/whoa added (reply TEXT)"
+    },
+    {
+     "type": "CODE",
+     "id": 0,
+     "note": "jump table +1 far entry (CODE 231, offset $50C, contiguous with CODE 231's own five entries; its header count 5->6): above-A5 $84E8->$84F0, JT size $84C8->$84D0; new entry A5+$84EA",
+     "appended": "00e7a9f00000050c"
+    },
+    {
+     "fork": "data",
+     "offset": 326439,
+     "old": "4444454c4153544552524f5200",
+     "new": "57484f414d4900000000000000",
+     "note": "function name table 1, entry 57: DDELASTERROR (Windows-only DDE; on the Mac its handler only raises an error) renamed WHOAMI, keeping its zero-argument signature"
+    }
+   ],
+   "why": "FoxPro 2.5b: as the earlier copy of the day (name '!BeakerTest', Apple Event 'Do Whoami' misc/whoa) plus a new FoxPro language function WHOAMI() for the Command window, no arguments: the function name DDELASTERROR (Windows-only DDE, on the Mac only an error) is renamed WHOAMI in the data fork's name table; it compiles to the extended opcode $EA $32, whose dispatch pointer (second-level table at A5-$1DADC, entry $32; DATA 0 $96C0) is moved from the DDE error stub (JT $1642) to a new jump-table entry A5+$84EA, contiguous with CODE 231's own entries (its header count 5->6), pointing at a handler appended to CODE 231 that returns the decoded registered name like VERSION() does (result slot via A5+$16DA, RetCString via A5+$DA2). Supersedes the earlier copies of the day (an ANSITOOEM-slot trial that needed a dummy argument; a first build whose jump-table entry lay outside its segment's range and hung the guest). Wish Pit 2026-12-16",
+   "later": "2026-12-16: the installer (mac/foxpro/installer) rewrites the registered-name field (DATA 0 $A56A, XOR $A6, 64 bytes) of the copy it installs with the name typed into its window. The copy on dev2019 was installed with '!Beaker', so its resources no longer hash to result_sha256_resources; the package on AppleShare (FoxPro:FoxPro Beaker 2.5b:FoxPro Beaker) still does ('!BeakerTest')."
   }
  ],
  "se30_payload": {
