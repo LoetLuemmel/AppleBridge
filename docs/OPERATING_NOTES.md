@@ -3396,3 +3396,10 @@ Measured on dev2019 (FoxPro 2.5b) while building the order service (`mac/legacy_
 * **A FoxPro screen with a READ holds FoxPro**: while the Foundation sample's `Inv.app` is open, Do Script gets
   -1708. Synthetic `mac_click` reaches its push buttons (Bottom, Quit).
 
+
+## 2026-12-16 — Visual FoxPro 3.0 (G4, Classic): same dictionary, silent Do Script, late wake-ups
+
+- VFP 3.0's `aete` equals FoxPro 2.5b's: `aevt/pdoc`, `aevt/quit`, `misc/dosc` (text in, nothing out). `svc.prg` ran unchanged (only volume paths); 10 of 11 results identical to 2.5b, the free tables stay in 2.x format (header byte `03`/`F5`).
+- **`Do Script` reports nothing**: a `DO` of a missing file answered status 0, no dialog, no effect. Only the result file's end marker proves a run.
+- **Late execution under Classic**: 3 of 11 calls returned after 32 s, 50 s and the full 170 s timeout; the result file carried the timeout's timestamp, so VFP *started* late, not answered late. Isolated reruns: 0.2–4.6 s. Cause open (idle event loop not woken by the high-level event?). A G4 adapter needs a retry/wake-up before it can serve.
+- Address VFP by creator `FOXX`, not by path: a Tiger path is not in the guest's registry.
