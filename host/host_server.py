@@ -30,6 +30,7 @@ import hmac
 import datetime
 import json
 import os
+import queue
 import re
 import select
 import socket
@@ -2373,6 +2374,22 @@ def with_notes(frame):
     return f"{frame[:-1]}NOTES:{len(payload)}\r{payload}\r\r"
 
 
+HOST_SIDE_VERBS = ("MACSTATUS", "DOCTOR", "HOSTSHOT")
+HOST_SIDE_PREFIXES = ("HOSTSHOT:", "HOSTKEY:", "HOSTCLICK:", "HOSTHOLDSHOT:")
+
+
+def is_host_side(cmd):
+    """True for a control verb answered on the host without the daemon link.
+
+    These are served at once, beside a command that holds the daemon, because
+    they are the tools for the moment the guest is busy or stuck: the status,
+    the cross-layer doctor, the host's view of the screen, and the host's real
+    mouse and keyboard. HOSTMENU is NOT among them: it asks the guest which
+    program owns the menu bar (PROCLIST) before it moves, so it needs the link."""
+    cmd = (cmd or "").strip()
+    return cmd in HOST_SIDE_VERBS or cmd.startswith(HOST_SIDE_PREFIXES)
+
+
 def run_control_server(server):
     """Non-TTY production path: serve control commands, auto-re-accept the Mac."""
     bind_addr, bind_src = host_config.resolve_control_bind()
@@ -2389,650 +2406,717 @@ def run_control_server(server):
     last_io = time.monotonic()   # last time we exchanged anything with the daemon
     missed = 0                   # consecutive unanswered heartbeats
     waiting_logged = False       # "waiting for daemon" logged once per outage
+
+    # One command at a time reaches the daemon — its link is a single stream —
+    # but the CONTROL PORT must not be one-at-a-time as well. It was until
+    # 2026-12-16: a `Files -r` over an AppleShare volume held the only thread
+    # for its whole 240 s budget, and mac_status, bridge_doctor and
+    # mac_host_screenshot — the three tools meant for exactly that moment —
+    # timed out as if the host server were dead. Now the accept loop only reads
+    # requests: host-side verbs are answered at once, everything that needs the
+    # daemon is queued for one worker, and `daemon_lock` is held by whoever
+    # talks to the daemon socket (the worker, a heartbeat, a STAT, a re-accept).
+    daemon_lock = threading.Lock()
+    work = queue.Queue()
+    busy = {"cmd": None, "since": None}
+
+    def _serve(ctrl_conn, cmd):
+        nonlocal last_io, missed
+        try:
+            # Optional control-port auth (loopback boundary). Strip any leading
+            # AUTH: line, then gate: with a token configured, an absent/wrong one
+            # is rejected before the command ever reaches the daemon.
+            cmd, ctrl_token = split_ctrl_auth(cmd)
+            cmd, ctrl_deadline = split_ctrl_deadline(cmd)
+            # Refuse BEFORE dispatch, never after: the whole point is that a
+            # caller who has stopped listening must not have its LAUNCH, KEY,
+            # CLICK or SWAPSELF change the guest anyway. A verb that only
+            # reads is refused too — a client that is gone cannot use the
+            # answer either, and one rule is easier to trust than two.
+            if ctrl_deadline is not None and time.time() > ctrl_deadline:
+                late = time.time() - ctrl_deadline
+                log(f"expired: {redact_secrets(cmd)[:50]!r} — caller's deadline "
+                    f"passed {late:.1f}s ago, NOT executed")
+                msg = (f"the caller's deadline passed {late:.1f}s before this "
+                       "reached the front of the queue, so it was NOT executed. "
+                       "Commands for the guest run one at a time; a long "
+                       "one (a link, a screenshot) makes the next wait.")
+                ctrl_conn.sendall(
+                    f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r".encode(
+                        "utf-8"))
+                return            # finally: closes the conn
+            if not ctrl_authorized(ctrl_token):
+                log("control auth: rejected (missing/invalid token)")
+                msg = "control auth required"
+                ctrl_conn.sendall(
+                    f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r".encode(
+                        "utf-8"))
+                return            # finally: closes the conn
+            if cmd and REMOTE_GUEST and cmd.startswith("HOST"):
+                msg = (f"{cmd.split(':', 1)[0]} acts on this Mac's own screen and mouse, but this server instance "
+                       f"serves a guest on another machine (APPLEBRIDGE_REMOTE_GUEST=1) - refused, it would drive the wrong guest.")
+                log(f"refused {cmd[:40]!r}: remote-guest instance")
+                ctrl_conn.sendall(f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r".encode("utf-8"))
+                return
+            if cmd:
+                # Fail fast and LOUD when the daemon isn't linked. Every verb
+                # below needs it, and a bare "No response" tells the user
+                # nothing about which layer broke. MACSTATUS is exempt — it is
+                # answered host-side precisely so it can report that.
+                # HOSTSHOT joins the exemption for a stronger reason than
+                # MACSTATUS: it photographs the HOST's screen and never
+                # touches the daemon, and the moment it is most needed is
+                # exactly the moment the daemon cannot answer — a menu or a
+                # modal tracking loop owning the guest.
+                if not server.connected and cmd not in ("MACSTATUS", "DOCTOR",
+                                                        "HOSTSHOT") \
+                        and not cmd.startswith("HOSTSHOT:") \
+                        and not cmd.startswith("HOSTKEY:"):
+                    # Name the layer that is ACTUALLY broken. The old fixed
+                    # paragraph always blamed the Ethernet adapter, which
+                    # misleads whenever the cause is a disabled launchd job,
+                    # a slirp backend, a duplicated .154 alias — or simply a
+                    # guest that has not finished booting.
+                    reason = None
+                    if bridge_doctor is not None:
+                        try:
+                            reason = bridge_doctor.short_reason(
+                                bridge_doctor.collect())
+                        except Exception as e:
+                            log(f"doctor probe failed: {e}")
+                    msg = ("Mac daemon not connected - the emulator has not "
+                           "dialled in. ")
+                    msg += (reason if reason else
+                            "Check BasiliskII is running AND that its "
+                            "etherhelpertool child is alive "
+                            "(pgrep -fl etherhelpertool).")
+                    msg += " Run bridge_doctor for the full cross-layer report."
+                    log(f"rejected {cmd[:40]!r}: no daemon connected")
+                    ctrl_conn.sendall(
+                        f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r".encode(
+                            "utf-8"))
+                    return            # finally: closes the conn
+                if cmd.startswith("HOSTKEY:"):
+                    # Post a keystroke to the HOST (not the guest), so a
+                    # remote session can reach macOS itself.
+                    #
+                    # The one use that justifies it: a screenshot taken by
+                    # the SYSTEM rather than by us. Measured 2026-08-05 —
+                    # our own screencapture returns wallpaper from here
+                    # (a background process has no window server
+                    # connection, and no TCC grant changes that), while the
+                    # system hotkey Cmd-Shift-3 is served by macOS's own
+                    # screenshot component, which has the rights we lack.
+                    # So we do not photograph; we ask the system to.
+                    #
+                    # HOSTKEY:<text>[:<modifiers>] — e.g. HOSTKEY:3:cmd,shift.
+                    # This goes to whatever is frontmost ON THE MAC, so it
+                    # is deliberately a separate verb from KEY: (the guest)
+                    # and reads as host-global at the call site.
+                    if guest_input is None:
+                        m = "guest_input is not importable on this host"
+                        out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
+                    else:
+                        try:
+                            parts = cmd[len("HOSTKEY:"):].split(":")
+                            text = parts[0]
+                            mods = parts[1] if len(parts) > 1 and parts[1] else None
+                            if not text:
+                                raise ValueError("no key given")
+                            argv = []
+                            if mods:
+                                argv += guest_input.modifier_args(mods)[0]
+                            argv += [f"t:{text}"]
+                            if mods:
+                                argv += guest_input.modifier_args(mods)[1]
+                            guest_input._run(["cliclick"] + argv,
+                                             timeout=guest_input.STEP_TIMEOUT)
+                            body = f"hostkey {text}" + (f" +{mods}" if mods else "")
+                            out = (f"STATUS:0\rSTDOUT:{len(body)}\r{body}"
+                                   f"\rSTDERR:0\r\r")
+                            log(f"hostkey {text!r} mods={mods}")
+                        except Exception as e:
+                            m = f"hostkey failed: {e}"
+                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
+                elif cmd == "HOSTSHOT" or cmd.startswith("HOSTSHOT:"):
+                    # The HOST's screen, captured in THIS process — which is
+                    # the whole point of putting it here rather than leaving
+                    # it to the caller.
+                    #
+                    # Measured 2026-08-04: `screencapture` run from an ssh
+                    # session returns exit 0 and a full-size image with NO
+                    # WINDOWS in it — wallpaper and menu bar only. Windows
+                    # belong to the WindowServer session an ssh process is
+                    # not attached to, and granting TCC does not change that,
+                    # because it is not a permission question. So the remote
+                    # session driving this Mac could OPEN a menu with
+                    # cliclick and had no way to READ it.
+                    #
+                    # This server is a LaunchAgent in `gui/501`, type login —
+                    # the Aqua session. Moving the capture here moves it into
+                    # a session that can see windows, and costs the caller
+                    # nothing but a verb. `mac_host_screenshot` cannot do
+                    # this job: MCP is stdio, one server per session, running
+                    # wherever its session runs — there is no way for another
+                    # machine's session to reach this one's.
+                    region = None
+                    if ":" in cmd:
+                        try:
+                            rx, ry, rw, rh = (int(v) for v in cmd.split(":")[1:5])
+                            region = (rx, ry, rw, rh)
+                        except (ValueError, IndexError):
+                            region = None
+                    out = hostshot_reply(region)
+                elif cmd.lower() == "screenshot" or cmd.lower().startswith("screenshot:"):
+                    # Optional crop: "screenshot:x:y:w:h" decodes only that region.
+                    region = None
+                    if ":" in cmd:
+                        try:
+                            rx, ry, rw, rh = (int(v) for v in cmd.split(":")[1:5])
+                            region = (rx, ry, rw, rh)
+                        except (ValueError, IndexError):
+                            region = None
+                    t_shot = time.time()
+                    shot = server.request_screenshot(region=region)
+                    try:
+                        png = screenshot_png(shot, region=region)
+                    except Exception as e:
+                        png = None
+                        log(f"screenshot decode failed: {e}")
+                    if png:
+                        b64 = base64.b64encode(png).decode("ascii")
+                        # Framed STATUS/STDOUT so the MCP text parser extracts
+                        # the base64 PNG into stdout (base64 is ASCII-safe).
+                        # A trailing SHOTINFO field (same shape as NOTES, read
+                        # by name, skipped by older readers) carries the wire
+                        # cost so a caller sees which leg it paid: enc 0 raw,
+                        # 1 PackBits rows, 2 row delta.
+                        ms = int((time.time() - t_shot) * 1000)
+                        note = (f"enc={shot.get('enc', 0)} gen={shot.get('gen', 0)} "
+                                f"wire_bytes={shot.get('wire_bytes', 0)} elapsed_ms={ms}")
+                        out = f"STATUS:0\rSTDOUT:{len(b64)}\r{b64}\rSTDERR:0\rSHOTINFO:{len(note)}\r{note}\r\r"
+                        log(f"screenshot -> {len(png)}B PNG ({len(b64)}B base64) {note}")
+                    else:
+                        why = too_large_advice(getattr(server, "shot_error", None)) or "Screenshot failed"
+                        out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(why.encode('utf-8'))}\r{why}\r\r"
+                elif cmd == "MACSTATUS":
+                    # Liveness, answered HOST-side so it never hangs when the
+                    # daemon is down. Reports the host's connection/heartbeat
+                    # view, then merges the daemon's STAT counters if reachable.
+                    now = time.monotonic()
+                    fields = [
+                        f"host_connected={1 if server.connected else 0}",
+                        f"idle_seconds={now - last_io:.1f}",
+                        f"missed_heartbeats={missed}",
+                        # Host-side on purpose: it identifies the LINK, so it
+                        # must still be reported when the daemon is silent —
+                        # which is exactly when a caller needs to know its
+                        # long-running work has been orphaned.
+                        f"link_epoch={server.link_epoch}",
+                        f"link_generation={server.link_generation}",
+                        # The verbs THIS host server routes that an older one would hand to ToolServer.
+                        # A daemon can be newer than the host server serving it (an update restarts the
+                        # guest, not its agent): the Duo on 0.8d75 behind an old agent answered SETCLOCK
+                        # with an empty STATUS:0 (2026-12-10), and an old CLIPSET route would decode
+                        # CLIPSET:PICT:<b64> as text. Clients check this list as well as the daemon build.
+                        f"hostfeat={','.join(HOST_FEATURES)}",
+                    ]
+                    daemon_ok = 0
+                    draw = None
+                    # A command in flight owns the daemon socket. Asking STAT
+                    # now would interleave two requests on one stream, so say
+                    # what the daemon is busy with instead of waiting for it —
+                    # waiting is what made mac_status time out for four minutes
+                    # behind a `Files -r` over AppleShare (2026-12-16).
+                    if server.connected and daemon_lock.acquire(blocking=False):
+                        try:
+                            draw = server.send_raw("STAT", timeout=4.0)
+                        finally:
+                            daemon_lock.release()
+                    elif server.connected and busy["cmd"] is not None:
+                        fields.append("daemon_busy=1")
+                        fields.append(f"busy_seconds={now - busy['since']:.1f}")
+                        fields.append("busy_cmd=" + redact_secrets(busy["cmd"])[:60]
+                                      .replace(";", ",").replace("\r", " "))
+                    if draw:
+                        # The daemon frames with CR (classic-Mac C maps
+                        # source '\r' -> 0x0A), so read the STDOUT length
+                        # digits and skip ONE separator rather than assume
+                        # which newline byte it is.
+                        k = draw.find("STDOUT:")
+                        if k >= 0:
+                            d = k + 7
+                            while d < len(draw) and draw[d].isdigit():
+                                d += 1
+                            try:
+                                n = int(draw[k + 7:d])
+                                body = draw[d + 1:d + 1 + n]
+                                if body:
+                                    fields.append(body)
+                                    daemon_ok = 1
+                            except ValueError:
+                                pass
+                    fields.append(f"daemon_responding={daemon_ok}")
+                    payload = ";".join(fields)
+                    out = f"STATUS:0\rSTDOUT:{len(payload)}\r{payload}\rSTDERR:0\r\r"
+                    log(f"mac_status -> {payload}")
+                elif cmd == "DOCTOR":
+                    # Cross-layer diagnosis, answered HOST-side (like
+                    # MACSTATUS) so it works with the daemon down — which is
+                    # exactly when it is needed. JSON payload; the MCP tool
+                    # renders it. Note the MCP layer ALSO runs the same
+                    # module locally, so a dead host server still gets a
+                    # report; this verb serves the plain `nc` path.
+                    if bridge_doctor is None:
+                        m = "bridge_doctor module not deployed"
+                        out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
+                    else:
+                        try:
+                            payload = json.dumps(bridge_doctor.collect())
+                            out = (f"STATUS:0\rSTDOUT:{len(payload)}\r{payload}"
+                                   f"\rSTDERR:0\r\r")
+                            log("doctor -> "
+                                f"{json.loads(payload)['verdict']}")
+                        except Exception as e:
+                            m = f"doctor failed: {e}"
+                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
+                elif cmd.startswith("HOSTCLICK:"):
+                    # Click the guest's REAL mouse at guest coords — the only
+                    # way to reach modal dialogs / menus (their tracking loops
+                    # poll the hardware pointer). Handled HOST-side; needs
+                    # cliclick on PATH + Accessibility permission for this
+                    # process. Args: HOSTCLICK:guestX:guestY[:count].
+                    if guest_input is None:
+                        m = "guest_input module not deployed"
+                        out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
+                    else:
+                        try:
+                            p = cmd[len("HOSTCLICK:"):].split(":")
+                            gx, gy = int(p[0]), int(p[1])
+                            count = int(p[2]) if len(p) > 2 and p[2] else 1
+                            with guest_input.Session() as s:
+                                pt = s.point(gx, gy)
+                                s.cliclick(guest_input.build_click(pt, count, None))
+                            payload = json.dumps({"ok": True, "guest": [gx, gy],
+                                                  "host": list(pt), "count": count})
+                            out = (f"STATUS:0\rSTDOUT:{len(payload)}\r{payload}"
+                                   f"\rSTDERR:0\r\r")
+                            log(f"hostclick guest=({gx},{gy}) -> host={list(pt)}")
+                        except Exception as e:
+                            m = f"hostclick failed: {e}"
+                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
+                elif cmd.startswith("HOSTMENU:"):
+                    # Pull down a menu with the REAL mouse in ONE gesture
+                    # (title press -> drag to item -> release; split gestures
+                    # leave the menu open and starve the daemon). Guest coords:
+                    # HOSTMENU:titleX:titleY:itemX:itemY.
+                    if guest_input is None:
+                        m = "guest_input module not deployed"
+                        out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
+                    else:
+                        try:
+                            p = cmd[len("HOSTMENU:"):].split(":")
+                            tx, ty, ix, iy = int(p[0]), int(p[1]), int(p[2]), int(p[3])
+                            # Optional 5th field: the GUEST application that
+                            # must own the menu bar. Optional because every
+                            # existing caller predates it; named because a
+                            # menu gesture is the one place where hitting the
+                            # right window and the wrong program looks like
+                            # success (see guest_front_app).
+                            expect = p[4].strip() if len(p) > 4 and p[4].strip() else None
+                            front = guest_front_app(server)
+                            if expect and (front or "") != expect:
+                                raise RuntimeError(
+                                    f"{expect!r} does not own the guest menu bar "
+                                    f"({front!r} does) — refusing, because the "
+                                    "gesture would drive the wrong program's menu")
+                            with guest_input.Session() as s:
+                                tp = s.point(tx, ty)
+                                ip = s.point(ix, iy)
+                                s.cliclick(guest_input.build_menu_gesture(tp, ip))
+                            # Report who WAS front even when nobody asked:
+                            # a caller that did not think to check can still
+                            # notice afterwards, and the cost is one field.
+                            payload = json.dumps({"ok": True, "title": [tx, ty],
+                                                  "item": [ix, iy],
+                                                  "guest_front": front})
+                            out = (f"STATUS:0\rSTDOUT:{len(payload)}\r{payload}"
+                                   f"\rSTDERR:0\r\r")
+                            log(f"hostmenu title=({tx},{ty}) item=({ix},{iy})")
+                        except Exception as e:
+                            m = f"hostmenu failed: {e}"
+                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
+                elif cmd.startswith("HOSTHOLDSHOT:"):
+                    # Press-and-HOLD the guest's REAL mouse on a menu title,
+                    # capture the open menu HOST-side, then ALWAYS release. For
+                    # menus whose items you cannot know in advance (the
+                    # Application menu's running-process list): HOSTMENU wants the
+                    # item up front, HOSTCLICK does not hold. The capture is
+                    # host-side because the daemon is starved while a menu
+                    # tracking loop owns the guest. HOSTHOLDSHOT:titleX:titleY[:dwellMs].
+                    if guest_input is None:
+                        m = "guest_input module not deployed"
+                        out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
+                    else:
+                        import tempfile
+                        tmp = None
+                        try:
+                            p = cmd[len("HOSTHOLDSHOT:"):].split(":")
+                            tx, ty = int(p[0]), int(p[1])
+                            dwell = int(p[2]) if len(p) > 2 and p[2] else 250
+                            fd, tmp = tempfile.mkstemp(suffix=".png")
+                            os.close(fd)
+                            with guest_input.Session() as s:
+                                tp = s.point(tx, ty)
+                                guest_input.hold_and_capture(s, tp, tmp, None, dwell)
+                            with open(tmp, "rb") as fh:
+                                b64 = base64.b64encode(fh.read()).decode("ascii")
+                            payload = json.dumps({"ok": True, "title": [tx, ty],
+                                                  "host": list(tp), "dwell_ms": dwell,
+                                                  "png_b64": b64})
+                            out = (f"STATUS:0\rSTDOUT:{len(payload)}\r{payload}"
+                                   f"\rSTDERR:0\r\r")
+                            log(f"hostholdshot title=({tx},{ty}) dwell={dwell} "
+                                f"b64={len(b64)}")
+                        except Exception as e:
+                            m = f"hostholdshot failed: {e}"
+                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
+                        finally:
+                            if tmp and os.path.exists(tmp):
+                                try:
+                                    os.remove(tmp)
+                                except OSError:
+                                    pass
+                elif cmd == "CLIPGET":
+                    resp = server.clipboard_get()
+                    out = resp if resp is not None else "No response"
+                elif cmd.startswith("CLIPGET:"):
+                    # CLIPGET:<type> (0.8d74): the scrap's bytes, base64 - binary does not survive the
+                    # control port's text decoding, the same reason READFILE answers in base64.
+                    st = cmd[len("CLIPGET:"):][:4].ljust(4)
+                    resp = server.clipboard_get(st)
+                    status, raw = frame_stdout_bytes(resp)
+                    if status is None:
+                        out = resp if resp is not None else "No response"
+                    else:
+                        b64 = base64.b64encode(raw).decode("ascii")
+                        out = f"STATUS:{status}\rSTDOUT:{len(b64)}\r{b64}\rSTDERR:0\r\r"
+                        log(f"CLIPGET {st} -> {len(raw)}B")
+                elif cmd.startswith("CLIPSET:") and len(cmd) > 13 and cmd[12] == ":":
+                    # CLIPSET:<type>:<b64> (0.8d74). A base64 alphabet has no colon, so position 12 tells the
+                    # typed form from CLIPSET:<b64>.
+                    try:
+                        st, b64 = cmd[8:12], cmd[13:]
+                        data = base64.b64decode(b64) if b64 else b""
+                        resp = server.clipboard_set(data, st)
+                        out = resp if resp is not None else "No response"
+                    except Exception as e:
+                        msg = str(e)
+                        out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r"
+                elif cmd.startswith("CLIPSET:"):
+                    # CLIPSET:<textB64> (base64 keeps it colon/newline-safe here)
+                    try:
+                        b64 = cmd.split(":", 1)[1]
+                        data = base64.b64decode(b64) if b64 else b""
+                        resp = server.clipboard_set(data)
+                        out = resp if resp is not None else "No response"
+                    except Exception as e:
+                        msg = str(e)
+                        out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r"
+                elif cmd.startswith("AESEND:") or cmd.startswith("AEDESC:"):
+                    # AESEND:<targetHex8>:<classHex8>:<idHex8>:<directObjB64>[:<waitTicks>]
+                    # AEDESC: the same, the base64 field a descriptor tree (0.8d69)
+                    # (direct object base64 so it stays colon/newline-safe on
+                    # the text control hop; the daemon hop length-frames it.)
+                    # waitTicks is optional and caps how long the DAEMON may
+                    # block — 0 means kAENoReply. Omitted keeps the daemon's
+                    # interactive default; an out-of-range value is clamped
+                    # here rather than trusted, because it decides how long
+                    # the guest can be starved.
+                    try:
+                        f = cmd.split(":")
+                        target_hex, class_hex, id_hex = f[1], f[2], f[3]
+                        do_bytes = (base64.b64decode(f[4])
+                                    if len(f) > 4 and f[4] else b"")
+                        wait_ticks = None
+                        if len(f) > 5 and f[5] != "":
+                            wait_ticks = max(0, min(AE_SEND_MAX_TIMEOUT_TICKS,
+                                                    int(f[5])))
+                        resp = server.send_apple_event(target_hex, class_hex,
+                                                       id_hex, do_bytes,
+                                                       wait_ticks=wait_ticks,
+                                                       verb=f[0])
+                        out = resp if resp is not None else "No response"
+                    except Exception as e:
+                        log(f"{cmd[:6]} parse/send error: {e}")
+                        msg = str(e)
+                        out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r"
+                elif cmd.startswith("WRITEFILE:"):
+                    # WRITEFILE:<pathB64>:<typeHex8>:<creatorHex8>:<dataB64>:<rsrcB64>
+                    # (every variable field base64/hex -> colon-free, so split is safe)
+                    try:
+                        f = cmd.split(":")
+                        mac_path = base64.b64decode(f[1]).decode("mac_roman",
+                                                                 errors="replace")
+                        type_b = bytes.fromhex(f[2])
+                        creator_b = bytes.fromhex(f[3])
+                        data = base64.b64decode(f[4]) if f[4] else b""
+                        rsrc = base64.b64decode(f[5]) if len(f) > 5 and f[5] else b""
+                        resp = server.put_file(mac_path, type_b, creator_b, data, rsrc)
+                        out = resp if resp is not None else "No response"
+                    except Exception as e:
+                        log(f"WRITEFILE parse/send error: {e}")
+                        msg = str(e)
+                        out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r"
+                elif cmd.startswith("LISTDIR:"):
+                    # LISTDIR:<path> -> native directory listing (no ToolServer)
+                    mac_path = cmd[len("LISTDIR:"):]
+                    resp = server.list_dir(mac_path)
+                    out = resp if resp is not None else "No response"
+                elif cmd == "NBPLOOK" or cmd.startswith("NBPLOOK:"):
+                    # NBPLOOK[:type[:zone[:object]]] -> AppleTalk entities
+                    # the guest can see (the Chooser's list, headless).
+                    args = cmd[len("NBPLOOK:"):] if ":" in cmd else ""
+                    resp = server.nbp_lookup(args)
+                    out = resp if resp is not None else "No response"
+                elif cmd.startswith("TREE:") or cmd.startswith("TREE/"):
+                    # TREE[/F][/D]:<path> -> folder tree walked in the daemon
+                    # (0.8d53). The daemon answers within ~45 s: a plain TREE
+                    # stops there, a TREE/D finishes its file in the background.
+                    log(f"verb: {cmd[:60]!r}")
+                    resp = server.send_raw(cmd, timeout=TREE_TIMEOUT)
+                    out = resp if resp is not None else "No response"
+                elif cmd == "DISKINFO" or cmd.startswith("DISKINFO:"):
+                    # DISKINFO[:<volume>] -> name/vRefNum/total/free per line
+                    resp = server.send_raw(cmd)
+                    out = resp if resp is not None else "No response"
+                elif cmd == "MONITOR" or cmd.startswith("MONITOR:"):
+                    # MONITOR:0|1 -> hide/show the daemon's Verbose window
+                    resp = server.send_raw(cmd)
+                    out = resp if resp is not None else "No response"
+                elif cmd.startswith("MEMREAD:"):
+                    # MEMREAD:<addr hex>:<len hex> -> header line + hex bytes (legacy PoC P1, daemon 0.8d78)
+                    resp = server.send_raw(cmd)
+                    out = resp if resp is not None else "No response"
+                elif cmd.startswith("TRACE:"):
+                    # TRACE:READ:<from>:<max> / TRACE:FILTER:<A5> -> the ABCore trace ring (legacy PoC P3, 0.8d80)
+                    resp = server.send_raw(cmd)
+                    out = resp if resp is not None else "No response"
+                elif cmd == "CRASH" or cmd.startswith("CRASH:"):
+                    # CRASH / CRASH:READ[:CLEAR|:<seq>] -> the ABCore crash slots (legacy PoC P4, 0.8d81)
+                    resp = server.send_raw(cmd)
+                    out = resp if resp is not None else "No response"
+                elif cmd == "CORE" or cmd.startswith("CORE:"):
+                    # CORE / CORE:ARM:<hex> / CORE:DISARM -> the ABCore control block (legacy PoC P2, daemon 0.8d79)
+                    resp = server.send_raw(cmd)
+                    out = resp if resp is not None else "No response"
+                elif cmd.startswith("SETCLOCK:"):
+                    # SETCLOCK:<secs since 1904, local> sets the Mac clock; SETCLOCK: alone reads it (0.8d75)
+                    log(f"verb: {cmd[:40]!r}")
+                    resp = server.send_raw(cmd)
+                    out = resp if resp is not None else "No response"
+                elif cmd.startswith("NOTIFY:"):
+                    # NOTIFY:<text> -> a Notification Manager notice on the Mac (0.8d61)
+                    log(f"verb: {cmd[:60]!r}")
+                    resp = server.send_raw(cmd)
+                    out = resp if resp is not None else "No response"
+                elif cmd.startswith("AFPMOUNT:"):
+                    # AFPMOUNT:<zone>:<server>:<volume>:<user>:<password>[:<uam>]
+                    # The password must not reach the log: name only the
+                    # server and volume (fields 2 and 3).
+                    resp = server.afp_verb(cmd, afp_log_label(cmd))
+                    out = resp if resp is not None else "No response"
+                elif cmd.startswith("AFPUNMOUNT:"):
+                    resp = server.afp_verb(cmd, afp_log_label(cmd))
+                    out = resp if resp is not None else "No response"
+                elif cmd.startswith("READFILE:") or cmd.startswith("READFILE/R:"):
+                    # READFILE/R:<offset>:<length>:<path> (0.8d71): one range of
+                    # the resource fork, packaged exactly like READFILE so a
+                    # client reads both the same way.
+                    ranged = cmd.startswith("READFILE/R:")
+                    verb = "READFILE/R:" if ranged else "READFILE:"
+                    mac_path = cmd[len(verb):]
+                    got = server.get_file(mac_path, verb=verb)
+                    if got:
+                        type_b, creator_b, data, rsrc = got
+                        leaf = mac_path.rsplit(":", 1)[-1] or "File"
+                        if ranged:
+                            leaf = "range"
+                        blob = macbinary.encode(data, rsrc, name=leaf,
+                                                type_=type_b, creator=creator_b)
+                        b64 = base64.b64encode(blob).decode("ascii")
+                        out = f"STATUS:0\rSTDOUT:{len(b64)}\r{b64}\rSTDERR:0\r\r"
+                        log(f"READFILE -> {len(blob)}B MacBinary ({len(b64)}B base64)")
+                    else:
+                        out = "STATUS:-1\rSTDOUT:0\rSTDERR:14\rREADFILE failed\r\r"
+                elif cmd == "LOG" or cmd.startswith("LOG:"):
+                    # Verbose console ring as text (read by declared length —
+                    # the body has CR separators). "LOG:<n>" = last n bytes.
+                    mx = 0
+                    if cmd.startswith("LOG:"):
+                        try:
+                            mx = int(cmd.split(":", 1)[1])
+                        except ValueError:
+                            mx = 0
+                    body = server.request_log(mx)
+                    if body is None:
+                        msg = "LOG failed (daemon down or timed out)"
+                        out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r"
+                    else:
+                        out = f"STATUS:0\rSTDOUT:{len(body)}\r{body}\rSTDERR:0\r\r"
+                        log(f"LOG -> {len(body)}B")
+                elif (cmd == "MACUITREE" or cmd == "DLGTEST" or cmd == "DLGOFF"
+                      or cmd == "DLGINSTALL" or cmd == "DLGTREE" or cmd == "DLGUNINSTALL"
+                      or cmd == "DLGSELFMODAL" or cmd == "DLGARM" or cmd == "DLGDISARM"
+                      or cmd.startswith("DLGWALK") or cmd == "DLGWDISARM"
+                      or cmd.startswith("MENUARM") or cmd == "MENUTREE" or cmd == "MENUWDISARM"
+                      or cmd == "PING" or cmd == "QUITDAEMON" or cmd == "REBOOT"
+                      or cmd == "SWAPSELF" or cmd == "SHUTDOWN"
+                      or cmd == "JGATE" or cmd == "JMENU" or cmd == "JABOUT"
+                      or cmd == "JSF" or cmd == "JSAFE" or cmd == "JPROBE"
+                      or cmd.startswith("JMENU:") or cmd.startswith("JABOUT:")
+                      or cmd.startswith("JSF:") or cmd.startswith("MENU:")
+                      or cmd == "MSINSTALL" or cmd == "MSREAD" or cmd == "MSUNINSTALL"
+                      or cmd.startswith("MSDRIVE:")
+                      # 0.8d67: the virtual mouse (gesture player on the REAL pointer)
+                      or cmd.startswith("PTRPLAY:") or cmd == "PTRSTAT" or cmd == "PTRSTOP"
+                      # 2026-12-11: the dead-man switch for a hung application
+                      or cmd == "HANGKILL" or cmd.startswith("HANGKILL:")
+                      or cmd == "CPINSTALL" or cmd == "CPARM" or cmd == "CPDISARM"
+                      or cmd == "CPREAD" or cmd == "CPUNINSTALL"
+                      or cmd == "CPJINSTALL" or cmd == "CPJUNINSTALL"
+                      or cmd == "PROCLIST" or cmd == "PROCLIST/Q" or cmd == "KEYSTAT"
+                      or cmd.startswith("LAUNCH:") or cmd.startswith("QUIT:")
+                      or cmd.startswith("KEY:") or cmd.startswith("TYPE:")
+                      or cmd.startswith("CLICK:")
+                      # 0.8d49: file operations without ToolServer. Unrouted,
+                      # they would reach ToolServer as an MPW command — and on
+                      # a guest that has none, vanish with STATUS:0.
+                      or cmd.startswith("DELETE:") or cmd.startswith("MKDIR:")):
+                    log(f"verb: {cmd[:60]!r}")
+                    resp = server.send_raw(cmd)   # raw, not COMMAND-wrapped
+                    out = resp if resp is not None else "No response"
+                else:
+                    # Anything unrouted is logged verbatim — which is fine
+                    # for MPW commands, but a MISTYPED AFP verb ("AFPMNT:")
+                    # lands here too, and its 5th field is a password. Mask
+                    # any AFP-shaped request before it reaches the log file.
+                    log(f"cmd: {redact_secrets(cmd)[:60]!r}")
+                    resp = server.send_command(cmd)
+                    out = resp if resp is not None else "No response"
+                    # A command that LOOKS like a control verb and is not
+                    # routed gets an answer about ToolServer — which sends
+                    # the caller to entirely the wrong layer. Measured
+                    # 2026-08-04, three times in one day: `STATUS` and `STAT`
+                    # (237 daemon errors from one polling loop) and
+                    # `MENUTREE` (an hour spent believing a fresh daemon
+                    # deploy had failed). In each case the reply named
+                    # ToolServer while the real fault was a missing route.
+                    # The verb is not silently rewritten — this only says
+                    # what happened.
+                    if looks_like_verb(cmd) and "no-ToolServer" in (out or ""):
+                        out = out.rstrip("\r") + (
+                            "\rHINT:this is not a routed control-port verb, "
+                            "so it was sent to ToolServer as an MPW command. "
+                            "Routed verbs: " + ", ".join(ROUTED_VERBS) + "\r\r")
+                ctrl_conn.sendall(with_notes(out).encode("utf-8", errors="replace"))
+        except Exception as e:  # never let one bad control conn kill the server
+            log(f"control error: {e}")
+            try:
+                ctrl_conn.sendall(f"ERROR: {e}".encode("utf-8"))
+            except OSError:
+                pass
+        finally:
+            try:
+                ctrl_conn.close()
+            except OSError:
+                pass
+            # A served command is itself fresh traffic; defer the next heartbeat.
+            last_io = time.monotonic()
+            missed = 0
+
+    def _worker():
+        while True:
+            ctrl_conn, cmd = work.get()
+            with daemon_lock:
+                busy["since"] = time.monotonic()
+                busy["cmd"] = split_ctrl_deadline(split_ctrl_auth(cmd)[0])[0] or ""
+                try:
+                    _serve(ctrl_conn, cmd)
+                finally:
+                    busy["cmd"] = None
+                    busy["since"] = None
+
+    threading.Thread(target=_worker, name="daemon-worker", daemon=True).start()
+
     try:
         while True:
             # Poll for a Mac daemon, but NEVER block on it: the control port has
             # to stay answerable while the emulator is down, or the whole stack
             # looks hung exactly when the user needs mac_status to tell them
             # which layer broke. Falls through to control.accept() either way.
-            if not server.connected:
-                if not waiting_logged:
-                    log("Waiting for Mac daemon to (re)connect... "
-                        "(control port stays live; mac_status reports daemon down)")
-                    waiting_logged = True
-                if server.accept_mac(timeout=MAC_ACCEPT_POLL) is not None:
-                    waiting_logged = False
-                    # The first packet over a fresh OT/MACNAT connection is often
-                    # corrupt; send one priming PING and discard its (possibly
-                    # garbled) reply so a real command isn't the one that eats it.
-                    server.heartbeat()
-                    # Probe the daemon's protocol version (best-effort; a v0.1
-                    # daemon or a silent peer falls back to legacy, link intact).
-                    server.negotiate_version()
-                    last_io = time.monotonic()
-                    missed = 0
+            if not server.connected and daemon_lock.acquire(blocking=False):
+                try:
+                    if not waiting_logged:
+                        log("Waiting for Mac daemon to (re)connect... "
+                            "(control port stays live; mac_status reports daemon down)")
+                        waiting_logged = True
+                    if server.accept_mac(timeout=MAC_ACCEPT_POLL) is not None:
+                        waiting_logged = False
+                        # The first packet over a fresh OT/MACNAT connection is often
+                        # corrupt; send one priming PING and discard its (possibly
+                        # garbled) reply so a real command isn't the one that eats it.
+                        server.heartbeat()
+                        # Probe the daemon's protocol version (best-effort; a v0.1
+                        # daemon or a silent peer falls back to legacy, link intact).
+                        server.negotiate_version()
+                        last_io = time.monotonic()
+                        missed = 0
+                finally:
+                    daemon_lock.release()
 
             try:
                 ctrl_conn, _addr = control.accept()
             except socket.timeout:
                 # Idle tick (~1 s). If the link has been quiet, emit a heartbeat
                 # so the daemon's watchdog stays fed and we notice a dead/replaced
-                # connection. Skip while a real command is obviously not in flight.
-                server.refuse_extra_daemons()   # a second daemon on this port: say so, close it
-                if server.connected and server.pending_notice:
-                    server.deliver_notice()        # a newer release exists (0.8d61): tell the Mac
+                # connection. Only when no command holds the daemon: a command in
+                # flight is traffic, and a PING now would interleave with it.
+                if not daemon_lock.acquire(blocking=False):
                     last_io = time.monotonic()
-                if server.connected and time.monotonic() - last_io >= HEARTBEAT_INTERVAL:
-                    if server.heartbeat():
-                        missed = 0
-                    else:
-                        missed += 1
-                        log(f"heartbeat missed ({missed}/{HEARTBEAT_MAX_MISS})")
-                        if missed >= HEARTBEAT_MAX_MISS:
-                            server._mark_disconnected("heartbeat lost")
+                    continue
+                try:
+                    server.refuse_extra_daemons()   # a second daemon on this port: say so, close it
+                    if server.connected and server.pending_notice:
+                        server.deliver_notice()        # a newer release exists (0.8d61): tell the Mac
+                        last_io = time.monotonic()
+                    if server.connected and time.monotonic() - last_io >= HEARTBEAT_INTERVAL:
+                        if server.heartbeat():
                             missed = 0
-                    last_io = time.monotonic()
+                        else:
+                            missed += 1
+                            log(f"heartbeat missed ({missed}/{HEARTBEAT_MAX_MISS})")
+                            if missed >= HEARTBEAT_MAX_MISS:
+                                server._mark_disconnected("heartbeat lost")
+                                missed = 0
+                        last_io = time.monotonic()
+                finally:
+                    daemon_lock.release()
                 continue
 
             try:
                 cmd = _recv_control_command(ctrl_conn)
-                # Optional control-port auth (loopback boundary). Strip any leading
-                # AUTH: line, then gate: with a token configured, an absent/wrong one
-                # is rejected before the command ever reaches the daemon.
-                cmd, ctrl_token = split_ctrl_auth(cmd)
-                cmd, ctrl_deadline = split_ctrl_deadline(cmd)
-                # Refuse BEFORE dispatch, never after: the whole point is that a
-                # caller who has stopped listening must not have its LAUNCH, KEY,
-                # CLICK or SWAPSELF change the guest anyway. A verb that only
-                # reads is refused too — a client that is gone cannot use the
-                # answer either, and one rule is easier to trust than two.
-                if ctrl_deadline is not None and time.time() > ctrl_deadline:
-                    late = time.time() - ctrl_deadline
-                    log(f"expired: {redact_secrets(cmd)[:50]!r} — caller's deadline "
-                        f"passed {late:.1f}s ago, NOT executed")
-                    msg = (f"the caller's deadline passed {late:.1f}s before this "
-                           "reached the front of the queue, so it was NOT executed. "
-                           "The control port serves one command at a time; a long "
-                           "one (a link, a screenshot) makes the next wait.")
-                    ctrl_conn.sendall(
-                        f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r".encode(
-                            "utf-8"))
-                    continue          # finally: closes the conn
-                if not ctrl_authorized(ctrl_token):
-                    log("control auth: rejected (missing/invalid token)")
-                    msg = "control auth required"
-                    ctrl_conn.sendall(
-                        f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r".encode(
-                            "utf-8"))
-                    continue          # finally: closes the conn
-                if cmd and REMOTE_GUEST and cmd.startswith("HOST"):
-                    msg = (f"{cmd.split(':', 1)[0]} acts on this Mac's own screen and mouse, but this server instance "
-                           f"serves a guest on another machine (APPLEBRIDGE_REMOTE_GUEST=1) - refused, it would drive the wrong guest.")
-                    log(f"refused {cmd[:40]!r}: remote-guest instance")
-                    ctrl_conn.sendall(f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r".encode("utf-8"))
-                    continue
-                if cmd:
-                    # Fail fast and LOUD when the daemon isn't linked. Every verb
-                    # below needs it, and a bare "No response" tells the user
-                    # nothing about which layer broke. MACSTATUS is exempt — it is
-                    # answered host-side precisely so it can report that.
-                    # HOSTSHOT joins the exemption for a stronger reason than
-                    # MACSTATUS: it photographs the HOST's screen and never
-                    # touches the daemon, and the moment it is most needed is
-                    # exactly the moment the daemon cannot answer — a menu or a
-                    # modal tracking loop owning the guest.
-                    if not server.connected and cmd not in ("MACSTATUS", "DOCTOR",
-                                                            "HOSTSHOT") \
-                            and not cmd.startswith("HOSTSHOT:") \
-                            and not cmd.startswith("HOSTKEY:"):
-                        # Name the layer that is ACTUALLY broken. The old fixed
-                        # paragraph always blamed the Ethernet adapter, which
-                        # misleads whenever the cause is a disabled launchd job,
-                        # a slirp backend, a duplicated .154 alias — or simply a
-                        # guest that has not finished booting.
-                        reason = None
-                        if bridge_doctor is not None:
-                            try:
-                                reason = bridge_doctor.short_reason(
-                                    bridge_doctor.collect())
-                            except Exception as e:
-                                log(f"doctor probe failed: {e}")
-                        msg = ("Mac daemon not connected - the emulator has not "
-                               "dialled in. ")
-                        msg += (reason if reason else
-                                "Check BasiliskII is running AND that its "
-                                "etherhelpertool child is alive "
-                                "(pgrep -fl etherhelpertool).")
-                        msg += " Run bridge_doctor for the full cross-layer report."
-                        log(f"rejected {cmd[:40]!r}: no daemon connected")
-                        ctrl_conn.sendall(
-                            f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r".encode(
-                                "utf-8"))
-                        continue          # finally: closes the conn
-                    if cmd.startswith("HOSTKEY:"):
-                        # Post a keystroke to the HOST (not the guest), so a
-                        # remote session can reach macOS itself.
-                        #
-                        # The one use that justifies it: a screenshot taken by
-                        # the SYSTEM rather than by us. Measured 2026-08-05 —
-                        # our own screencapture returns wallpaper from here
-                        # (a background process has no window server
-                        # connection, and no TCC grant changes that), while the
-                        # system hotkey Cmd-Shift-3 is served by macOS's own
-                        # screenshot component, which has the rights we lack.
-                        # So we do not photograph; we ask the system to.
-                        #
-                        # HOSTKEY:<text>[:<modifiers>] — e.g. HOSTKEY:3:cmd,shift.
-                        # This goes to whatever is frontmost ON THE MAC, so it
-                        # is deliberately a separate verb from KEY: (the guest)
-                        # and reads as host-global at the call site.
-                        if guest_input is None:
-                            m = "guest_input is not importable on this host"
-                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
-                        else:
-                            try:
-                                parts = cmd[len("HOSTKEY:"):].split(":")
-                                text = parts[0]
-                                mods = parts[1] if len(parts) > 1 and parts[1] else None
-                                if not text:
-                                    raise ValueError("no key given")
-                                argv = []
-                                if mods:
-                                    argv += guest_input.modifier_args(mods)[0]
-                                argv += [f"t:{text}"]
-                                if mods:
-                                    argv += guest_input.modifier_args(mods)[1]
-                                guest_input._run(["cliclick"] + argv,
-                                                 timeout=guest_input.STEP_TIMEOUT)
-                                body = f"hostkey {text}" + (f" +{mods}" if mods else "")
-                                out = (f"STATUS:0\rSTDOUT:{len(body)}\r{body}"
-                                       f"\rSTDERR:0\r\r")
-                                log(f"hostkey {text!r} mods={mods}")
-                            except Exception as e:
-                                m = f"hostkey failed: {e}"
-                                out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
-                    elif cmd == "HOSTSHOT" or cmd.startswith("HOSTSHOT:"):
-                        # The HOST's screen, captured in THIS process — which is
-                        # the whole point of putting it here rather than leaving
-                        # it to the caller.
-                        #
-                        # Measured 2026-08-04: `screencapture` run from an ssh
-                        # session returns exit 0 and a full-size image with NO
-                        # WINDOWS in it — wallpaper and menu bar only. Windows
-                        # belong to the WindowServer session an ssh process is
-                        # not attached to, and granting TCC does not change that,
-                        # because it is not a permission question. So the remote
-                        # session driving this Mac could OPEN a menu with
-                        # cliclick and had no way to READ it.
-                        #
-                        # This server is a LaunchAgent in `gui/501`, type login —
-                        # the Aqua session. Moving the capture here moves it into
-                        # a session that can see windows, and costs the caller
-                        # nothing but a verb. `mac_host_screenshot` cannot do
-                        # this job: MCP is stdio, one server per session, running
-                        # wherever its session runs — there is no way for another
-                        # machine's session to reach this one's.
-                        region = None
-                        if ":" in cmd:
-                            try:
-                                rx, ry, rw, rh = (int(v) for v in cmd.split(":")[1:5])
-                                region = (rx, ry, rw, rh)
-                            except (ValueError, IndexError):
-                                region = None
-                        out = hostshot_reply(region)
-                    elif cmd.lower() == "screenshot" or cmd.lower().startswith("screenshot:"):
-                        # Optional crop: "screenshot:x:y:w:h" decodes only that region.
-                        region = None
-                        if ":" in cmd:
-                            try:
-                                rx, ry, rw, rh = (int(v) for v in cmd.split(":")[1:5])
-                                region = (rx, ry, rw, rh)
-                            except (ValueError, IndexError):
-                                region = None
-                        t_shot = time.time()
-                        shot = server.request_screenshot(region=region)
-                        try:
-                            png = screenshot_png(shot, region=region)
-                        except Exception as e:
-                            png = None
-                            log(f"screenshot decode failed: {e}")
-                        if png:
-                            b64 = base64.b64encode(png).decode("ascii")
-                            # Framed STATUS/STDOUT so the MCP text parser extracts
-                            # the base64 PNG into stdout (base64 is ASCII-safe).
-                            # A trailing SHOTINFO field (same shape as NOTES, read
-                            # by name, skipped by older readers) carries the wire
-                            # cost so a caller sees which leg it paid: enc 0 raw,
-                            # 1 PackBits rows, 2 row delta.
-                            ms = int((time.time() - t_shot) * 1000)
-                            note = (f"enc={shot.get('enc', 0)} gen={shot.get('gen', 0)} "
-                                    f"wire_bytes={shot.get('wire_bytes', 0)} elapsed_ms={ms}")
-                            out = f"STATUS:0\rSTDOUT:{len(b64)}\r{b64}\rSTDERR:0\rSHOTINFO:{len(note)}\r{note}\r\r"
-                            log(f"screenshot -> {len(png)}B PNG ({len(b64)}B base64) {note}")
-                        else:
-                            why = too_large_advice(getattr(server, "shot_error", None)) or "Screenshot failed"
-                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(why.encode('utf-8'))}\r{why}\r\r"
-                    elif cmd == "MACSTATUS":
-                        # Liveness, answered HOST-side so it never hangs when the
-                        # daemon is down. Reports the host's connection/heartbeat
-                        # view, then merges the daemon's STAT counters if reachable.
-                        now = time.monotonic()
-                        fields = [
-                            f"host_connected={1 if server.connected else 0}",
-                            f"idle_seconds={now - last_io:.1f}",
-                            f"missed_heartbeats={missed}",
-                            # Host-side on purpose: it identifies the LINK, so it
-                            # must still be reported when the daemon is silent —
-                            # which is exactly when a caller needs to know its
-                            # long-running work has been orphaned.
-                            f"link_epoch={server.link_epoch}",
-                            f"link_generation={server.link_generation}",
-                            # The verbs THIS host server routes that an older one would hand to ToolServer.
-                            # A daemon can be newer than the host server serving it (an update restarts the
-                            # guest, not its agent): the Duo on 0.8d75 behind an old agent answered SETCLOCK
-                            # with an empty STATUS:0 (2026-12-10), and an old CLIPSET route would decode
-                            # CLIPSET:PICT:<b64> as text. Clients check this list as well as the daemon build.
-                            f"hostfeat={','.join(HOST_FEATURES)}",
-                        ]
-                        daemon_ok = 0
-                        if server.connected:
-                            draw = server.send_raw("STAT", timeout=4.0)
-                            if draw:
-                                # The daemon frames with CR (classic-Mac C maps
-                                # source '\r' -> 0x0A), so read the STDOUT length
-                                # digits and skip ONE separator rather than assume
-                                # which newline byte it is.
-                                k = draw.find("STDOUT:")
-                                if k >= 0:
-                                    d = k + 7
-                                    while d < len(draw) and draw[d].isdigit():
-                                        d += 1
-                                    try:
-                                        n = int(draw[k + 7:d])
-                                        body = draw[d + 1:d + 1 + n]
-                                        if body:
-                                            fields.append(body)
-                                            daemon_ok = 1
-                                    except ValueError:
-                                        pass
-                        fields.append(f"daemon_responding={daemon_ok}")
-                        payload = ";".join(fields)
-                        out = f"STATUS:0\rSTDOUT:{len(payload)}\r{payload}\rSTDERR:0\r\r"
-                        log(f"mac_status -> {payload}")
-                    elif cmd == "DOCTOR":
-                        # Cross-layer diagnosis, answered HOST-side (like
-                        # MACSTATUS) so it works with the daemon down — which is
-                        # exactly when it is needed. JSON payload; the MCP tool
-                        # renders it. Note the MCP layer ALSO runs the same
-                        # module locally, so a dead host server still gets a
-                        # report; this verb serves the plain `nc` path.
-                        if bridge_doctor is None:
-                            m = "bridge_doctor module not deployed"
-                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
-                        else:
-                            try:
-                                payload = json.dumps(bridge_doctor.collect())
-                                out = (f"STATUS:0\rSTDOUT:{len(payload)}\r{payload}"
-                                       f"\rSTDERR:0\r\r")
-                                log("doctor -> "
-                                    f"{json.loads(payload)['verdict']}")
-                            except Exception as e:
-                                m = f"doctor failed: {e}"
-                                out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
-                    elif cmd.startswith("HOSTCLICK:"):
-                        # Click the guest's REAL mouse at guest coords — the only
-                        # way to reach modal dialogs / menus (their tracking loops
-                        # poll the hardware pointer). Handled HOST-side; needs
-                        # cliclick on PATH + Accessibility permission for this
-                        # process. Args: HOSTCLICK:guestX:guestY[:count].
-                        if guest_input is None:
-                            m = "guest_input module not deployed"
-                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
-                        else:
-                            try:
-                                p = cmd[len("HOSTCLICK:"):].split(":")
-                                gx, gy = int(p[0]), int(p[1])
-                                count = int(p[2]) if len(p) > 2 and p[2] else 1
-                                with guest_input.Session() as s:
-                                    pt = s.point(gx, gy)
-                                    s.cliclick(guest_input.build_click(pt, count, None))
-                                payload = json.dumps({"ok": True, "guest": [gx, gy],
-                                                      "host": list(pt), "count": count})
-                                out = (f"STATUS:0\rSTDOUT:{len(payload)}\r{payload}"
-                                       f"\rSTDERR:0\r\r")
-                                log(f"hostclick guest=({gx},{gy}) -> host={list(pt)}")
-                            except Exception as e:
-                                m = f"hostclick failed: {e}"
-                                out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
-                    elif cmd.startswith("HOSTMENU:"):
-                        # Pull down a menu with the REAL mouse in ONE gesture
-                        # (title press -> drag to item -> release; split gestures
-                        # leave the menu open and starve the daemon). Guest coords:
-                        # HOSTMENU:titleX:titleY:itemX:itemY.
-                        if guest_input is None:
-                            m = "guest_input module not deployed"
-                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
-                        else:
-                            try:
-                                p = cmd[len("HOSTMENU:"):].split(":")
-                                tx, ty, ix, iy = int(p[0]), int(p[1]), int(p[2]), int(p[3])
-                                # Optional 5th field: the GUEST application that
-                                # must own the menu bar. Optional because every
-                                # existing caller predates it; named because a
-                                # menu gesture is the one place where hitting the
-                                # right window and the wrong program looks like
-                                # success (see guest_front_app).
-                                expect = p[4].strip() if len(p) > 4 and p[4].strip() else None
-                                front = guest_front_app(server)
-                                if expect and (front or "") != expect:
-                                    raise RuntimeError(
-                                        f"{expect!r} does not own the guest menu bar "
-                                        f"({front!r} does) — refusing, because the "
-                                        "gesture would drive the wrong program's menu")
-                                with guest_input.Session() as s:
-                                    tp = s.point(tx, ty)
-                                    ip = s.point(ix, iy)
-                                    s.cliclick(guest_input.build_menu_gesture(tp, ip))
-                                # Report who WAS front even when nobody asked:
-                                # a caller that did not think to check can still
-                                # notice afterwards, and the cost is one field.
-                                payload = json.dumps({"ok": True, "title": [tx, ty],
-                                                      "item": [ix, iy],
-                                                      "guest_front": front})
-                                out = (f"STATUS:0\rSTDOUT:{len(payload)}\r{payload}"
-                                       f"\rSTDERR:0\r\r")
-                                log(f"hostmenu title=({tx},{ty}) item=({ix},{iy})")
-                            except Exception as e:
-                                m = f"hostmenu failed: {e}"
-                                out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
-                    elif cmd.startswith("HOSTHOLDSHOT:"):
-                        # Press-and-HOLD the guest's REAL mouse on a menu title,
-                        # capture the open menu HOST-side, then ALWAYS release. For
-                        # menus whose items you cannot know in advance (the
-                        # Application menu's running-process list): HOSTMENU wants the
-                        # item up front, HOSTCLICK does not hold. The capture is
-                        # host-side because the daemon is starved while a menu
-                        # tracking loop owns the guest. HOSTHOLDSHOT:titleX:titleY[:dwellMs].
-                        if guest_input is None:
-                            m = "guest_input module not deployed"
-                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
-                        else:
-                            import tempfile
-                            tmp = None
-                            try:
-                                p = cmd[len("HOSTHOLDSHOT:"):].split(":")
-                                tx, ty = int(p[0]), int(p[1])
-                                dwell = int(p[2]) if len(p) > 2 and p[2] else 250
-                                fd, tmp = tempfile.mkstemp(suffix=".png")
-                                os.close(fd)
-                                with guest_input.Session() as s:
-                                    tp = s.point(tx, ty)
-                                    guest_input.hold_and_capture(s, tp, tmp, None, dwell)
-                                with open(tmp, "rb") as fh:
-                                    b64 = base64.b64encode(fh.read()).decode("ascii")
-                                payload = json.dumps({"ok": True, "title": [tx, ty],
-                                                      "host": list(tp), "dwell_ms": dwell,
-                                                      "png_b64": b64})
-                                out = (f"STATUS:0\rSTDOUT:{len(payload)}\r{payload}"
-                                       f"\rSTDERR:0\r\r")
-                                log(f"hostholdshot title=({tx},{ty}) dwell={dwell} "
-                                    f"b64={len(b64)}")
-                            except Exception as e:
-                                m = f"hostholdshot failed: {e}"
-                                out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(m)}\r{m}\r\r"
-                            finally:
-                                if tmp and os.path.exists(tmp):
-                                    try:
-                                        os.remove(tmp)
-                                    except OSError:
-                                        pass
-                    elif cmd == "CLIPGET":
-                        resp = server.clipboard_get()
-                        out = resp if resp is not None else "No response"
-                    elif cmd.startswith("CLIPGET:"):
-                        # CLIPGET:<type> (0.8d74): the scrap's bytes, base64 - binary does not survive the
-                        # control port's text decoding, the same reason READFILE answers in base64.
-                        st = cmd[len("CLIPGET:"):][:4].ljust(4)
-                        resp = server.clipboard_get(st)
-                        status, raw = frame_stdout_bytes(resp)
-                        if status is None:
-                            out = resp if resp is not None else "No response"
-                        else:
-                            b64 = base64.b64encode(raw).decode("ascii")
-                            out = f"STATUS:{status}\rSTDOUT:{len(b64)}\r{b64}\rSTDERR:0\r\r"
-                            log(f"CLIPGET {st} -> {len(raw)}B")
-                    elif cmd.startswith("CLIPSET:") and len(cmd) > 13 and cmd[12] == ":":
-                        # CLIPSET:<type>:<b64> (0.8d74). A base64 alphabet has no colon, so position 12 tells the
-                        # typed form from CLIPSET:<b64>.
-                        try:
-                            st, b64 = cmd[8:12], cmd[13:]
-                            data = base64.b64decode(b64) if b64 else b""
-                            resp = server.clipboard_set(data, st)
-                            out = resp if resp is not None else "No response"
-                        except Exception as e:
-                            msg = str(e)
-                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r"
-                    elif cmd.startswith("CLIPSET:"):
-                        # CLIPSET:<textB64> (base64 keeps it colon/newline-safe here)
-                        try:
-                            b64 = cmd.split(":", 1)[1]
-                            data = base64.b64decode(b64) if b64 else b""
-                            resp = server.clipboard_set(data)
-                            out = resp if resp is not None else "No response"
-                        except Exception as e:
-                            msg = str(e)
-                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r"
-                    elif cmd.startswith("AESEND:") or cmd.startswith("AEDESC:"):
-                        # AESEND:<targetHex8>:<classHex8>:<idHex8>:<directObjB64>[:<waitTicks>]
-                        # AEDESC: the same, the base64 field a descriptor tree (0.8d69)
-                        # (direct object base64 so it stays colon/newline-safe on
-                        # the text control hop; the daemon hop length-frames it.)
-                        # waitTicks is optional and caps how long the DAEMON may
-                        # block — 0 means kAENoReply. Omitted keeps the daemon's
-                        # interactive default; an out-of-range value is clamped
-                        # here rather than trusted, because it decides how long
-                        # the guest can be starved.
-                        try:
-                            f = cmd.split(":")
-                            target_hex, class_hex, id_hex = f[1], f[2], f[3]
-                            do_bytes = (base64.b64decode(f[4])
-                                        if len(f) > 4 and f[4] else b"")
-                            wait_ticks = None
-                            if len(f) > 5 and f[5] != "":
-                                wait_ticks = max(0, min(AE_SEND_MAX_TIMEOUT_TICKS,
-                                                        int(f[5])))
-                            resp = server.send_apple_event(target_hex, class_hex,
-                                                           id_hex, do_bytes,
-                                                           wait_ticks=wait_ticks,
-                                                           verb=f[0])
-                            out = resp if resp is not None else "No response"
-                        except Exception as e:
-                            log(f"{cmd[:6]} parse/send error: {e}")
-                            msg = str(e)
-                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r"
-                    elif cmd.startswith("WRITEFILE:"):
-                        # WRITEFILE:<pathB64>:<typeHex8>:<creatorHex8>:<dataB64>:<rsrcB64>
-                        # (every variable field base64/hex -> colon-free, so split is safe)
-                        try:
-                            f = cmd.split(":")
-                            mac_path = base64.b64decode(f[1]).decode("mac_roman",
-                                                                     errors="replace")
-                            type_b = bytes.fromhex(f[2])
-                            creator_b = bytes.fromhex(f[3])
-                            data = base64.b64decode(f[4]) if f[4] else b""
-                            rsrc = base64.b64decode(f[5]) if len(f) > 5 and f[5] else b""
-                            resp = server.put_file(mac_path, type_b, creator_b, data, rsrc)
-                            out = resp if resp is not None else "No response"
-                        except Exception as e:
-                            log(f"WRITEFILE parse/send error: {e}")
-                            msg = str(e)
-                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r"
-                    elif cmd.startswith("LISTDIR:"):
-                        # LISTDIR:<path> -> native directory listing (no ToolServer)
-                        mac_path = cmd[len("LISTDIR:"):]
-                        resp = server.list_dir(mac_path)
-                        out = resp if resp is not None else "No response"
-                    elif cmd == "NBPLOOK" or cmd.startswith("NBPLOOK:"):
-                        # NBPLOOK[:type[:zone[:object]]] -> AppleTalk entities
-                        # the guest can see (the Chooser's list, headless).
-                        args = cmd[len("NBPLOOK:"):] if ":" in cmd else ""
-                        resp = server.nbp_lookup(args)
-                        out = resp if resp is not None else "No response"
-                    elif cmd.startswith("TREE:") or cmd.startswith("TREE/"):
-                        # TREE[/F][/D]:<path> -> folder tree walked in the daemon
-                        # (0.8d53). The daemon answers within ~45 s: a plain TREE
-                        # stops there, a TREE/D finishes its file in the background.
-                        log(f"verb: {cmd[:60]!r}")
-                        resp = server.send_raw(cmd, timeout=TREE_TIMEOUT)
-                        out = resp if resp is not None else "No response"
-                    elif cmd == "DISKINFO" or cmd.startswith("DISKINFO:"):
-                        # DISKINFO[:<volume>] -> name/vRefNum/total/free per line
-                        resp = server.send_raw(cmd)
-                        out = resp if resp is not None else "No response"
-                    elif cmd == "MONITOR" or cmd.startswith("MONITOR:"):
-                        # MONITOR:0|1 -> hide/show the daemon's Verbose window
-                        resp = server.send_raw(cmd)
-                        out = resp if resp is not None else "No response"
-                    elif cmd.startswith("MEMREAD:"):
-                        # MEMREAD:<addr hex>:<len hex> -> header line + hex bytes (legacy PoC P1, daemon 0.8d78)
-                        resp = server.send_raw(cmd)
-                        out = resp if resp is not None else "No response"
-                    elif cmd.startswith("TRACE:"):
-                        # TRACE:READ:<from>:<max> / TRACE:FILTER:<A5> -> the ABCore trace ring (legacy PoC P3, 0.8d80)
-                        resp = server.send_raw(cmd)
-                        out = resp if resp is not None else "No response"
-                    elif cmd == "CRASH" or cmd.startswith("CRASH:"):
-                        # CRASH / CRASH:READ[:CLEAR|:<seq>] -> the ABCore crash slots (legacy PoC P4, 0.8d81)
-                        resp = server.send_raw(cmd)
-                        out = resp if resp is not None else "No response"
-                    elif cmd == "CORE" or cmd.startswith("CORE:"):
-                        # CORE / CORE:ARM:<hex> / CORE:DISARM -> the ABCore control block (legacy PoC P2, daemon 0.8d79)
-                        resp = server.send_raw(cmd)
-                        out = resp if resp is not None else "No response"
-                    elif cmd.startswith("SETCLOCK:"):
-                        # SETCLOCK:<secs since 1904, local> sets the Mac clock; SETCLOCK: alone reads it (0.8d75)
-                        log(f"verb: {cmd[:40]!r}")
-                        resp = server.send_raw(cmd)
-                        out = resp if resp is not None else "No response"
-                    elif cmd.startswith("NOTIFY:"):
-                        # NOTIFY:<text> -> a Notification Manager notice on the Mac (0.8d61)
-                        log(f"verb: {cmd[:60]!r}")
-                        resp = server.send_raw(cmd)
-                        out = resp if resp is not None else "No response"
-                    elif cmd.startswith("AFPMOUNT:"):
-                        # AFPMOUNT:<zone>:<server>:<volume>:<user>:<password>[:<uam>]
-                        # The password must not reach the log: name only the
-                        # server and volume (fields 2 and 3).
-                        resp = server.afp_verb(cmd, afp_log_label(cmd))
-                        out = resp if resp is not None else "No response"
-                    elif cmd.startswith("AFPUNMOUNT:"):
-                        resp = server.afp_verb(cmd, afp_log_label(cmd))
-                        out = resp if resp is not None else "No response"
-                    elif cmd.startswith("READFILE:") or cmd.startswith("READFILE/R:"):
-                        # READFILE/R:<offset>:<length>:<path> (0.8d71): one range of
-                        # the resource fork, packaged exactly like READFILE so a
-                        # client reads both the same way.
-                        ranged = cmd.startswith("READFILE/R:")
-                        verb = "READFILE/R:" if ranged else "READFILE:"
-                        mac_path = cmd[len(verb):]
-                        got = server.get_file(mac_path, verb=verb)
-                        if got:
-                            type_b, creator_b, data, rsrc = got
-                            leaf = mac_path.rsplit(":", 1)[-1] or "File"
-                            if ranged:
-                                leaf = "range"
-                            blob = macbinary.encode(data, rsrc, name=leaf,
-                                                    type_=type_b, creator=creator_b)
-                            b64 = base64.b64encode(blob).decode("ascii")
-                            out = f"STATUS:0\rSTDOUT:{len(b64)}\r{b64}\rSTDERR:0\r\r"
-                            log(f"READFILE -> {len(blob)}B MacBinary ({len(b64)}B base64)")
-                        else:
-                            out = "STATUS:-1\rSTDOUT:0\rSTDERR:14\rREADFILE failed\r\r"
-                    elif cmd == "LOG" or cmd.startswith("LOG:"):
-                        # Verbose console ring as text (read by declared length —
-                        # the body has CR separators). "LOG:<n>" = last n bytes.
-                        mx = 0
-                        if cmd.startswith("LOG:"):
-                            try:
-                                mx = int(cmd.split(":", 1)[1])
-                            except ValueError:
-                                mx = 0
-                        body = server.request_log(mx)
-                        if body is None:
-                            msg = "LOG failed (daemon down or timed out)"
-                            out = f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r"
-                        else:
-                            out = f"STATUS:0\rSTDOUT:{len(body)}\r{body}\rSTDERR:0\r\r"
-                            log(f"LOG -> {len(body)}B")
-                    elif (cmd == "MACUITREE" or cmd == "DLGTEST" or cmd == "DLGOFF"
-                          or cmd == "DLGINSTALL" or cmd == "DLGTREE" or cmd == "DLGUNINSTALL"
-                          or cmd == "DLGSELFMODAL" or cmd == "DLGARM" or cmd == "DLGDISARM"
-                          or cmd.startswith("DLGWALK") or cmd == "DLGWDISARM"
-                          or cmd.startswith("MENUARM") or cmd == "MENUTREE" or cmd == "MENUWDISARM"
-                          or cmd == "PING" or cmd == "QUITDAEMON" or cmd == "REBOOT"
-                          or cmd == "SWAPSELF" or cmd == "SHUTDOWN"
-                          or cmd == "JGATE" or cmd == "JMENU" or cmd == "JABOUT"
-                          or cmd == "JSF" or cmd == "JSAFE" or cmd == "JPROBE"
-                          or cmd.startswith("JMENU:") or cmd.startswith("JABOUT:")
-                          or cmd.startswith("JSF:") or cmd.startswith("MENU:")
-                          or cmd == "MSINSTALL" or cmd == "MSREAD" or cmd == "MSUNINSTALL"
-                          or cmd.startswith("MSDRIVE:")
-                          # 0.8d67: the virtual mouse (gesture player on the REAL pointer)
-                          or cmd.startswith("PTRPLAY:") or cmd == "PTRSTAT" or cmd == "PTRSTOP"
-                          # 2026-12-11: the dead-man switch for a hung application
-                          or cmd == "HANGKILL" or cmd.startswith("HANGKILL:")
-                          or cmd == "CPINSTALL" or cmd == "CPARM" or cmd == "CPDISARM"
-                          or cmd == "CPREAD" or cmd == "CPUNINSTALL"
-                          or cmd == "CPJINSTALL" or cmd == "CPJUNINSTALL"
-                          or cmd == "PROCLIST" or cmd == "PROCLIST/Q" or cmd == "KEYSTAT"
-                          or cmd.startswith("LAUNCH:") or cmd.startswith("QUIT:")
-                          or cmd.startswith("KEY:") or cmd.startswith("TYPE:")
-                          or cmd.startswith("CLICK:")
-                          # 0.8d49: file operations without ToolServer. Unrouted,
-                          # they would reach ToolServer as an MPW command — and on
-                          # a guest that has none, vanish with STATUS:0.
-                          or cmd.startswith("DELETE:") or cmd.startswith("MKDIR:")):
-                        log(f"verb: {cmd[:60]!r}")
-                        resp = server.send_raw(cmd)   # raw, not COMMAND-wrapped
-                        out = resp if resp is not None else "No response"
-                    else:
-                        # Anything unrouted is logged verbatim — which is fine
-                        # for MPW commands, but a MISTYPED AFP verb ("AFPMNT:")
-                        # lands here too, and its 5th field is a password. Mask
-                        # any AFP-shaped request before it reaches the log file.
-                        log(f"cmd: {redact_secrets(cmd)[:60]!r}")
-                        resp = server.send_command(cmd)
-                        out = resp if resp is not None else "No response"
-                        # A command that LOOKS like a control verb and is not
-                        # routed gets an answer about ToolServer — which sends
-                        # the caller to entirely the wrong layer. Measured
-                        # 2026-08-04, three times in one day: `STATUS` and `STAT`
-                        # (237 daemon errors from one polling loop) and
-                        # `MENUTREE` (an hour spent believing a fresh daemon
-                        # deploy had failed). In each case the reply named
-                        # ToolServer while the real fault was a missing route.
-                        # The verb is not silently rewritten — this only says
-                        # what happened.
-                        if looks_like_verb(cmd) and "no-ToolServer" in (out or ""):
-                            out = out.rstrip("\r") + (
-                                "\rHINT:this is not a routed control-port verb, "
-                                "so it was sent to ToolServer as an MPW command. "
-                                "Routed verbs: " + ", ".join(ROUTED_VERBS) + "\r\r")
-                    ctrl_conn.sendall(with_notes(out).encode("utf-8", errors="replace"))
-            except Exception as e:  # never let one bad control conn kill the server
+            except Exception as e:
                 log(f"control error: {e}")
-                try:
-                    ctrl_conn.sendall(f"ERROR: {e}".encode("utf-8"))
-                except OSError:
-                    pass
-            finally:
                 try:
                     ctrl_conn.close()
                 except OSError:
                     pass
-                # A served command is itself fresh traffic; defer the next heartbeat.
-                last_io = time.monotonic()
-                missed = 0
+                continue
+            if is_host_side(split_ctrl_deadline(split_ctrl_auth(cmd)[0])[0]):
+                _serve(ctrl_conn, cmd)        # never waits for the daemon
+            else:
+                work.put((ctrl_conn, cmd))    # one at a time, in arrival order
     except KeyboardInterrupt:
         pass
     finally:
