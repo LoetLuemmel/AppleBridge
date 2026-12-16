@@ -3347,3 +3347,30 @@ Second trap, same session: `MAKE` without flags kept the object of a file that h
 compile and answered `CMPD true` for a broken source. `CFLG:long(4)` ("Use Disk", from the aete) makes it read the
 disk: measured broken → false + line, fixed → true, ~0.3 s round trip. Lesson: when a scriptable program "returns
 nothing", trace its AEPutParam* calls before concluding it — the absence may be in our harvest, not in the program.
+
+## 2026-12-16 — a search that held the bridge for four minutes, and a link that killed the emulator
+
+* **Never search a network volume with `Files -r`.** `Files -r -f "AppleShare:" | Search /fox/` reads every folder
+  over AFP; it held the guest for the whole 240 s budget and the host dropped the link. Since 0.8d86 `FIND`
+  (`mac_find_files`) runs `PBCatSearch`: on AppleShare the SERVER searches (FPCatSearch, netatalk 2.2 too) —
+  the whole volume in 12–27 s. Under a folder it is no faster: the search is volume-wide and the daemon filters,
+  so a common name ("help") under a small folder still pays for the whole volume (31 s, with a per-folder cache).
+  `Unix:` (the shared folder) offers no catalog search: `FIND` says so and names `TREE/F`.
+* **`Duplicate -y Unix:x:src: MeinMac:…:src:` copies the FOLDER INTO the folder** (`src:src:`), it does not
+  merge. The old sources stayed, the build would have used them. Copy files, or `src:≈` into the target, and
+  check a file's date afterwards (`LISTDIR`), not the status.
+* **MPW `Search` has no alternation.** `/Error|Internal|Fatal/` matches none of them and says nothing; and inside a
+  `For` loop a non-matching `Search` returns status 1, which ENDS the loop unless `Set Exit 0` precedes it.
+  One pattern per `Search`.
+* **ILink crashed BasiliskII (SIGSEGV, `op_4210`, `CLR.B (A0)`) with clean objects.** Every `SC` log was clean; two
+  things were wrong around them: `:obj:hangtask.a.o` (0.8d85's HANGKILL module) had never been assembled on
+  dev2019, and `:bin:AppleBridge.new.NJ` — ILink's incremental state — was left from the d85 link while the
+  `.new` it belonged to had just been deleted. With the object assembled and the `.NJ` renamed aside, the link
+  took 1 s. Which of the two it was is not isolated. Before a release link: every `.o` the link line names
+  exists (`Exists`), and the output's `.NJ` goes with the output (delete both or neither).
+* **`ProcessRequest` took no new branch again** ("Internal error compiling ProcessRequest"): `FIND` shares the
+  `LISTDIR` branch through `IsListOrFindVerb`/`ListOrFindVerb` in `fileio.c`. The next native verb should join
+  that dispatcher too, not add a block.
+* **A crashed guest stays "connected" until the command in flight times out.** The host held the dead link for
+  the rest of `ILink`'s 240 s budget; the rebooted daemon's connection waited in the backlog meanwhile (Pit saw
+  "no HELLO"). Measured: crash 10:29:28, new link 10:33:35.

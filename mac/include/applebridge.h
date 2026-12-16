@@ -74,6 +74,7 @@
 #define PROTO_CLIPSET "CLIPSET:"       /* host->daemon: set the guest scrap; CLIPSET:<type>:<len> another type (0.8d74) */
 #define PROTO_LISTDIR "LISTDIR:"       /* host->daemon: native directory listing (no ToolServer) */
 #define PROTO_TREE    "TREE:"          /* host->daemon: folder tree, DOS TREE /A style (no ToolServer) */
+#define PROTO_FIND    "FIND:"          /* host->daemon: name search by PBCatSearch (0.8d86, no ToolServer) */
 #define PROTO_TREEOPT "TREE/"          /* host->daemon: TREE with options: /F files (DOS), /D save to disk */
 #define PROTO_HELLO "HELLO:"           /* host->daemon: version negotiation + auth challenge (v0.2) */
 #define PROTO_AUTH2 "AUTH2:"           /* host->daemon: host's proof of the shared token (v0.2) */
@@ -236,6 +237,14 @@ void CrashService(void);
  * first lines and the summary. */
 Boolean TreeVerb(ABConn *conn, char *request, long requestLen);
 void    TreeService(void);   /* main loop: carry a background TREE/D on */
+
+/* FIND (fileio.c, 0.8d86): FIND:<root>\t<name>[\t<type>[\t<creator>[\t<max>]]]
+ * - a catalog search (PBCatSearch); on AppleShare the SERVER searches
+ * (FPCatSearch), so only the matches cross the network. */
+Boolean FindVerb(ABConn *conn, char *request, long requestLen);
+/* ProcessRequest's one branch for LISTDIR: and FIND: (it sets the activity). */
+Boolean IsListOrFindVerb(const char *request);
+Boolean ListOrFindVerb(ABConn *conn, char *request, long requestLen);
 
 /* PROCLIST (fileio.c): the running processes from the Process Manager — no
  * ToolServer, no GUI, no actuation. The system's own "what is running" view is

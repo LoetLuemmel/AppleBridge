@@ -1717,3 +1717,386 @@ short RemoveOldBinaries(void)
     }
     return removed;
 }
+
+/* ---- FIND: name search by the File Manager's catalog search -------------- */
+
+/*
+ * FIND:<root><TAB><name>[<TAB><type>[<TAB><creator>[<TAB><max>]]]
+ *
+ * Why it exists (2026-12-16): `Files -r -f "AppleShare:" | Search /fox/` asked
+ * ToolServer to read an AppleShare volume folder by folder, one network round
+ * trip per folder. It held the bridge for the whole 240 s budget, the host
+ * gave up and dropped the link. PBCatSearch asks the VOLUME instead: on a
+ * local disk the File Manager walks the catalog B-tree in one sequential
+ * pass, on an AppleShare volume it becomes AFP FPCatSearch and the SERVER
+ * searches (netatalk too). Only the matches cross the network.
+ *
+ *   <root>     volume ("AppleShare:") or a folder on it; a folder restricts
+ *              the matches to its subtree (the search itself is volume-wide)
+ *   <name>     part of the name, case-insensitive (fsSBPartialName); may be
+ *              empty when a type or creator is given
+ *   <type>, <creator>  four characters each, "" or "*" = any; either one
+ *              restricts the matches to files
+ *   <max>      matches to report, default 200, at most 2000
+ *
+ * Reply rows (LF on the wire, like LISTDIR):
+ *     fullpath<TAB>type<TAB>creator<TAB>size<TAB>modSecs
+ * folders as type "fldr", empty creator, size 0; then ONE summary line
+ *     # <n> matches, <calls> calls, <ticks> ticks[, truncated (max)][, PARTIAL (time limit)]
+ * The search runs at most FIND_TICKS in the foreground, yielding (SystemTask)
+ * after every call, and answers with what it has when time is up.
+ */
+#define FIND_BATCH   16
+#define FIND_MAXDEF  200
+#define FIND_MAXMAX  2000
+#define FIND_TICKS   (40L * 60L)     /* the host waits 60 s for a FIND */
+#define FIND_CALL_MS 250             /* each PBCatSearch call's own budget */
+
+static Boolean FD_field(const char *req, long len, long *i, char *out, short max)
+{
+    short n = 0;
+    while (*i < len && req[*i] != '\t' && req[*i] != '\r' && req[*i] != '\n'
+           && req[*i] != '\0') {
+        if (n < max) out[n++] = req[*i];
+        (*i)++;
+    }
+    out[n] = '\0';
+    if (*i < len && req[*i] == '\t') { (*i)++; return true; }
+    return false;
+}
+
+static Boolean FD_ostype(const char *s, OSType *t)
+{
+    short   k;
+    Boolean ended = false;
+    OSType  v = 0;
+    if (s[0] == '\0' || (s[0] == '*' && s[1] == '\0')) return false;
+    for (k = 0; k < 4; k++) {                    /* short codes are space-padded ("MPS ") */
+        if (s[k] == '\0') ended = true;
+        v = (v << 8) | (ended ? (unsigned char)' ' : (unsigned char)s[k]);
+    }
+    *t = v;
+    return true;
+}
+
+/* Is folder `dir` inside rootDir? Every answer costs one catalog call per
+ * level -- on AppleShare one network round trip each -- and the search is
+ * volume-wide, so a FIND under a folder met hundreds of matches elsewhere and
+ * spent its 40 s walking their parents (19 of them found, PARTIAL, 2026-12-16).
+ * The verdict of every folder passed on the way is cached, so siblings and
+ * cousins cost nothing. A small ring: 256 folders, 1.3 KB of globals. */
+#define FD_CACHE 256
+static long          gFdDir[FD_CACHE];
+static unsigned char gFdIn[FD_CACHE];
+static short         gFdN, gFdNext;
+
+static short FD_lookup(long dir)
+{
+    short k;
+    for (k = 0; k < gFdN; k++) if (gFdDir[k] == dir) return gFdIn[k];
+    return -1;
+}
+
+static void FD_remember(long dir, Boolean in)
+{
+    if (FD_lookup(dir) >= 0) return;
+    gFdDir[gFdNext] = dir;
+    gFdIn[gFdNext]  = (unsigned char)in;
+    gFdNext = (short)((gFdNext + 1) % FD_CACHE);
+    if (gFdN < FD_CACHE) gFdN++;
+}
+
+static Boolean FD_inside(short vRefNum, long dir, long rootDir)
+{
+    long       seen[32];
+    short      ns = 0, k, v;
+    Boolean    in = false;
+    CInfoPBRec pb;
+    Str63      nm;
+
+    if (rootDir == fsRtDirID) return true;
+    while (dir != fsRtParID) {
+        if (dir == rootDir) { in = true; break; }
+        if ((v = FD_lookup(dir)) >= 0) { in = (Boolean)v; break; }
+        if (ns < 32) seen[ns++] = dir;
+        LD_zero(&pb, sizeof(pb));
+        pb.dirInfo.ioNamePtr   = nm;
+        pb.dirInfo.ioVRefNum   = vRefNum;
+        pb.dirInfo.ioFDirIndex = -1;
+        pb.dirInfo.ioDrDirID   = dir;
+        if (PBGetCatInfoSync(&pb) != noErr) break;
+        dir = pb.dirInfo.ioDrParID;
+    }
+    for (k = 0; k < ns; k++) FD_remember(seen[k], in);
+    return in;
+}
+
+/* Full path of (vRefNum, parID, name) into out; false if the entry is not
+ * inside rootDir (rootDir == fsRtDirID accepts everything on the volume). */
+static Boolean FD_path(short vRefNum, long parID, ConstStr255Param name,
+                       long rootDir, char *out, short max)
+{
+    char       tail[512], tmp[512];
+    short      tl, k;
+    Str63      nm;
+    CInfoPBRec pb;
+    long       dir = parID;
+    Boolean    inside = (rootDir == fsRtDirID);
+
+    tl = name[0];
+    BlockMoveData(name + 1, tail, tl);
+    while (dir != fsRtParID) {
+        if (dir == rootDir) inside = true;
+        LD_zero(&pb, sizeof(pb));
+        pb.dirInfo.ioNamePtr   = nm;
+        pb.dirInfo.ioVRefNum   = vRefNum;
+        pb.dirInfo.ioFDirIndex = -1;
+        pb.dirInfo.ioDrDirID   = dir;
+        if (PBGetCatInfoSync(&pb) != noErr) break;
+        if (nm[0] + tl + 1 > (short)sizeof(tmp)) break;
+        BlockMoveData(nm + 1, tmp, nm[0]);
+        tmp[nm[0]] = ':';
+        BlockMoveData(tail, tmp + nm[0] + 1, tl);
+        tl = (short)(nm[0] + 1 + tl);
+        BlockMoveData(tmp, tail, tl);
+        dir = pb.dirInfo.ioDrParID;
+    }
+    if (!inside) return false;
+    if (tl > max) tl = max;
+    for (k = 0; k < tl; k++) out[k] = tail[k];
+    out[tl] = '\0';
+    return true;
+}
+
+static void FD_append(Handle h, const char *s, short n)
+{
+    long old = GetHandleSize(h);
+    SetHandleSize(h, old + n);
+    if (MemError() == noErr) BlockMoveData(s, *h + old, n);
+}
+
+Boolean FindVerb(ABConn *conn, char *request, long requestLen)
+{
+    char           root[256], name[64], ty[8], cr[8], mx[12];
+    long           i, maxHits = FIND_MAXDEF, rootDir, calls = 0, hits = 0;
+    unsigned long  t0 = TickCount();
+    Str255         pRoot, pName;
+    FSSpec         spec, found[FIND_BATCH];
+    CInfoPBRec     pb, s1, s2, info;
+    CSParam        cs;
+    HParamBlockRec vp;
+    GetVolParmsInfoBuffer vinfo;
+    OSType         t, c;
+    Boolean        byType, byCreator, partial = false, truncated = false;
+    OSErr          err;
+    Handle         h;
+    CommandResult  res;
+    short          k, n;
+
+    res.exitCode = -1; res.outData = NULL; res.outLen = 0; res.errData[0] = '\0';
+
+    i = LD_len(PROTO_FIND);
+    root[0] = name[0] = ty[0] = cr[0] = mx[0] = '\0';
+    if (FD_field(request, requestLen, &i, root, 254) &&
+        FD_field(request, requestLen, &i, name, 31) &&
+        FD_field(request, requestLen, &i, ty, 4) &&
+        FD_field(request, requestLen, &i, cr, 4))
+        FD_field(request, requestLen, &i, mx, 10);
+    if (mx[0]) {
+        maxHits = 0;
+        for (k = 0; mx[k] >= '0' && mx[k] <= '9'; k++) maxHits = maxHits * 10 + (mx[k] - '0');
+        if (maxHits < 1) maxHits = 1;
+        if (maxHits > FIND_MAXMAX) maxHits = FIND_MAXMAX;
+    }
+    byType    = FD_ostype(ty, &t);
+    byCreator = FD_ostype(cr, &c);
+    if (root[0] == '\0' || (name[0] == '\0' && !byType && !byCreator)) {
+        LD_cpy(res.errData, "usage: FIND:<root>\\t<name>[\\t<type>[\\t<creator>[\\t<max>]]]");
+        SendCommandResult(conn, &res);
+        return true;
+    }
+    n = LD_len(root);
+    { Boolean colon = false; for (k = 0; k < n; k++) if (root[k] == ':') colon = true;
+      if (!colon && n < 254) { root[n++] = ':'; root[n] = '\0'; } }
+
+    /* the root: a volume or a folder on it */
+    LD_CtoP(root, pRoot);
+    if (FSMakeFSSpec(0, 0, pRoot, &spec) != noErr) {
+        LD_cpy(res.errData, "no such path");
+        SendCommandResult(conn, &res);
+        return true;
+    }
+    LD_zero(&pb, sizeof(pb));
+    BlockMoveData(spec.name, pName, spec.name[0] + 1);
+    pb.dirInfo.ioNamePtr = pName;
+    pb.dirInfo.ioVRefNum = spec.vRefNum;
+    pb.dirInfo.ioDrDirID = spec.parID;
+    if (PBGetCatInfoSync(&pb) != noErr || !(pb.dirInfo.ioFlAttrib & 0x10)) {
+        LD_cpy(res.errData, "not a directory");
+        SendCommandResult(conn, &res);
+        return true;
+    }
+    rootDir = pb.dirInfo.ioDrDirID;
+
+    /* does the volume search at all? (HFS does; AppleShare if the server says so) */
+    LD_zero(&vp, sizeof(vp));
+    vp.ioParam.ioVRefNum  = spec.vRefNum;
+    vp.ioParam.ioBuffer   = (Ptr)&vinfo;
+    vp.ioParam.ioReqCount = sizeof(vinfo);
+    if (PBHGetVolParmsSync(&vp) != noErr || !(vinfo.vMAttrib & (1L << bHasCatSearch))) {
+        LD_cpy(res.errData, "this volume does not offer a catalog search - use TREE/F");
+        SendCommandResult(conn, &res);
+        return true;
+    }
+
+    h = NewHandle(0);
+    if (h == NULL) {
+        LD_cpy(res.errData, "out of memory");
+        SendCommandResult(conn, &res);
+        return true;
+    }
+
+    LD_zero(&s1, sizeof(s1));
+    LD_zero(&s2, sizeof(s2));
+    LD_zero(&cs, sizeof(cs));
+    LD_CtoP(name, pName);
+    cs.ioSearchBits = 0;
+    if (name[0]) {
+        s1.hFileInfo.ioNamePtr = pName;
+        cs.ioSearchBits |= fsSBPartialName;
+    }
+    if (byType || byCreator) {
+        s1.hFileInfo.ioFlAttrib = 0x00;          /* files only */
+        s2.hFileInfo.ioFlAttrib = 0x10;
+        cs.ioSearchBits |= fsSBFlAttrib + fsSBFlFndrInfo;
+        if (byType)    { s1.hFileInfo.ioFlFndrInfo.fdType = t;
+                         s2.hFileInfo.ioFlFndrInfo.fdType = (OSType)0xFFFFFFFF; }
+        if (byCreator) { s1.hFileInfo.ioFlFndrInfo.fdCreator = c;
+                         s2.hFileInfo.ioFlFndrInfo.fdCreator = (OSType)0xFFFFFFFF; }
+    }
+    cs.ioVRefNum       = spec.vRefNum;
+    cs.ioMatchPtr      = found;
+    cs.ioReqMatchCount = FIND_BATCH;
+    cs.ioSearchInfo1   = &s1;
+    cs.ioSearchInfo2   = &s2;
+    cs.ioSearchTime    = FIND_CALL_MS;
+    cs.ioCatPosition.initialize = 0;
+    gFdN = gFdNext = 0;                          /* folder verdicts are per search */
+
+    for (;;) {
+        err = PBCatSearchSync(&cs);
+        calls++;
+        for (k = 0; k < cs.ioActMatchCount && !truncated; k++) {
+            char          line[600];
+            short         p;
+            Boolean       isDir;
+            unsigned long mdat;
+            Str63         fn;
+
+            if (!FD_inside(found[k].vRefNum, found[k].parID, rootDir))
+                continue;                        /* outside the folder asked for */
+            if (!FD_path(found[k].vRefNum, found[k].parID, found[k].name, fsRtDirID,
+                         line, 500))
+                continue;
+            p = LD_len(line);
+            LD_zero(&info, sizeof(info));
+            BlockMoveData(found[k].name, fn, found[k].name[0] + 1);
+            info.hFileInfo.ioNamePtr = fn;
+            info.hFileInfo.ioVRefNum = found[k].vRefNum;
+            info.hFileInfo.ioDirID   = found[k].parID;
+            if (PBGetCatInfoSync(&info) != noErr) continue;
+            isDir = (info.hFileInfo.ioFlAttrib & 0x10) != 0;
+            if (isDir) line[p++] = ':';          /* a folder path ends in ':' */
+            line[p++] = '\t';
+            if (isDir) {
+                line[p++] = 'f'; line[p++] = 'l'; line[p++] = 'd'; line[p++] = 'r';
+                line[p++] = '\t'; line[p++] = '\t'; line[p++] = '0';
+                mdat = info.dirInfo.ioDrMdDat;
+            } else {
+                OSType ft = info.hFileInfo.ioFlFndrInfo.fdType;
+                OSType fc = info.hFileInfo.ioFlFndrInfo.fdCreator;
+                line[p++] = (char)(ft >> 24); line[p++] = (char)(ft >> 16);
+                line[p++] = (char)(ft >> 8);  line[p++] = (char)ft;
+                line[p++] = '\t';
+                line[p++] = (char)(fc >> 24); line[p++] = (char)(fc >> 16);
+                line[p++] = (char)(fc >> 8);  line[p++] = (char)fc;
+                line[p++] = '\t';
+                LD_num(line, &p, info.hFileInfo.ioFlLgLen + info.hFileInfo.ioFlRLgLen);
+                mdat = info.hFileInfo.ioFlMdDat;
+            }
+            line[p++] = '\t';
+            LD_unum(line, &p, mdat);
+            line[p++] = '\r';                    /* LF on the wire (see LISTDIR) */
+            FD_append(h, line, p);
+            if (++hits >= maxHits) truncated = true;
+        }
+        if (truncated || err == eofErr) break;
+        if (err == catChangedErr) {              /* catalog changed under us: start over */
+            SetHandleSize(h, 0); hits = 0;
+            cs.ioCatPosition.initialize = 0;
+            continue;
+        }
+        if (err != noErr) {
+            char m[48]; short q = 0;
+            LD_cpy(m, "PBCatSearch error "); q = LD_len(m); LD_num(m, &q, err); m[q] = '\0';
+            if (hits == 0) {
+                LD_cpy(res.errData, m);
+                DisposeHandle(h);
+                SendCommandResult(conn, &res);
+                return true;
+            }
+            partial = true;
+            break;
+        }
+        if (TickCount() - t0 > (unsigned long)FIND_TICKS) { partial = true; break; }
+        SystemTask();                            /* yield between calls */
+    }
+
+    {
+        char  sum[120];
+        short p = 0;
+        sum[p++] = '#'; sum[p++] = ' ';
+        LD_num(sum, &p, hits);    LD_cpy(sum + p, " matches, "); p = LD_len(sum);
+        LD_num(sum, &p, calls);   LD_cpy(sum + p, " calls, ");   p = LD_len(sum);
+        LD_num(sum, &p, (long)(TickCount() - t0)); LD_cpy(sum + p, " ticks"); p = LD_len(sum);
+        if (truncated) { LD_cpy(sum + p, ", truncated (max)"); p = LD_len(sum); }
+        if (partial)   { LD_cpy(sum + p, ", PARTIAL (time limit)"); p = LD_len(sum); }
+        sum[p] = '\0';
+        StatusMessage(sum);
+        sum[p++] = '\r';
+        FD_append(h, sum, p);
+    }
+
+    res.exitCode = 0;
+    res.outData  = h;
+    res.outLen   = GetHandleSize(h);
+    SendCommandResult(conn, &res);
+    DisposeHandle(h);
+    return true;
+}
+
+/* ProcessRequest has no room for another branch (see main.c), so LISTDIR: and
+ * FIND: arrive here together. */
+extern void SetActivity(const char *msg);       /* main.c: top-bar text */
+
+static Boolean FD_prefix(const char *request, const char *proto)
+{
+    short k;
+    for (k = 0; proto[k]; k++) if (request[k] != proto[k]) return false;
+    return true;
+}
+
+Boolean IsListOrFindVerb(const char *request)
+{
+    return (Boolean)(FD_prefix(request, PROTO_LISTDIR) || FD_prefix(request, PROTO_FIND));
+}
+
+Boolean ListOrFindVerb(ABConn *conn, char *request, long requestLen)
+{
+    if (FD_prefix(request, PROTO_FIND)) {
+        SetActivity("FIND");
+        return FindVerb(conn, request, requestLen);
+    }
+    SetActivity("LISTDIR");
+    return ListDirVerb(conn, request, requestLen);
+}

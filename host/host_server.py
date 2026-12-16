@@ -91,6 +91,7 @@ LONG_CMDS = {
     "catenate", "files", "print",
 }
 DEFAULT_TIMEOUT = 15.0
+FIND_TIMEOUT = 60.0    # FIND (0.8d86): the daemon answers within ~40 s, partial if need be
 TREE_TIMEOUT = 120.0   # TREE, walked in the guest (0.8d53): the daemon answers
                        # within ~45 s (plain: stops; /D: goes on in the background)
 LONG_TIMEOUT = 240.0   # multi-MB transfers (large DumpFile/Catenate) over OT
@@ -395,7 +396,7 @@ def _read_bytes(path):
 
 
 # Capabilities a client must not assume from the daemon build alone (MACSTATUS hostfeat=).
-HOST_FEATURES = ("cliptype", "setclock", "memread", "core", "trace", "crash")
+HOST_FEATURES = ("cliptype", "setclock", "memread", "core", "trace", "find", "crash")
 
 ROUTED_VERBS = ("PING", "STATUS-via-mac_status", "DISKINFO", "LISTDIR", "MONITOR",
                 "HOSTSHOT", "HOSTKEY:", "KEYSTAT",
@@ -404,7 +405,7 @@ ROUTED_VERBS = ("PING", "STATUS-via-mac_status", "DISKINFO", "LISTDIR", "MONITOR
                 "CLICK:", "REBOOT", "SHUTDOWN", "SWAPSELF", "QUITDAEMON",
                 "DELETE:", "MKDIR:", "TREE:", "TREE/", "NOTIFY:", "SETCLOCK:",
                 "PTRPLAY:", "PTRSTAT", "PTRSTOP", "MEMREAD:", "CORE", "TRACE:", "HANGKILL",
-                "CRASH")
+                "FIND:", "CRASH")
 
 
 def looks_like_verb(cmd):
@@ -2878,6 +2879,13 @@ def run_control_server(server):
                     # the guest can see (the Chooser's list, headless).
                     args = cmd[len("NBPLOOK:"):] if ":" in cmd else ""
                     resp = server.nbp_lookup(args)
+                    out = resp if resp is not None else "No response"
+                elif cmd.startswith("FIND:"):
+                    # FIND:<root>\t<name>[\t<type>[\t<creator>[\t<max>]]] -> the
+                    # guest's catalog search (0.8d86, PBCatSearch; on AppleShare the
+                    # server searches). The daemon stops itself after 40 s.
+                    log(f"verb: {cmd[:60]!r}")
+                    resp = server.send_raw(cmd, timeout=FIND_TIMEOUT)
                     out = resp if resp is not None else "No response"
                 elif cmd.startswith("TREE:") or cmd.startswith("TREE/"):
                     # TREE[/F][/D]:<path> -> folder tree walked in the daemon
