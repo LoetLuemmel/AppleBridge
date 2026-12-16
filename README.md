@@ -14,7 +14,7 @@ That makes it two things at once:
 - **A low-level remote-control plane for classic Mac OS.** No AI required: the bridge is a
   host server and a guest daemon speaking a plain TCP (or serial) protocol, and anything — a
   script, a CI job, `nc` on a command line — can control, monitor and manage System 7 with it.
-- **A full AI development environment.** 51 MCP tools expose the whole surface to Claude Code
+- **A full AI development environment.** 52 MCP tools expose the whole surface to Claude Code
   out of the box, but you can throw whatever model you want at the problem — frontier models
   already know MPW, THINK C and Inside Macintosh — so software can be written, compiled,
   linked, run and debugged on the Mac in natural language.
@@ -78,7 +78,7 @@ But back to MPW. It's syntax is based on Unix like commands and here the three S
 In total over 6 months of time I established AppleBridge in a bootstrap way. AppleBridge did some heritage from [ClaudeBridge](https://td5.390er.de/claudebridge/) .
 You can already see the REZ part in it and here the programming did really start.
 
-Step-by-step I established 51 MCP tools, that allow Claude Code to access the Macintosh System and almost all toggles of MPW, Think C or even Microsoft FoxPro and yes, you name it!\
+Step-by-step I established 52 MCP tools, that allow Claude Code to access the Macintosh System and almost all toggles of MPW, Think C or even Microsoft FoxPro and yes, you name it!\
 You can become creative yourself and build your own Macintosh software dream. Boundless, if there wouldn't be system limits like memsize or CPU speed.
 
 What doesn't work? - Initially I planned implementing a browser with TLS support, simply looking at modern https:// web pages.\
@@ -157,7 +157,7 @@ sequenceDiagram
 
 ### The four layers
 
-1. **MCP** — Claude Code ↔ `mcp/server.py` over stdio. **Optional**: it adds the 51 tools
+1. **MCP** — Claude Code ↔ `mcp/server.py` over stdio. **Optional**: it adds the 52 tools
    and natural language, and nothing below it depends on it.
 2. **Control** — `mcp/server.py` (or any socket client) ↔ `host_server.py` on `localhost:9001`.
 3. **Bridge** — the guest daemon ↔ `host_server.py` on `:9000`. **The daemon dials OUT**, so
@@ -446,7 +446,7 @@ printf 'LISTDIR:<volume>:AppleBridge:\n\n' | nc localhost 9001
 `<volume>` is your guest's own boot volume — `DISKINFO` above prints it, which is why
 it comes first. It is not the same on two machines.
 
-What MCP adds is the **51 tools** below, and natural language on top of them.
+What MCP adds is the **52 tools** below, and natural language on top of them.
 
 **There is nothing to configure.** `.mcp.json` is committed at the root of this
 repository, Claude Code reads it when it starts in the project directory, and it
@@ -522,13 +522,14 @@ AppleBridge.”** The `mac_status` response should show `host_server_running`,
 
 ## Available MCP Tools
 
-**51 tools**, in two groups. The split matters more than the list: the *command*
+**52 tools**, in two groups. The split matters more than the list: the *command*
 tier needs MPW/ToolServer on the guest, everything else does not — so a guest
 with no compiler is still fully driveable.
 
 | Group | Tools |
 |---|---|
 | **Command tier** (needs ToolServer) | `mpw_execute`, `mac_compile`, `mac_build`, `mac_generate_compilable`, `mac_read_file`, `mac_list_files` |
+| **Find files** (no ToolServer; daemon 0.8d86) | `mac_find_files` — by name, type or creator, through the File Manager's catalog search: on AppleShare the server searches, 12–27 s for a whole volume where `Files -r` timed out after 240 s |
 | **Move bytes, run, observe** | `mac_put_file`, `mac_get_file`, `mac_write_file`, `launch_app`, `mac_https_get`, `mac_screenshot`, `mac_fb_screenshot`, `mac_clipboard_get`, `mac_clipboard_set` (text, and since 0.8d74 pictures: PICT both ways, a PNG preview of what the guest copied) |
 | **Drive the guest** | `mac_type`, `mac_key`, `mac_click`, `mac_pointer`, `mac_menu`, `mac_menu_front`, `mac_host_click`, `mac_host_menu`, `mac_host_type`, `mac_host_move`, `mac_host_screenshot` |
 | **Application vocabulary** | `mac_send_apple_event` — an Apple Event by its codes, to any running program (the low-level door under `mac_ae_call`); `mac_app_catalog` — which programs on a guest are scriptable (walks a volume, reads each program's resource map; cached per guest); `mac_app_terminology` — an application's `aete` read as data: its events (with a ready `parameters` template for `mac_send_apple_event`), classes, properties and enumerations; no ToolServer; for a running program that loads terminology at run time (`scsz`, e.g. the Finder) it asks the program itself (Get AETE); `mac_aete_query` — the cached terminologies of a guest as questions (who understands an event or class, one program's object model, shared classes, script doors), no guest traffic; `mac_ae_call` — calls any catalogued program's event by its own terms (`mac_ae_call("FMP3", "count", {"direct": …, "each": "record"})`), arguments checked on the host, and for an event the file does not declare it asks the running program (the Finder's vocabulary lives there); `mac_aete_query` also answers across programs — one concept under its local names, the path to a class as a ready object reference, what one program can hand to another ([docs/AETE_KNOWLEDGE_GRAPH.md](docs/AETE_KNOWLEDGE_GRAPH.md)); `mac_osax_build` — a new Apple Event command for every program on the Mac: a Scripting Addition generated from a specification (only the C body is the caller's), built with MPW, checked where MPW says nothing (`main` at offset 0, the `aete` read back) and installed; `mac_app_analyze` — for a program **without** a dictionary: does it receive Apple Events (SIZE), which events does it handle undeclared (`aedt`, a safe probe), and every menu command by name, which `mac_menu_front(program, title, name)` then chooses (D-032); `mac_app_enable` — turns one program's events into tools of their own (`filemaker_count`, …) with typed input schemas and JSON object references, announced to the client at run time and registered again at the next server start |
@@ -569,7 +570,7 @@ AppleBridge/
 │   └── Makefile.68k              # MPW makefile
 ├── mcp/                          # Python MCP server (the MCP entry point)
 │   ├── server.py                 # `python -m mcp.server` (see .mcp.json)
-│   ├── tools.py                  # the 51 MCP tools
+│   ├── tools.py                  # the 52 MCP tools
 │   └── mac_connection.py         # talks to host_server.py on :9001
 ├── host/                         # Host server + utilities (Python stdlib)
 │   ├── host_server.py            # the bridge: :9000 daemon socket + :9001 control
@@ -637,7 +638,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d85 ("a hung application is Force-Quit (HANGKILL=)") — the version the
+**Current daemon:** 0.8d86 ("FIND: name search by the catalog (PBCatSearch)") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect
@@ -666,7 +667,7 @@ daemon itself reports, from `mac/vers.r`.
 - **Unattended start**: a boot shepherd that reads the guest's screen and answers the login
   and network dialogs, and a watch that relaunches a hung guest
 - Synthetic keyboard, mouse and menu input; clipboard both ways, text and pictures
-- 51 MCP tools for Claude Code — optional, on top of the control port
+- 52 MCP tools for Claude Code — optional, on top of the control port
 - Encoding conversion (UTF-8/LF ↔ MacRoman/CR)
 - Screenshot capture: the emulated framebuffer, compressed in the guest and decoded to PNG
   on the host

@@ -7296,11 +7296,13 @@ msinstall_reply:
         return ok;
     }
 
-    /* LISTDIR: verb: native directory listing via PBGetCatInfo (no ToolServer). */
-    if (strncmp(request, PROTO_LISTDIR, strlen(PROTO_LISTDIR)) == 0) {
+    /* LISTDIR: verb: native directory listing via PBGetCatInfo (no ToolServer);
+     * FIND: (0.8d86), the catalog search, shares the branch. Not a block of its
+     * own because ProcessRequest is at SC's limit -- one more block and SC stops
+     * with "Internal error compiling ProcessRequest" (measured again 2026-12-16). */
+    if (IsListOrFindVerb(request)) {
         Boolean ok;
-        SetActivity("LISTDIR");
-        ok = ListDirVerb(conn, request, requestLen);
+        ok = ListOrFindVerb(conn, request, requestLen);
         gLastTX = TickCount();
         gTXCount++;
         return ok;

@@ -170,6 +170,43 @@ Path uses : separator and should end with : for directories.""",
         }
     },
     {
+        "name": "mac_find_files",
+        "description": """Find files and folders by name, type or creator on a Mac volume — without ToolServer.
+
+The daemon's FIND verb (0.8d86) runs the File Manager's catalog search
+(PBCatSearch). On an AppleShare volume the SERVER searches (AFP FPCatSearch,
+netatalk too) and only the matches cross the network — use this instead of
+`Files -r … | Search` in mpw_execute, which reads every folder over the wire:
+on 2026-12-16 that held the bridge for 240 s and dropped it, where FIND took
+12–27 s for the whole AppleShare volume.
+
+  root      volume ("AppleShare:") or a folder; a folder only filters the
+            matches — the search itself is volume-wide, so a common name under
+            a small folder still costs a whole-volume search
+  name      part of the name, case-insensitive; may be empty when type or
+            creator is given
+  type, creator   four characters each (short codes are space-padded:
+            "MPS"), restrict to files
+  max       matches to report (default 200, at most 2000)
+
+Returns `matches` (path, type, creator, size, modified; folders end in ':'
+with type 'fldr'), `count`, and `complete` — false when the result was cut at
+`max` (`truncated`) or by the daemon's 40 s limit (`partial`). A volume
+without catalog search (the Unix: shared folder) answers with an error that
+names TREE/F as the alternative.""",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "root": {"type": "string", "description": "Volume or folder to search, e.g. 'AppleShare:' or 'MeinMac:System Folder:'"},
+                "name": {"type": "string", "description": "Part of the name, case-insensitive (empty: any name)"},
+                "type": {"type": "string", "description": "Four-character file type, e.g. 'APPL' (optional)"},
+                "creator": {"type": "string", "description": "Four-character creator, e.g. 'MSHE' (optional)"},
+                "max": {"type": "integer", "description": "Most matches to report (default 200, at most 2000)"}
+            },
+            "required": ["root"]
+        }
+    },
+    {
         "name": "mac_compile",
         "description": """Compile a C source file with MPW's SC, verified by the object file.
 
@@ -1858,6 +1895,90 @@ def _parse_listdir(stdout: str) -> list:
         files.append({"name": name, "type": ftype, "creator": creator,
                       "size": size, "modified": modified})
     return files
+
+
+def _parse_find(stdout: str) -> Dict[str, Any]:
+    """Parse the daemon's FIND reply: LF rows path<TAB>type<TAB>creator<TAB>size
+    <TAB>modSecs, then one summary line `# <n> matches, <calls> calls, <ticks>
+    ticks[, truncated (max)][, PARTIAL (time limit)]`."""
+    import datetime
+    epoch = datetime.datetime(1904, 1, 1)
+    matches, summary = [], ""
+    for line in (stdout or "").replace('\r', '\n').split('\n'):
+        if not line:
+            continue
+        if line.startswith("# "):
+            summary = line[2:]
+            continue
+        parts = line.split('\t')
+        if len(parts) < 5:
+            continue
+        path, ftype, creator, size, modsecs = parts[:5]
+        try:
+            modified = (epoch + datetime.timedelta(seconds=int(modsecs))).strftime("%Y-%m-%d %H:%M")
+        except (ValueError, OverflowError):
+            modified = modsecs
+        try:
+            size = int(size)
+        except ValueError:
+            pass
+        matches.append({"path": path, "type": ftype, "creator": creator,
+                        "size": size, "modified": modified})
+    m = re.search(r"(\d+) calls, (\d+) ticks", summary)
+    return {"matches": matches, "count": len(matches), "summary": summary,
+            "truncated": "truncated" in summary, "partial": "PARTIAL" in summary,
+            "complete": bool(summary) and "truncated" not in summary and "PARTIAL" not in summary,
+            "calls": int(m.group(1)) if m else None,
+            "seconds": round(int(m.group(2)) / 60.0, 1) if m else None}
+
+
+def _find_request(root: str, name: str = "", type: str = "", creator: str = "",
+                  max: Optional[int] = None) -> str:
+    """The FIND wire request. Fields are TAB-separated because a Mac path may
+    hold any character but ':' — and a TAB or line break inside a field would
+    split it, so those are refused rather than sent."""
+    fields = [root or "", name or "", type or "", creator or ""]
+    for f in fields:
+        if any(c in f for c in "\t\r\n"):
+            raise ValueError("a FIND field must not contain a tab or a line break")
+    if len(name or "") > 31:
+        raise ValueError("name: at most 31 characters (a Mac file name is 31)")
+    for label, v in (("type", type), ("creator", creator)):
+        if v and len(v) > 4:
+            raise ValueError(f"{label}: four characters at most, got {v!r}")
+    if max is not None:
+        fields.append(str(int(max)))
+    while len(fields) > 2 and fields[-1] == "":
+        fields.pop()
+    return "FIND:" + "\t".join(fields)
+
+
+def mac_find_files(root: str, name: str = "", type: str = "", creator: str = "",
+                   max: Optional[int] = None) -> Dict[str, Any]:
+    """Find files by name/type/creator with the daemon's FIND verb (PBCatSearch)."""
+    if not (name or type or creator):
+        return {"success": False, "error": "give at least one of name, type, creator"}
+    try:
+        req = _find_request(root, name, type, creator, max)
+    except ValueError as e:
+        return {"success": False, "error": str(e)}
+    try:
+        conn = get_connection()
+        status, stdout, stderr = conn.send_command(req, timeout=70.0)
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+    if status != 0:
+        return {"success": False, "root": root, "error": (stderr or stdout or "FIND failed").strip()}
+    res = _parse_find(stdout)
+    if not res["summary"]:
+        # STATUS:0 without the summary line is not a FIND reply: a daemon older
+        # than 0.8d86, or a host server without the route, hands the verb to
+        # ToolServer, which answers an unknown command with an empty success.
+        return {"success": False, "root": root,
+                "error": "no FIND reply (daemon older than 0.8d86, or the host server lacks the FIND route) — "
+                         "check mac_status build= and hostfeat= for 'find'"}
+    res.update({"success": True, "root": root})
+    return res
 
 
 def mac_list_files(path: str) -> Dict[str, Any]:
@@ -5645,6 +5766,7 @@ TOOL_HANDLERS = {
     "mac_write_file": mac_write_file,
     "mac_read_file": mac_read_file,
     "mac_list_files": mac_list_files,
+    "mac_find_files": mac_find_files,
     "mac_compile": mac_compile,
     "mac_screenshot": mac_screenshot,
     "mac_fb_screenshot": mac_fb_screenshot,
