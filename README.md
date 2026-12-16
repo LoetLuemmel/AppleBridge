@@ -14,7 +14,7 @@ That makes it two things at once:
 - **A low-level remote-control plane for classic Mac OS.** No AI required: the bridge is a
   host server and a guest daemon speaking a plain TCP (or serial) protocol, and anything — a
   script, a CI job, `nc` on a command line — can control, monitor and manage System 7 with it.
-- **A full AI development environment.** 52 MCP tools expose the whole surface to Claude Code
+- **A full AI development environment.** MCP tools expose the whole surface to Claude Code
   out of the box, but you can throw whatever model you want at the problem — frontier models
   already know MPW, THINK C and Inside Macintosh — so software can be written, compiled,
   linked, run and debugged on the Mac in natural language.
@@ -78,7 +78,7 @@ But back to MPW. It's syntax is based on Unix like commands and here the three S
 In total over 6 months of time I established AppleBridge in a bootstrap way. AppleBridge did some heritage from [ClaudeBridge](https://td5.390er.de/claudebridge/) .
 You can already see the REZ part in it and here the programming did really start.
 
-Step-by-step I established 52 MCP tools, that allow Claude Code to access the Macintosh System and almost all toggles of MPW, Think C or even Microsoft FoxPro and yes, you name it!\
+Step-by-step I established MCP tools that allow Claude Code to access the Macintosh System and almost all toggles of MPW, Think C or even Microsoft FoxPro and yes, you name it!\
 You can become creative yourself and build your own Macintosh software dream. Boundless, if there wouldn't be system limits like memsize or CPU speed.
 
 What doesn't work? - Initially I planned implementing a browser with TLS support, simply looking at modern https:// web pages.\
@@ -157,7 +157,7 @@ sequenceDiagram
 
 ### The four layers
 
-1. **MCP** — Claude Code ↔ `mcp/server.py` over stdio. **Optional**: it adds the 52 tools
+1. **MCP** — Claude Code ↔ `mcp/server.py` over stdio. **Optional**: it adds the MCP tools
    and natural language, and nothing below it depends on it.
 2. **Control** — `mcp/server.py` (or any socket client) ↔ `host_server.py` on `localhost:9001`.
 3. **Bridge** — the guest daemon ↔ `host_server.py` on `:9000`. **The daemon dials OUT**, so
@@ -446,7 +446,7 @@ printf 'LISTDIR:<volume>:AppleBridge:\n\n' | nc localhost 9001
 `<volume>` is your guest's own boot volume — `DISKINFO` above prints it, which is why
 it comes first. It is not the same on two machines.
 
-What MCP adds is the **52 tools** below, and natural language on top of them.
+What MCP adds is the **tools** below, and natural language on top of them.
 
 **There is nothing to configure.** `.mcp.json` is committed at the root of this
 repository, Claude Code reads it when it starts in the project directory, and it
@@ -522,7 +522,7 @@ AppleBridge.”** The `mac_status` response should show `host_server_running`,
 
 ## Available MCP Tools
 
-**52 tools**, in two groups. The split matters more than the list: the *command*
+**The tools**, in groups (the count lives in CLAUDE.md, and `mac_app_enable` adds more at run time). The split matters more than the list: the *command*
 tier needs MPW/ToolServer on the guest, everything else does not — so a guest
 with no compiler is still fully driveable.
 
@@ -570,7 +570,7 @@ AppleBridge/
 │   └── Makefile.68k              # MPW makefile
 ├── mcp/                          # Python MCP server (the MCP entry point)
 │   ├── server.py                 # `python -m mcp.server` (see .mcp.json)
-│   ├── tools.py                  # the 52 MCP tools
+│   ├── tools.py                  # the built-in MCP tools
 │   └── mac_connection.py         # talks to host_server.py on :9001
 ├── host/                         # Host server + utilities (Python stdlib)
 │   ├── host_server.py            # the bridge: :9000 daemon socket + :9001 control
@@ -667,7 +667,7 @@ daemon itself reports, from `mac/vers.r`.
 - **Unattended start**: a boot shepherd that reads the guest's screen and answers the login
   and network dialogs, and a watch that relaunches a hung guest
 - Synthetic keyboard, mouse and menu input; clipboard both ways, text and pictures
-- 52 MCP tools for Claude Code — optional, on top of the control port
+- MCP tools for Claude Code — optional, on top of the control port
 - Encoding conversion (UTF-8/LF ↔ MacRoman/CR)
 - Screenshot capture: the emulated framebuffer, compressed in the guest and decoded to PNG
   on the host
