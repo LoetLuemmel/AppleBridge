@@ -863,6 +863,7 @@ class AppleBridgeServer:
         self.client_socket = None
         self.server_socket = None
         self.connected = False
+        self.pending_client = None   # a redial of the same guest, adopted by accept_mac
         self.peer_version = 1     # negotiated protocol version (1 = legacy v0.1)
         self.peer_feat = set()    # capability tokens advertised by a v0.2 daemon
         self.peer_name = ""      # NAME= the daemon reported in HELLO (0.8d48+, D-028); '' = none
@@ -955,20 +956,51 @@ class AppleBridgeServer:
                         return None
                     log(f"serial open failed ({e}); retrying in 3s")
                     time.sleep(3)
-        self.server_socket.settimeout(timeout)
-        try:
-            self.client_socket, addr = self.server_socket.accept()
-        except socket.timeout:
-            return None
-        finally:
-            self.server_socket.settimeout(None)
+        pending, self.pending_client = getattr(self, "pending_client", None), None
+        if pending is not None:
+            self.client_socket, addr = pending      # the guest's redial, taken by refuse_extra_daemons
+        else:
+            self.server_socket.settimeout(timeout)
+            try:
+                self.client_socket, addr = self.server_socket.accept()
+            except socket.timeout:
+                return None
+            finally:
+                self.server_socket.settimeout(None)
         self.connected = True
         self.desynced = None          # a fresh stream is aligned by definition
         self.link_generation += 1
         log(f"Mac connected from {addr} (link {self.link_epoch}:{self.link_generation})")
         return addr
 
-    def refuse_extra_daemons(self):
+    def _probe_name(self, sock, timeout=4.0):
+        """Ask a not-yet-adopted daemon connection who it is: one HELLO without
+        a nonce (stateless on the daemon), its NAME= read back. "" when it does
+        not answer in time or reports none. Its own socket, so it never touches
+        the link a command may be waiting on; the reply is read whole, so the
+        stream is aligned for the real HELLO after adoption."""
+        try:
+            sock.settimeout(timeout)
+            sock.sendall(f"HELLO:{AB_PROTOCOL_VERSION}:\n".encode("ascii"))
+            buf, deadline = b"", time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+                k = buf.find(b"STDERR:")
+                if k >= 0 and (buf.endswith(b"\r\r") or buf.endswith(b"\n\n")) and len(buf) > k + 8:
+                    break
+            return parse_hello_name(buf.decode("mac_roman", errors="replace"))
+        except (OSError, ValueError):
+            return ""
+        finally:
+            try:
+                sock.settimeout(None)
+            except OSError:
+                pass
+
+    def refuse_extra_daemons(self, busy=False):
         """While a daemon is connected, take any FURTHER connection on the daemon
         port, say whose it was, and close it. -> how many were refused.
 
@@ -982,7 +1014,20 @@ class AppleBridgeServer:
         SYNC-OK and then a timeout; at 16:17:38, when that guest restarted, the
         server "connected" the Duo's morning attempt and found it closed. Refusing
         at once turns that into an immediate disconnect on the guest and one log
-        line here that names the address and the likely cause."""
+        line here that names the address and the likely cause.
+
+        A connection whose HELLO reports THIS guest's name (the guest table's,
+        or the name the current link reported) is not a second daemon but the
+        guest redialling: a daemon dials again only when
+        its own link is dead (a crash, a reboot, its watchdog). Refusing it kept
+        the guest out until the host noticed on its own — measured 2026-12-16,
+        BasiliskII crashed during an ILink at 10:29:28, the host held the dead
+        link for the rest of the link's 240 s budget, and the rebooted daemon
+        got no HELLO until 10:33:35. Now the redial is kept as `pending_client`
+        and the dead link is ended: at once when the daemon socket is idle, and
+        with `busy` (a command holds it on the worker thread) by shutting the
+        socket down, which wakes that thread's recv with an error instead of
+        letting it wait out its timeout. accept_mac then adopts the redial."""
         if self.serial_dev or self.server_socket is None or not self.connected:
             return 0
         refused = 0
@@ -998,9 +1043,25 @@ class AppleBridgeServer:
             except OSError:
                 return refused
             try:
-                current = "%s:%s" % self.client_socket.getpeername()[:2]
+                peer = self.client_socket.getpeername()[:2]
+                current = "%s:%s" % peer
             except (OSError, AttributeError, TypeError):
-                current = "another guest"
+                peer, current = None, "another guest"
+            mine = GUEST_NAME or getattr(self, "peer_name", "")
+            name = self._probe_name(extra) if (mine and self.pending_client is None) else ""
+            if name and name == mine:
+                log(f"guest {name!r} redialled from {addr[0]}:{addr[1]} while its link {current} was "
+                    f"still held - that link is dead; ending it"
+                    + (" (a command was in flight: it fails now instead of at its timeout)" if busy else ""))
+                self.pending_client = (extra, addr)
+                if busy:
+                    try:
+                        self.client_socket.shutdown(socket.SHUT_RDWR)   # wakes the worker's recv
+                    except (OSError, AttributeError):
+                        pass
+                else:
+                    self._mark_disconnected("the guest redialled")
+                return refused
             log(f"second daemon from {addr[0]}:{addr[1]} refused: port {self.port} is serving "
                 f"{current} (guest {GUEST_NAME!r}) - check that machine's TCPPORT= in AppleBridge Prefs")
             try:
@@ -3091,6 +3152,9 @@ def run_control_server(server):
                 # connection. Only when no command holds the daemon: a command in
                 # flight is traffic, and a PING now would interleave with it.
                 if not daemon_lock.acquire(blocking=False):
+                    # A command holds the daemon. Still look at the daemon port:
+                    # a redial means the link that command waits on is dead.
+                    server.refuse_extra_daemons(busy=True)
                     last_io = time.monotonic()
                     continue
                 try:
