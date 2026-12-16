@@ -663,6 +663,9 @@ daemon is down (so you can tell WHICH layer is broken):
   - daemon_responding    — did the daemon answer a STAT this call
   - toolserver_running   — is ToolServer ('MPSX') alive (mpw_execute needs it)
   - idle_seconds / missed_heartbeats — link freshness
+  - daemon_busy / busy_seconds / busy_command — a command holds the daemon
+    link right now; the status is answered without it (daemon_responding is
+    then false by construction, not a hang)
   - link_id ("<epoch>:<n>") — identifies THIS daemon link. It changes on every
     reconnect, and across a host-server restart too. Everything else here
     (uptime, rx, tx, err) is cumulative for the daemon PROCESS and continues
@@ -4434,12 +4437,22 @@ def mac_status() -> Dict[str, Any]:
         conn = get_connection()
         status, stdout, stderr = conn.send_command("MACSTATUS", timeout=8.0)
     except Exception as e:
-        # Control port unreachable => the host server itself is down.
+        # Refused => nothing listens: the host server itself is down. A TIMEOUT
+        # is a different answer: something accepted the connection and did not
+        # reply, which an older host server did behind a long command
+        # (2026-12-16, a `Files -r` over AppleShare) — reporting that as "not
+        # running" sent the reader to restart a server that was merely busy.
+        timed_out = isinstance(e, TimeoutError) or "timed out" in str(e).lower() \
+            or "errno 60" in str(e).lower()
         return {
             "success": False,
-            "host_server_running": False,
-            "daemon_connected": False,
+            "host_server_running": None if timed_out else False,
+            "daemon_connected": None if timed_out else False,
             "error": str(e),
+            **({"hint": "the control port accepted the request but did not answer in time — "
+                        "the host server is probably busy with a long command (a host server "
+                        "older than 2026-12-16 serves one request at a time); it is not "
+                        "necessarily down"} if timed_out else {}),
         }
 
     f = {}
@@ -4488,6 +4501,12 @@ def mac_status() -> Dict[str, Any]:
         "link_id": (f"{f['link_epoch']}:{f['link_generation']}"
                     if f.get("link_epoch") and f.get("link_generation") else None),
         "home": f.get("home") or None,   # daemon install folder (for self-update staging)
+        # A command holds the daemon link right now: the host answered without
+        # asking the daemon (a STAT would interleave with the command's reply).
+        # daemon_responding is then 0 by construction, not a sign of a hang.
+        "daemon_busy": _bool("daemon_busy") or False,
+        "busy_seconds": (float(f["busy_seconds"]) if f.get("busy_seconds") else None),
+        "busy_command": f.get("busy_cmd") or None,
         "raw": stdout,
     }
 
