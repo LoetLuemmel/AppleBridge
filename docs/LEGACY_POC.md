@@ -235,7 +235,8 @@ necessary. The records of all three faults are in `tests/fixtures/crash_se30_*.r
   in Mac OS X 10.4 on the G4) the unguarded INIT bombed the Classic startup with error type 7, a privilege
   violation: `MOVEC VBR` (and the recorder's `MOVE SR`) are not allowed where Classic runs extensions
   (2026-12-17). Without it `MEMREAD` still works there; the AE Manager hook would refuse anyway (Pack8 begins
-  `cmpi.w #$5e,d0`, not the 7.6.1 prologue).
+  `cmpi.w #$5e,d0`, not the 7.6.1 prologue). Natively booted Mac OS 9.2.2 on the same G4 starts clean with the
+  guarded build in Extensions and publishes no `'ABcr'`; whether the unguarded INIT would run there is not measured.
 * Bounded everything: ring and slots fixed at boot, reads at most 4 KB, no allocation at interrupt time.
 * No trap calls inside a patch or a handler; registers saved and restored; 24- and 32-bit addressing alike
   (`StripAddress`).
