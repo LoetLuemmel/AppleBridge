@@ -124,6 +124,17 @@ def test_daemon_dispatch_matches_core_exactly():
     assert "strncmp(request, PROTO_TRACE, 6)" in fn           # TRACE: (P3) rides the same branch
 
 
+def test_powerpc_refused_before_any_allocation():
+    """Classic on the G4 bombed on the unguarded INIT (error type 7, 2026-12-17): 'sysa' = 2 bails first."""
+    alloc = first(r"DC\.W\s+tNewPtrSysClear")
+    sysa = first(r"MOVE\.L\s+#'sysa',D0")
+    assert first(r"MOVE\.L\s+#'ABcr',D0") < sysa < alloc
+    lines = code_lines()
+    assert re.search(r"CMPA\.L\s+#2,A0", lines[sysa + 4])
+    assert re.search(r"BEQ\s+Bail", lines[sysa + 5])
+    assert sysa < first(r"\$4E7A,\$0801")                        # before MOVEC VBR
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

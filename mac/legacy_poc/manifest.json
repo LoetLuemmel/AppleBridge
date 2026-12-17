@@ -823,10 +823,18 @@
    "type": "INIT",
    "creator": "ABcr",
    "layout": 4,
-   "rsrc_fork_bytes": 2155,
-   "sha256_resources": "4b29c2331cdac00f30c306dcda2564a76ee4fd9e6d07278c8a2a216ba64f01df",
-   "sha256_macbinary": "d5234042cd85d4f72b3871a2e6e4fc2dc6f5c3a54d61c01ef8571af4942350a7",
-   "built_from": "mac/abcore/abcinit.a after the SE/30 run: TST.B/ST in place of TAS, the call-back guard (ChainSP/ChainTk -> Again), crash slots above a lowered BufPtr (salvage). MPW Asm -model far, Link -rt INIT=0, mbp2013, 2026-12-10"
+   "rsrc_fork_bytes": 2175,
+   "sha256_resources": "fa5c515a3e6859ec3d51ba807b4f320f0b006addcd16584a9d3df581fe4c5c88",
+   "sha256_macbinary": "7fc295c6bc431cb0fc4d85421dfe95e3791d066287991f835b96144605499059",
+   "built_from": "mac/abcore/abcinit.a with the PowerPC guard (Gestalt 'sysa' = 2 -> no install), 20 bytes more, the rest identical. MPW Asm -model far, Link -rt INIT=0, g4 (68k code under Mac OS 9.2.2), 2026-12-17",
+   "proved": "2026-12-17: dev2019 (68k, System 7.6.1) installs it, CORE version 4, ring 1024; g4 native Mac OS 9.2.2 boots clean with it in Extensions and no Gestalt 'ABcr'",
+   "previous": {
+    "rsrc_fork_bytes": 2155,
+    "sha256_resources": "4b29c2331cdac00f30c306dcda2564a76ee4fd9e6d07278c8a2a216ba64f01df",
+    "sha256_macbinary": "d5234042cd85d4f72b3871a2e6e4fc2dc6f5c3a54d61c01ef8571af4942350a7",
+    "built_from": "mac/abcore/abcinit.a after the SE/30 run: TST.B/ST in place of TAS, the call-back guard (ChainSP/ChainTk -> Again), crash slots above a lowered BufPtr (salvage). MPW Asm -model far, Link -rt INIT=0, mbp2013, 2026-12-10",
+    "note": "the bytes the SE/30 ran on 2026-12-10 (git 4073149:mac/legacy_poc/bin/ABCore.bin); no PowerPC guard: bombed Classic on the G4, 2026-12-17"
+   }
   },
   "FaultLab": {
    "file": "bin/FaultLab.bin",
