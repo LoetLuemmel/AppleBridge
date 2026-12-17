@@ -136,3 +136,14 @@ if __name__ == "__main__":
             print(f"FAIL {t.__name__}: {e!r}")
     print(f"\n{len(tests) - failed}/{len(tests)} passed")
     sys.exit(1 if failed else 0)
+
+
+def test_powerpc_refused_before_any_allocation():
+    """Classic on the G4 bombed on the unguarded INIT (error type 7, 2026-12-17): 'sysa' = 2 bails first."""
+    alloc = first(r"DC\.W\s+tNewPtrSysClear")
+    sysa = first(r"MOVE\.L\s+#'sysa',D0")
+    assert first(r"MOVE\.L\s+#'ABcr',D0") < sysa < alloc
+    lines = code_lines()
+    assert re.search(r"CMPA\.L\s+#2,A0", lines[sysa + 4])
+    assert re.search(r"BEQ\s+Bail", lines[sysa + 5])
+    assert sysa < first(r"\$4E7A,\$0801")                        # before MOVEC VBR

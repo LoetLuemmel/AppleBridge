@@ -231,6 +231,11 @@ necessary. The records of all three faults are in `tests/fixtures/crash_se30_*.r
 ## Safety rules
 
 * Shipped disarmed; Shift or Control held at boot skips the install.
+* 68k Macs only: on a PowerPC Mac (Gestalt `'sysa'` = 2) ABCore does not install itself. Under Classic (Mac OS 9.2.2
+  in Mac OS X 10.4 on the G4) the unguarded INIT bombed the Classic startup with error type 7, a privilege
+  violation: `MOVEC VBR` (and the recorder's `MOVE SR`) are not allowed where Classic runs extensions
+  (2026-12-17). Without it `MEMREAD` still works there; the AE Manager hook would refuse anyway (Pack8 begins
+  `cmpi.w #$5e,d0`, not the 7.6.1 prologue).
 * Bounded everything: ring and slots fixed at boot, reads at most 4 KB, no allocation at interrupt time.
 * No trap calls inside a patch or a handler; registers saved and restored; 24- and 32-bit addressing alike
   (`StripAddress`).

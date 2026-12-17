@@ -5,7 +5,8 @@
 * A System 7 extension ('INIT' 0, type INIT, creator 'ABcr'), on the boot-INIT idiom of
 * mac/journal/msinit.a. At startup it
 *   1. skips the install if Shift or Control is held (KeyMap byte $17B, bits 0 and 3);
-*   2. skips it if Gestalt 'ABcr' already answers (a second copy of the extension);
+*   2. skips it if Gestalt 'ABcr' already answers (a second copy of the extension), and on a PowerPC Mac
+*      (Gestalt 'sysa' = 2): Classic runs it where its privileged instructions bomb (2026-12-17);
 *   3. copies the Blob below into the SYSTEM heap: a 20-byte Gestalt stub, the 64-byte control block
 *      (docs/LEGACY_POC.md, "Control block"), the recorder and one stub + slot per patched trap;
 *   4. allocates the trace ring (1024 x 32 bytes) and two crash slots (2 x 1 KB), cleared;
@@ -90,6 +91,14 @@ AbcInit         PROC    EXPORT
         DC.W    tGestalt
         TST.W   D0
         BEQ     Bail
+
+        MOVE.L  #'sysa',D0               ; a PowerPC Mac (2): not installed. Classic under Mac OS X 10.4 runs
+        DC.W    tGestalt                 ; it where MOVEC VBR below is a privilege violation (error type 7,
+        TST.W   D0                       ; G4, 2026-12-17); the recorder's MOVE SR would be one too
+        BNE.S   Is68k                    ; no 'sysa' (older 68k System software): a 68k Mac
+        CMPA.L  #2,A0
+        BEQ     Bail
+Is68k
 
         BSR     BlobLen                  ; A2 = the blob in the system heap
         DC.W    tNewPtrSysClear
