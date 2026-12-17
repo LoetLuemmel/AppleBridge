@@ -88,10 +88,39 @@ class TheOpenItemParser(unittest.TestCase):
         self.assertEqual(ledger_diff.open_items("- [x] **Shipped** — *Done*\n"), [])
 
 
+class ThePageNamesItsPRs(unittest.TestCase):
+    """2026-12-17: one unrelated edit moved the stamp, and the tool said "in
+    step" while #395-#405 were named nowhere on the page."""
+
+    def _pr(self, n):
+        return {"number": n, "mergedAt": "2026-12-16T10:00:00Z", "title": "t"}
+
+    def test_a_pr_named_nowhere_is_reported(self):
+        body = "- [x] **A** — *Done ([PR #394](https://x/pull/394))*"
+        got = ledger_diff.unnamed([self._pr(394), self._pr(395)], body)
+        self.assertEqual([p["number"] for p in got], [395])
+
+    def test_a_link_alone_names_it(self):
+        self.assertEqual(ledger_diff.unnamed([self._pr(401)], "see https://x/pull/401"), [])
+
+    def test_a_longer_number_does_not_name_a_shorter_one(self):
+        self.assertEqual(len(ledger_diff.unnamed([self._pr(39)], "#395 and /pull/3950")), 1)
+
+    def test_only_this_repos_ledger_is_read_for_names(self):
+        """The other workstream's page never names AppleBridge PRs."""
+        self.assertEqual(ledger_diff.MENTION_PAGES, {(ledger_diff.SECTION, ledger_diff.LEDGER)})
+
+    def test_the_pr_list_reaches_the_whole_window(self):
+        """134 PRs merged in the 30 days before 2026-12-17: a 50-row cap would
+        cut the window short and let the oldest ones pass unread."""
+        src = open(ledger_diff.__file__, encoding="utf-8").read()
+        self.assertIn('"--limit", "300"', src)
+
+
 if __name__ == "__main__":
     import sys as _s
     runner = unittest.TextTestRunner(verbosity=2)
     suite = unittest.TestSuite(
         unittest.defaultTestLoader.loadTestsFromTestCase(t)
-        for t in (EveryLedgerIsChecked, TheOpenItemParser))
+        for t in (EveryLedgerIsChecked, TheOpenItemParser, ThePageNamesItsPRs))
     _s.exit(0 if runner.run(suite).wasSuccessful() else 1)

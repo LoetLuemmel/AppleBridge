@@ -10,6 +10,14 @@ them side by side.
 This is that side-by-side, as one command: the ledger's own `updated` stamp
 versus `gh pr list`. It reconciles nothing by itself — it says what to look at.
 
+The stamp alone is not enough. Any edit moves it — on 2026-12-17 one sentence
+about an unrelated item made the tool report "in step" while eleven merged PRs
+(#395-#405) were named nowhere on the page. So the AppleBridge ledger is also
+read for the PRs themselves: every PR merged in the last MENTION_DAYS days must
+appear on it as `#N` or `/pull/N`. A PR left out on purpose is named in the
+ledger's "Merged without an entry" line, which is a decision on the page and
+not a silence.
+
     host/tools/ledger_diff.py                # fetch the stamp, list newer PRs
     host/tools/ledger_diff.py --open         # ...and the ledger's open items
     host/tools/ledger_diff.py --quiet        # print only when something is out of step
@@ -74,6 +82,18 @@ def _configured_ledgers():
 LEDGERS = _configured_ledgers()
 REPO = os.environ.get("APPLEBRIDGE_REPO", "LoetLuemmel/AppleBridge")
 
+# The page that tracks THIS repo's PRs. The other ledgers belong to other
+# workstreams: every AppleBridge PR would be "unnamed" there by design.
+MENTION_PAGES = {(SECTION, LEDGER)}
+MENTION_DAYS = 30
+
+
+def unnamed(prs, body):
+    """PRs whose number appears nowhere on the page, as `#N` or `/pull/N`.
+    `#3950` does not name #395, and neither does `#395` name #39."""
+    return [p for p in prs
+            if not re.search(r"(?:#|/pull/)%d(?!\d)" % p["number"], body)]
+
 
 def fetch_ledger(quiet=False, section=None, slug=None):
     """-> (updated_iso, body). Raises SystemExit with a usable message.
@@ -110,7 +130,7 @@ def merged_since(date, quiet=False):
     try:
         out = subprocess.run(
             ["gh", "pr", "list", "--repo", REPO, "--state", "merged",
-             "--search", f"merged:>={date}", "--limit", "50",
+             "--search", f"merged:>={date}", "--limit", "300",
              "--json", "number,title,mergedAt,url"],
             capture_output=True, text=True, timeout=60, check=True).stdout
     except FileNotFoundError:
@@ -172,12 +192,24 @@ def main():
         else:
             cutoff = _moment(updated)
             newer = [p for p in prs if _moment(p["mergedAt"]) > cutoff]
+        missing = []
+        if body and (section, slug) in MENTION_PAGES:
+            floor = (datetime.datetime.now(datetime.timezone.utc)
+                     - datetime.timedelta(days=MENTION_DAYS)).date().isoformat()
+            seen = {p["number"] for p in newer}
+            missing = [p for p in unnamed(merged_since(floor, args.quiet), body)
+                       if p["number"] not in seen]
         if newer:
             drift = True
             lines.append(f"{label:<18}: last edited {updated}, {len(newer)} PR(s) since")
             for p in newer:
                 lines.append(f"    #{p['number']:<4} {p['mergedAt'][:16].replace('T', ' ')}  {p['title']}")
-        else:
+        if missing:
+            drift = True
+            lines.append(f"{label:<18}: {len(missing)} PR(s) of the last {MENTION_DAYS} days named nowhere on the page")
+            for p in missing:
+                lines.append(f"    #{p['number']:<4} {p['mergedAt'][:16].replace('T', ' ')}  {p['title']}")
+        if not newer and not missing:
             lines.append(f"{label:<18}: last edited {updated} — in step")
 
     unreachable = any(u is None for _, _, _, u, _ in pages)
