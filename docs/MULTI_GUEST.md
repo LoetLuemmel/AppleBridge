@@ -200,7 +200,7 @@ PocketShaver (SheepShaver for iOS/iPadOS, Mac OS 8.6-9.0.4) on an iPad is a `hw`
 watchers - there is no emulator process on this Mac to watch or restart.
 
 ```
-ipad        9100    9101     hw
+ipad        9100    9101     hw  usb=<the iPad's UDID> screen=1112x834
 ```
 
 - **Network:** PocketShaver's slirp NAT. Guest TCP/IP manual `10.0.2.15`, router `10.0.2.2`, DNS `10.0.2.3`; the
@@ -213,8 +213,14 @@ ipad        9100    9101     hw
   session is lost (2026-12-18, twice). Auto-Lock *Never* while it works.
 - **`Unix` only after a cold start:** the host-folder volume (the app's Documents folder, not this Mac's share) is
   missing after *Special → Restart* inside Mac OS; relaunch the app instead.
-- **Host-side tools do not apply:** everything that drives this Mac's emulator window (`mac_host_*`, the `cliclick`
-  paths) has no window to drive; a menu is reached with `mac_pointer`'s `menu` gesture.
+- **A picture while the guest is blocked (2026-12-18):** with the iPad on USB, `usb=` and `screen=` make
+  `mac_host_screenshot` take the iPad's own screen over USB (`host/ios_screen.py`, the QuickTime road through
+  CoreMediaIO: no root, no daemon; ~5 s; the 1600x1200 frame scaled to the guest's 1112x834, so `region` is in guest
+  coordinates; the reply says `via: usb`). `idevicescreenshot` fails on iPadOS 17 ("Invalid service"), and
+  pymobiledevice3 needs a root tunnel. The UDID is `idevice_id -l`'s. Two captures back to back can miss the
+  device for a few seconds; the tool waits up to 20 s for it.
+- **The other host-side tools do not apply:** `mac_host_click`/`menu`/`type`/`move` drive this Mac's emulator window
+  and there is none; a menu is reached with `mac_pointer`'s `menu` gesture.
 
 ## Daemon changes
 

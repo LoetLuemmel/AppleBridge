@@ -14,8 +14,12 @@
 #                     restart policy) and that hangs on a warm restart. Default: restart=reboot.
 #   boot=<seconds>    how long mac_reboot waits for the daemon to return (30..1800, default 150) - for a slow
 #                     boot such as a G4 under native Mac OS 9 (boot=420).
+#   usb=<UDID>        the guest runs on a USB-attached iOS device (PocketShaver): mac_host_screenshot takes the
+#                     device's screen over USB (host/ios_screen.py) - a picture while the daemon is blocked.
+#   screen=<W>x<H>    with usb=: the guest's screen size, so that picture is in guest coordinates.
 #
 #dev       9000    9001     -                         /Users/you/Documents/Basilisk/BasiliskII.app
 #second    9010    9011     you@192.0.2.20            /Users/you/Documents/BasiliskII/BasiliskII.app
 #duo       9040    9041     hw
 #c2        9030    9031     you@192.0.2.4             /home/you/basilisk (docker)   restart=shutdown
+#ipad      9100    9101     hw  usb=00008027-0123456789abcdef screen=1112x834
