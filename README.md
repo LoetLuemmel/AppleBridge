@@ -646,7 +646,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d88 ("TYPES: types a secret, masked in the console") — the version the
+**Current daemon:** 0.8d89 ("removes ABJournalDRVR old at startup too") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect

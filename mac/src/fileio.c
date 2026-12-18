@@ -1691,11 +1691,14 @@ OSErr FindAppFileBySignature(OSType creator, FSSpec *spec)
  * the daemon's own startup none of these can be running: the daemon is the new
  * file, and the watchdog that launched it is the new watchdog. A copy that IS
  * open (an alias still pointing at it) refuses with fBsyErr and is left alone.
+ * "ABJournalDRVR old" since 0.8d89: the installer renames the driver file aside
+ * too, and only here, before the first journal verb opens it, is it closed.
  * -> how many files were removed.
  */
 short RemoveOldBinaries(void)
 {
-    static const char *kOthers[2] = { "AppleBridgeWatchdog old", "AppleBridgeConfig old" };
+    static const char *kOthers[3] = { "AppleBridgeWatchdog old", "AppleBridgeConfig old",
+                                      "ABJournalDRVR old" };
     ProcessSerialNumber psn;
     ProcessInfoRec      info;
     FSSpec              self, old;
@@ -1709,7 +1712,7 @@ short RemoveOldBinaries(void)
     if (GetProcessInformation(&psn, &info) != noErr) return 0;
 
     if (MakeSibling(&self, " old", &old) == noErr && FSpDelete(&old) == noErr) removed++;
-    for (k = 0; k < 2; k++) {
+    for (k = 0; k < 3; k++) {
         for (i = 0; kOthers[k][i] && i < 63; i++) name[i + 1] = (unsigned char)kOthers[k][i];
         name[0] = (unsigned char)i;
         if (FSMakeFSSpec(self.vRefNum, self.parID, name, &old) == noErr && FSpDelete(&old) == noErr)

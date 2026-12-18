@@ -121,6 +121,8 @@ static Boolean gHadPrefs = true; /* did this Mac already have AppleBridge Prefs?
 static OSErr   gJournalErr = fnfErr;
 /* The same for the control panel. */
 static OSErr   gCpErr = fnfErr;
+static short   gAsideRemoved = 0;  /* "<leaf> old" copies deleted after this install */
+static short   gAsideLeft = 0;     /* ...still open, left for the daemon's next start */
 
 /* Memory profile (2026-11-21). The daemon's SIZE asks 12 MB preferred / 8 MB
  * minimum — headroom for 4 MB replies on the emulators. On a 12 MB PowerBook
@@ -613,6 +615,30 @@ static void AsideName(ConstStr255Param base, Str255 out)
     out[0] = (unsigned char)(n + 4);
 }
 
+/* Delete the "<leaf> old" copies this or an earlier install renamed aside (R14, 2026-12-18).
+ * Nothing removed them but the daemon at its next start, and only three of the four: an
+ * "AppleBridge old" started by hand on the Duo cost the prefs their TCPPORT=/NAME=. A copy
+ * that is still OPEN (the running daemon or watchdog, a journaling driver the daemon has
+ * loaded) refuses with fBsyErr and is counted as left: the daemon removes it when it
+ * next starts, before it opens anything (RemoveOldBinaries). */
+static void RemoveAsideCopies(short vRef, long dirID)
+{
+    static const char *kAside[4] = { LEAF_DAEMON, LEAF_WATCHDOG, LEAF_CONFIG, LEAF_JOURNAL };
+    Str255 leaf, aside;
+    FSSpec spec;
+    OSErr  err;
+    short  i;
+
+    for (i = 0; i < 4; i++) {
+        CtoP(kAside[i], leaf);
+        AsideName(leaf, aside);
+        if (FSMakeFSSpec(vRef, dirID, aside, &spec) != noErr) continue;   /* none: the usual case */
+        err = FSpDelete(&spec);
+        if (err == noErr) gAsideRemoved++;
+        else              gAsideLeft++;
+    }
+}
+
 /* Make `dst` replaceable. -> noErr when the name is free to be re-created.
  *
  * The old code called FSpDelete and IGNORED the result, which is wrong in the
@@ -982,6 +1008,13 @@ static void WriteInstallLog(void)
         else if (gJournalErr == fnfErr) mystrcat(buf, "not in this payload (normal)");
         else { mystrcat(buf, "FAILED - error "); LogErrNum(buf, gJournalErr); }
         LogLine(buf, "");
+        mystrcat(buf, "older copies ('... old'): ");
+        CatNum(buf, (long)gAsideRemoved); mystrcat(buf, " removed");
+        if (gAsideLeft) {
+            mystrcat(buf, ", "); CatNum(buf, (long)gAsideLeft);
+            mystrcat(buf, " still open - the daemon removes them at its next start");
+        }
+        LogLine(buf, "");
         LogPad(buf, LEAF_CP, 24);
         if (gCpErr == noErr)       mystrcat(buf, "copied to Control Panels");
         else if (gCpErr == fnfErr) mystrcat(buf, "not in this payload (normal)");
@@ -1143,6 +1176,7 @@ static void DoInstallRun(void)
      * install: an optional extra must not cost somebody their bridge. */
     gJournalErr = CopyBinary(srcV, srcD, dstV, dstD, LEAF_JOURNAL);
     gCpErr = CopyCdev(srcV, srcD);
+    RemoveAsideCopies(dstV, dstD);
 
     /* Size the installed daemon to this machine (see gProfilePrefK). A failure
      * here does not fail the install — the daemon still runs with its built-in
