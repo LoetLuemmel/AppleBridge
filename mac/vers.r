@@ -234,16 +234,16 @@
 
 resource 'vers' (1) {
     0x00, 0x80,          /* 0.8.0 in BCD: major=0, minor=8, bugfix=0 */
-    development, 0x88,   /* development stage, non-release revision 68 (BCD) */
+    development, 0x89,   /* development stage, non-release revision 89 (BCD) */
     verUS,
-    "0.8d88",            /* short version -> Finder "Version" column + Get Info */
-    "AppleBridge 0.8d88 - TYPES: types a secret, masked in the console"  /* long -> Get Info */
+    "0.8d89",            /* short version -> Finder "Version" column + Get Info */
+    "AppleBridge 0.8d89 - removes ABJournalDRVR old at startup too"  /* long -> Get Info */
 };
 
 resource 'vers' (2) {
     0x00, 0x80,
-    development, 0x88,
+    development, 0x89,
     verUS,
-    "0.8d88",
+    "0.8d89",
     "AppleBridge"        /* the shared/suite version line */
 };
