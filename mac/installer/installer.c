@@ -115,6 +115,7 @@ static char    gStatus2[160];   /* line 2: where the prefs went */
 static char    gStatus3[160];   /* line 3: what is still needed */
 static char    gStatus4[160];   /* line 4: the optional extra */
 static Boolean gHadPrefs = true; /* did this Mac already have AppleBridge Prefs? (R14, 2026-12-18) */
+static const char *gOlderPrefs = NULL; /* where an older copy was found and used: "in the Trash" / "on the desktop" */
 /* Result of copying the OPTIONAL journaling driver. fnfErr = the payload has
  * none, which is normal and silent; anything else is worth telling, because an
  * install that quietly lacks it answers every journal verb with fnfErr. */
@@ -615,6 +616,27 @@ static void AsideName(ConstStr255Param base, Str255 out)
     out[0] = (unsigned char)(n + 4);
 }
 
+/* With no prefs in the Preferences folder, look for the copy somebody moved away: the Trash
+ * and the desktop of the boot volume, which is where a dragged-out file lands (R14; on the
+ * Duo the prefs vanished just before an install and the kit's half-empty set replaced them,
+ * 2026-11-21). A copy found is only READ: it stays where it is, so nothing the user can
+ * see moves, and the window names the place. -> the place's name, or NULL. */
+static const char *LoadOlderPrefs(AppPrefs *p)
+{
+    static const OSType     kWhere[2] = { kTrashFolderType, kDesktopFolderType };
+    static const char      *kName[2]  = { "in the Trash", "on the desktop" };
+    short  v, k;
+    long   d;
+    FSSpec spec;
+
+    for (k = 0; k < 2; k++) {
+        if (FindFolder(kOnSystemDisk, kWhere[k], kDontCreateFolder, &v, &d) != noErr) continue;
+        if (FSMakeFSSpec(v, d, "\pAppleBridge Prefs", &spec) != noErr) continue;
+        if (LoadPrefsFrom(p, &spec)) return kName[k];
+    }
+    return NULL;
+}
+
 /* Delete the "<leaf> old" copies this or an earlier install renamed aside (R14, 2026-12-18).
  * Nothing removed them but the daemon at its next start, and only three of the four: an
  * "AppleBridge old" started by hand on the Duo cost the prefs their TCPPORT=/NAME=. A copy
@@ -1041,6 +1063,10 @@ static void WriteInstallLog(void)
 
     if (gInstalled) {
         LogLine(buf, "--- prefs written ---");
+        mystrcat(buf, "taken from: ");
+        if (gHadPrefs)        LogLine(buf, "this Mac's Preferences folder");
+        else if (gOlderPrefs) { mystrcat(buf, "an older copy "); LogLine(buf, gOlderPrefs); }
+        else                  LogLine(buf, "the kit only - this Mac had none");
         mystrcat(buf, "IP=");
         LogLine(buf, gPrefs.ip[0] ? gPrefs.ip : "(empty - the host address is not set yet)");
         mystrcat(buf, "NET=");
@@ -1222,6 +1248,7 @@ static void DoInstallRun(void)
      * Duo that is how TCPPORT=/NAME= were lost (2026-11-21, the file most likely moved away just before
      * the install). Say so in the window and the log rather than write it quietly. */
     gHadPrefs = LoadPrefs(&gPrefs);
+    if (!gHadPrefs) gOlderPrefs = LoadOlderPrefs(&gPrefs);
     /* Carry an old WIN= into "AppleBridge Window" before SavePrefs below drops
      * it (0.8d49). Without this the Duo's daemon lost its window position on the
      * first install of 0.8d49 (2026-11-21). An existing window file wins. */
@@ -1297,7 +1324,11 @@ static void DoInstallRun(void)
     gStatus2[0] = '\0';
     if (gHadPrefs)
         mystrcat(gStatus2, "Prefs in the Preferences folder (AppleBridge Prefs), this Mac's settings kept.");
-    else
+    else if (gOlderPrefs) {
+        mystrcat(gStatus2, "No AppleBridge Prefs in the Preferences folder: the copy ");
+        mystrcat(gStatus2, gOlderPrefs);
+        mystrcat(gStatus2, " was used, and left there.");
+    } else
         mystrcat(gStatus2, "This Mac had no AppleBridge Prefs: the kit's were used. A second guest: "
                            "set Port and Name in AppleBridgeConfig.");
 
