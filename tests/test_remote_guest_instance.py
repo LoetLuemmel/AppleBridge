@@ -105,8 +105,31 @@ def test_guest_remote():
         check(f"{mod} routes through guest_remote", "guest_remote.active()" in open(os.path.join(HOST, mod)).read())
 
 
+def test_not_connected_message():
+    """2026-12-18: PocketShaver on the iPad (a `hw` row) was told to check BasiliskII and etherhelpertool, a program
+    that was never involved. A remote guest's reply names the remote checks; a local guest keeps the doctor's reason."""
+    code = ("import sys; sys.path.insert(0, %r); import host_server as h\n"
+            "class D:\n"
+            "    def collect(self): return {}\n"
+            "    def short_reason(self, r): return 'DOCTOR-REASON.'\n"
+            "print(h.not_connected_message(True, 'ipad', D()))\n"
+            "print(h.not_connected_message(False, '', D()))\n"
+            "print(h.not_connected_message(False, '', None))\n") % HOST
+    e = {k: v for k, v in os.environ.items() if not k.startswith("APPLEBRIDGE_")}
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=e, cwd=HOST, timeout=60)
+    lines = r.stdout.strip().splitlines()[-3:] if r.stdout.strip() else ["", "", r.stderr[-300:]]
+    remote, local, bare = (lines + ["", "", ""])[:3]
+    check("remote guest: named, no local emulator hint", "'ipad'" in remote and "BasiliskII" not in remote
+          and "doctor" not in remote.lower() and "TCPPORT=" in remote, remote)
+    check("local guest: the doctor's reason is used", "DOCTOR-REASON." in local and "bridge_doctor" in local, local)
+    check("local guest without a doctor: the old hint stays", "etherhelpertool" in bare, bare)
+    src = open(os.path.join(HOST, "host_server.py")).read()
+    check("the dispatch uses it", "not_connected_message(REMOTE_GUEST, GUEST_NAME" in src)
+
+
 if __name__ == "__main__":
     test_defaults_unchanged(); test_variables_reach_the_module()
     test_refusal_precedes_the_daemon_check(); test_launch_scripts_carry_the_second_instance(); test_mcp_side(); test_guest_remote()
+    test_not_connected_message()
     print(f"\n{PASS}/{PASS + FAIL} passed")
     sys.exit(1 if FAIL else 0)
