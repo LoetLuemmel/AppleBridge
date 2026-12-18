@@ -47,6 +47,20 @@ def test_installer_says_when_this_mac_had_no_prefs():
     assert len(text) < 160, len(text)          # gStatus2 is char[160]
 
 
+def test_installer_looks_for_an_older_copy_only_without_prefs():
+    assert "if (!gHadPrefs) gOlderPrefs = LoadOlderPrefs(&gPrefs);" in INSTALLER
+    body = INSTALLER[INSTALLER.index("static const char *LoadOlderPrefs"):][:900]
+    assert "kTrashFolderType" in body and "kDesktopFolderType" in body
+    assert "kDontCreateFolder" in body
+    # only READ: no delete, rename or move of the copy found
+    assert not re.search(r"FSpDelete|FSpRename|FSpCatMove|SavePrefs", body)
+    # the kit is read FIRST, so an older copy of this Mac's own prefs overrides it
+    assert INSTALLER.index("LoadPrefsFrom(&gPrefs, &kitPrefs)") < INSTALLER.index("LoadOlderPrefs(&gPrefs);")
+    longest = len("No AppleBridge Prefs in the Preferences folder: the copy "
+                  "on the desktop" " was used, and left there.")
+    assert longest < 160, longest
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
