@@ -234,16 +234,16 @@
 
 resource 'vers' (1) {
     0x00, 0x80,          /* 0.8.0 in BCD: major=0, minor=8, bugfix=0 */
-    development, 0x87,   /* development stage, non-release revision 68 (BCD) */
+    development, 0x88,   /* development stage, non-release revision 68 (BCD) */
     verUS,
-    "0.8d87",            /* short version -> Finder "Version" column + Get Info */
-    "AppleBridge 0.8d87 - AFPMOUNT by IP address (AFP over TCP)"  /* long -> Get Info */
+    "0.8d88",            /* short version -> Finder "Version" column + Get Info */
+    "AppleBridge 0.8d88 - TYPES: types a secret, masked in the console"  /* long -> Get Info */
 };
 
 resource 'vers' (2) {
     0x00, 0x80,
-    development, 0x87,
+    development, 0x88,
     verUS,
-    "0.8d87",
+    "0.8d88",
     "AppleBridge"        /* the shared/suite version line */
 };

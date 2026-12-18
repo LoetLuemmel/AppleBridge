@@ -4956,11 +4956,13 @@ static void KeyStatVerb(ABConn *conn)
     gTXCount++;
 }
 
-/* TYPE:<text> verb, out of ProcessRequest for the same reason (0.8d73). */
+/* TYPE:<text> verb, out of ProcessRequest for the same reason (0.8d73).
+ * TYPES:<text> (0.8d88) types the same way; only the console line differs. */
 static void TypeVerb(ABConn *conn, char *request, long requestLen)
 {
     char responseBuffer[RESP_SCRATCH];
-    long base = (long)strlen(PROTO_TYPE), n = 0;
+    long base = (request[4] == 'S') ? (long)strlen(PROTO_TYPES) : (long)strlen(PROTO_TYPE);
+    long n = 0;
     while (request[base + n] && request[base + n] != '\r' &&
            request[base + n] != '\n' && (base + n) < requestLen) n++;
     SetActivity("TYPE");
@@ -5053,6 +5055,9 @@ Boolean ProcessRequest(ABConn *conn, char *request, long requestLen)
         short mask = (strncmp(request, PROTO_AFPMOUNT,
                               strlen(PROTO_AFPMOUNT)) == 0) ? 3 : -1;
         short colons = 0;
+        /* TYPES: carries a typed secret (a password into a dialog): keep the verb, mask all of it.
+         * After the declarations: SC is C89 (a statement before one is "expression expected"). */
+        if (strncmp(request, PROTO_TYPES, strlen(PROTO_TYPES)) == 0) mask = 0;
         for (vk = 0; vk < LOG_W - 5 && request[vk] &&
                      request[vk] != '\r' && request[vk] != '\n'; vk++) {
             if (mask >= 0 && request[vk] == ':' && colons++ == mask) break;
@@ -6249,8 +6254,10 @@ Boolean ProcessRequest(ABConn *conn, char *request, long requestLen)
         return true;
     }
 
-    /* TYPE:<text> verb: inject a run of characters into the front app. */
-    if (strncmp(request, PROTO_TYPE, strlen(PROTO_TYPE)) == 0) {
+    /* TYPE:<text> verb: inject a run of characters into the front app.
+     * TYPES:<text> too (a password, masked in the console): one 4-byte compare here,
+     * TypeVerb tells them apart - ProcessRequest sits at SC's size limit (0.8d73). */
+    if (strncmp(request, PROTO_TYPE, 4) == 0) {
         TypeVerb(conn, request, requestLen);
         return true;
     }

@@ -490,13 +490,21 @@ the Process Manager delivers to whatever app is frontmost — e.g. one just
 brought up with launch_app. Pairs with mac_screenshot to drive-and-verify a GUI.
 
 Text only (no Command/Option/Shift modifiers — use mac_key for special keys).
-Include a carriage return (\\r) to press Return. Bounded to 1024 chars/call.""",
+Include a carriage return (\\r) to press Return. Bounded to 1024 chars/call.
+
+secret: true for a password or any text that must not be logged — it is typed
+the same way but shows as TYPES:*** in the host log and the daemon's console,
+and the reply does not echo it (daemon 0.8d88+).""",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "text": {
                     "type": "string",
                     "description": "Characters to type into the front app"
+                },
+                "secret": {
+                    "type": "boolean",
+                    "description": "Mask the text in every log and the reply (passwords)"
                 }
             },
             "required": ["text"]
@@ -2697,29 +2705,45 @@ def _inject(verb: str, label_fields: Dict[str, Any]) -> Dict[str, Any]:
         return {"success": False, "error": str(e), **label_fields}
 
 
-def mac_type(text: str) -> Dict[str, Any]:
+_TYPE_SECRET_BUILD = (0, 8, 88)
+
+
+def mac_type(text: str, secret: bool = False) -> Dict[str, Any]:
     """Type text into the front app via the daemon's TYPE verb.
 
     Long bursts are split into small chunks with brief gaps: a freshly activated
     app flushes its event queue and can swallow the first keystrokes of a big
     burst, so chunking keeps a long string lossless. A bare CR (\\r) inside the
     text becomes a Return key (KEY:13); other characters ride a TYPE verb.
+
+    secret=True (a password into a dialog, 2026-12-18) rides TYPES: instead: the
+    host log and the daemon's console show TYPES:*** only, and the reply never
+    carries the text. A TYPE: line used to put a typed AppleShare password into
+    the host log in clear. An older daemon or host would hand the unknown verb to
+    ToolServer - with the secret in an MPW error - so they are refused, not tried.
     """
     import time as _time
+    if secret:
+        if _version_key(_daemon_build()) < _TYPE_SECRET_BUILD or not _host_has("typesecret"):
+            return {"success": False, "text": "***",
+                    "error": "secret typing needs daemon 0.8d88+ and a host server that routes TYPES: "
+                             "(mac_update_daemon, host/deploy_host.sh); nothing was typed"}
+    verb = "TYPES:" if secret else "TYPE:"
+    shown = "***" if secret else text
     payload = text.replace("\n", "\r")
     CHUNK = 12
-    last = {"success": True, "text": text}
+    last = {"success": True, "text": shown}
     i = 0
     while i < len(payload):
         ch = payload[i]
         if ch == "\r":                       # Return as a real key event
-            last = _inject("KEY:13:36", {"text": text})
+            last = _inject("KEY:13:36", {"text": shown})
             i += 1
         else:
             j = i
             while j < len(payload) and payload[j] != "\r" and (j - i) < CHUNK:
                 j += 1
-            last = _inject("TYPE:" + payload[i:j], {"text": text})
+            last = _inject(verb + payload[i:j], {"text": shown})
             i = j
         if not last.get("success"):
             return last

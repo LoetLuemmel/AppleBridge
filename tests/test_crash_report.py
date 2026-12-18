@@ -151,7 +151,7 @@ def test_daemon_and_host_route_crash():
     assert "strncmp(request, PROTO_CRASH, 5)" in VERBS and "return CrashVerb(" in VERBS
     assert "if (mask & kCrashBit) (void)CrashHook(b);" in VERBS
     assert '"CRASH")' in HOST and 'elif cmd == "CRASH" or cmd.startswith("CRASH:"):' in HOST
-    assert '"crash")' in HOST
+    assert '"crash"' in HOST.split("HOST_FEATURES = ", 1)[1].split(")", 1)[0]
 
 
 class Guest:

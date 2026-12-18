@@ -646,7 +646,7 @@ AppleBridge/
 
 ## Status
 
-**Current daemon:** 0.8d87 ("AFPMOUNT by IP address (AFP over TCP)") — the version the
+**Current daemon:** 0.8d88 ("TYPES: types a secret, masked in the console") — the version the
 daemon itself reports, from `mac/vers.r`.
 
 - TCP bridge, NAT-reversed (the guest dials OUT), with an asynchronous connect
