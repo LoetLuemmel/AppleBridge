@@ -359,6 +359,21 @@ static void FSSpecToPath(const FSSpec *spec, char *path)
     mystrcpy(path, acc);
 }
 
+/* Re-read the shared file right before every write, then change only what the user just changed
+ * (R14, the ledger's "rewritten by whoever saves last", 2026-12-18). This panel stays open for as long
+ * as somebody likes; meanwhile the daemon writes WIN=/CONSOLE=, AppleBridge CP writes APP= and CHROME=,
+ * a host writes the file by hand. Saving the copy read at launch put all of that back the way it was.
+ * Starts from the defaults, so a key somebody removed stays removed instead of returning from memory.
+ * A missing or unreadable file leaves gPrefs as it is. Static: an AppPrefs is several KB.
+ * The helper list is refilled too: it showed the launch-time list until the next Add (2026-12-18). */
+static void FillHelperList(void);
+static void FreshPrefs(void)
+{
+    static AppPrefs fresh;
+    PrefsDefaults(&fresh);
+    if (LoadPrefs(&fresh)) { gPrefs = fresh; FillHelperList(); }
+}
+
 /* Standard File picker -> append an APP= path to prefs, save, reload. */
 static void AddHelperApp(void)
 {
@@ -397,6 +412,7 @@ static void AddHelperApp(void)
     }
 
     FSSpecToPath(&reply.sfFile, path);
+    FreshPrefs();                               /* the list as it is NOW, not at launch */
     if (path[0] && gPrefs.appCount < PREFS_MAX_APPS) {
         mystrncpy(gPrefs.apps[gPrefs.appCount], path, PREFS_PATH_LEN - 1);
         gPrefs.apps[gPrefs.appCount][PREFS_PATH_LEN - 1] = '\0';
@@ -550,6 +566,7 @@ static void SaveHostIP(void)
         return;
     }
 
+    FreshPrefs();
     strcpy(gPrefs.ip, buf);
     gPrefs.tcpPort = port;
     strcpy(gPrefs.name, nameText);
@@ -763,7 +780,13 @@ static void SyncButtons(void)
 static void RemoveHelperApp(void)
 {
     short row, k;
+    char  victim[PREFS_PATH_LEN];
     if (!HelperSelected(&row) || row >= gPrefs.appCount) return;
+    /* By NAME, not by row: the file may have gained or lost a line since the list was filled. */
+    mystrcpy(victim, gPrefs.apps[row]);
+    FreshPrefs();
+    for (row = 0; row < gPrefs.appCount && strcmp(gPrefs.apps[row], victim) != 0; row++) ;
+    if (row >= gPrefs.appCount) { FillHelperList(); return; }   /* already gone */
     for (k = row; k < gPrefs.appCount - 1; k++)
         mystrcpy(gPrefs.apps[k], gPrefs.apps[k + 1]);
     gPrefs.appCount--;
@@ -1144,6 +1167,7 @@ static void HandleClick(EventRecord *ev)
                          ctl == gSerialRadio) {
                     /* Pick a networking service, reflect it in the radios, and
                      * persist it. The daemon re-reads NET= and swaps live. */
+                    FreshPrefs();
                     gPrefs.transport = (ctl == gMacTCPRadio) ? kTransportMacTCP
                                      : (ctl == gSerialRadio) ? kTransportSerial
                                      : kTransportOT;
@@ -1151,23 +1175,27 @@ static void HandleClick(EventRecord *ev)
                     SavePrefs(&gPrefs);
                 }
                 else if (ctl == gSys7Radio || ctl == gNeXTRadio) {
+                    FreshPrefs();
                     gPrefs.chrome = (ctl == gSys7Radio) ? 1 : 0;
                     SyncTransportRadios();
                     SavePrefs(&gPrefs);
                 }
                 else if (ctl == gHangBox) {
                     /* The daemon re-reads HANGKILL= within ~5 s and arms or disarms the switch. */
+                    FreshPrefs();
                     gPrefs.hangKill = GetControlValue(gHangBox) ? 0 : gHangLast;
                     SyncTransportRadios();
                     SavePrefs(&gPrefs);
                 }
                 else if (ctl == gHangRadio[0] || ctl == gHangRadio[1] || ctl == gHangRadio[2]) {
                     gHangLast = (ctl == gHangRadio[0]) ? kHangVals[0] : (ctl == gHangRadio[1]) ? kHangVals[1] : kHangVals[2];
+                    FreshPrefs();
                     if (gPrefs.hangKill > 0) gPrefs.hangKill = gHangLast;
                     SyncTransportRadios();
                     SavePrefs(&gPrefs);
                 }
                 else if (ctl == gPortARadio || ctl == gPortBRadio) {
+                    FreshPrefs();
                     gPrefs.serialPortB = (ctl == gPortBRadio);
                     SyncTransportRadios();
                     SavePrefs(&gPrefs);
@@ -1176,6 +1204,7 @@ static void HandleClick(EventRecord *ev)
                     short i;
                     for (i = 0; i < 4; i++) {
                         if (ctl == gBaudRadio[i]) {
+                            FreshPrefs();
                             gPrefs.serialBaud = kBaudVals[i];
                             SyncTransportRadios();
                             SavePrefs(&gPrefs);

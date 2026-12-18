@@ -114,6 +114,7 @@ static char    gStatus[160];    /* line 1: what happened */
 static char    gStatus2[160];   /* line 2: where the prefs went */
 static char    gStatus3[160];   /* line 3: what is still needed */
 static char    gStatus4[160];   /* line 4: the optional extra */
+static Boolean gHadPrefs = true; /* did this Mac already have AppleBridge Prefs? (R14, 2026-12-18) */
 /* Result of copying the OPTIONAL journaling driver. fnfErr = the payload has
  * none, which is normal and silent; anything else is worth telling, because an
  * install that quietly lacks it answers every journal verb with fnfErr. */
@@ -1182,7 +1183,11 @@ static void DoInstallRun(void)
         if (FSMakeFSSpec(srcV, srcD, "\pAppleBridge Prefs", &kitPrefs) == noErr)
             (void)LoadPrefsFrom(&gPrefs, &kitPrefs);   /* absent is fine */
     }
-    LoadPrefs(&gPrefs);
+    /* No prefs of its own means everything below comes from the kit, which is written for the FIRST
+     * guest: a second guest would dial port 9000 under no name and be served as another guest. On the
+     * Duo that is how TCPPORT=/NAME= were lost (2026-11-21, the file most likely moved away just before
+     * the install). Say so in the window and the log rather than write it quietly. */
+    gHadPrefs = LoadPrefs(&gPrefs);
     /* Carry an old WIN= into "AppleBridge Window" before SavePrefs below drops
      * it (0.8d49). Without this the Duo's daemon lost its window position on the
      * first install of 0.8d49 (2026-11-21). An existing window file wins. */
@@ -1256,7 +1261,11 @@ static void DoInstallRun(void)
        so no single line can be guaranteed to fit — splitting it is what makes
        the layout predictable rather than lucky. */
     gStatus2[0] = '\0';
-    mystrcat(gStatus2, "Prefs in the Preferences folder (AppleBridge Prefs).");
+    if (gHadPrefs)
+        mystrcat(gStatus2, "Prefs in the Preferences folder (AppleBridge Prefs), this Mac's settings kept.");
+    else
+        mystrcat(gStatus2, "This Mac had no AppleBridge Prefs: the kit's were used. A second guest: "
+                           "set Port and Name in AppleBridgeConfig.");
 
     gStatus3[0] = '\0';
     if (gPrefs.ip[0] == '\0')
