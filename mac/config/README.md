@@ -33,6 +33,12 @@ closes with its close box or **File ▸ Quit**.
   and Shift-Tab move between the fields, so a guest set up from outside (keys, no clicks)
   can fill all three. Port and name take effect at the daemon's next start. The installer
   already carries both from the kit's prefs.
+- **Small screens** (2026-12-18) — the full window is 492 high. Where it does not fit
+  (512×342 SE/30 or PowerBook 100, 640×400 Duo, 640×480), the banner goes and the groups
+  split over two pages behind **Connection** / **More** radios at the top: Status, Host and
+  Network on the first, Console Look, Hung Applications and Helpers on the second, 290 high
+  each. Chosen once at start from `screenBits`; a large screen shows the one-page window as
+  before. A `-d FORCE_COMPACT` build shows the compact layout on any screen, for testing.
 - **Network** — three radios (**Open Transport** / **MacTCP** / **Serial**), written as
   `NET=OT` / `NET=MacTCP` / `NET=Serial`. Open Transport is the default; MacTCP is the
   lighter, pre-OT-capable backend; **Serial** reaches Ethernet-less machines over the
