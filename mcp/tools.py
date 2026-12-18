@@ -673,9 +673,17 @@ releases the button. `steps`: raw [[ticks, x, y, button], ...] for exact control
 
 Moves the emulated mouse to (x, y) in global screen coordinates and posts a
 mouse-down/up there, poking the low-memory button state so tracked controls
-(buttons, menus) register a real press. Pair with mac_screenshot to read a
+(buttons, checkboxes) register a real press. Pair with mac_screenshot to read a
 dialog, then click its button. Coordinates are screen pixels (origin top-left;
-the screen is 1024×768).
+the size is the guest's own: 1024×768 on the dev guests, 1112×834 on
+PocketShaver on the iPad).
+
+MENUS: a click cannot open a menu - there is no press held for MenuSelect to
+track (docs/INPUT_MODIFIERS_AND_MENUS.md, FoxPro). Use mac_pointer with
+{"menu": [title_x, item_y]}: it presses on the title, glides to the item and
+releases there. Seen again 2026-12-18 on PocketShaver (Mac OS 9.0.4, whose
+menus are otherwise "sticky"): a click on the Apple menu under Word 4 opened
+nothing; mac_pointer opened its About box.
 
 Pass `count` = 2 for a double-click (open a Finder item, select a word) or 3 for
 a triple-click. Pass `modifiers` for a shift-click (extend a selection) or
