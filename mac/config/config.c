@@ -553,19 +553,45 @@ static void NextFocus(Boolean back)
  * Add.../Remove beside the list). Autostart is a checkbox, because it is a
  * state, not two commands. */
 #define kW            460
-#define kH            492           /* unchanged by the port/name row: the helper list gave up one row for it.
-                                       Still taller than a 512x342 screen - "Compact-Mac window sizing" on
-                                       the ledger, a layout question of its own */
+/* Two layouts (2026-12-18). The full window is 492 high; a 512x342 compact Mac (SE/30, PowerBook 100) has about
+ * 300 lines under the menu bar and a title bar, and 640x480 or a PowerBook Duo's 640x400 are short too - the
+ * window used to be shoved up until its title bar sat under the menu bar. Where it does not fit, the banner goes
+ * and the groups split over two pages behind a two-button switch at the top: Connection (status, host, network)
+ * and More (console look, hung applications, helpers), each page 290 high. The layout is chosen once, at start,
+ * from the screen; every position below reads these variables, not constants. */
+static Boolean gCompact = false;
+static short   gPage = 0;               /* compact only: 0 = Connection, 1 = More */
+static short   gH = 492;
+static short   gStatusT = 66, gHostT = 128, gNetT = 214, gLookT = 320, gHangT = 360, gHelpT = 400;
+static ControlHandle gPage0Radio = NULL, gPage1Radio = NULL;
+#define kH            gH
 #define kMargin       12
 #define kGeneva       3
 #define rAboutAlert   303
 
-#define kGStatus_T    66
-#define kGHost_T      128
-#define kGNet_T       214
-#define kGLook_T      320
-#define kGHang_T      360
-#define kGHelp_T      400
+#define kGStatus_T    gStatusT
+#define kGHost_T      gHostT
+#define kGNet_T       gNetT
+#define kGLook_T      gLookT
+#define kGHang_T      gHangT
+#define kGHelp_T      gHelpT
+#define kFullH        492
+
+/* Decide the layout from the screen: the window, a title bar (~20) and the menu bar (20) must fit. */
+static void ChooseLayout(void)
+{
+#ifdef FORCE_COMPACT
+    gCompact = true;                    /* a test build: the compact layout on any screen */
+#else
+    gCompact = (Boolean)(qd.screenBits.bounds.bottom < kFullH + 44);
+#endif
+    if (!gCompact) return;
+    gH = 290;
+    gStatusT = 34; gHostT = 96; gNetT = 182;        /* page Connection */
+    gLookT = 34;   gHangT = 76; gHelpT = 118;       /* page More */
+}
+
+static Boolean OnPage(short page) { return (Boolean)(!gCompact || gPage == page); }
 
 static Boolean IsColorPort(void)
 {
@@ -719,8 +745,9 @@ static void DrawContent(void)
     SetPort(gWin);
     r = gWin->portRect;
     EraseRect(&r);
-    DrawHeader();
+    if (!gCompact) DrawHeader();
 
+    if (OnPage(0)) {
     /* Status */
     SetRect(&r, kMargin, kGStatus_T, kW - kMargin, kGStatus_T + 52);
     DrawGroup(&r, "\pStatus");
@@ -760,6 +787,9 @@ static void DrawContent(void)
     MoveTo(24, kGNet_T + 71);
     DrawString("\pSpeed:");
     Note(24, kGNet_T + 89, "\pPort and speed take effect the next time AppleBridge starts.");
+    }
+
+    if (OnPage(1)) {
 
     /* Console look */
     SetRect(&r, kMargin, kGLook_T, kW - kMargin, kGLook_T + 32);
@@ -777,10 +807,11 @@ static void DrawContent(void)
     if (gList) LUpdate(gWin->visRgn, gList);
     if (gPrefs.appCount == 0) Note(gListBox.left + 4, gListBox.top + 14, "\p(none)");
     Note(gListBox.left, kH - kMargin - 6, "\pStarted with AppleBridge, ToolServer first.");
+    }
 
     TextFont(0); TextSize(12);
     DrawControls(gWin);
-    if (gGifReady) GifDrawFrame(gWin, gLogoFrame, &gLogoRect);
+    if (gGifReady && !gCompact) GifDrawFrame(gWin, gLogoFrame, &gLogoRect);
 }
 
 /* Reflect gPrefs into the transport + serial radios, and dim the serial
@@ -811,9 +842,45 @@ static void SyncTransportRadios(void)
     for (i = 0; i < 4; i++) HiliteControl(gBaudRadio[i], hi);
 }
 
+/* Show or hide one control. A helper, not a function pointer: ShowControl and HideControl are inline traps,
+ * and an inline trap has no address to take. */
+static void Vis(ControlHandle c, Boolean visible)
+{
+    if (c == NULL) return;
+    if (visible) ShowControl(c); else HideControl(c);
+}
+
+/* Compact only: show one page's controls, hide the other's, and move the keys accordingly. */
+static void ShowPage(short page)
+{
+    short i;
+    Boolean p0, p1;
+    if (!gCompact) return;
+    gPage = page;
+    p0 = (Boolean)(page == 0); p1 = (Boolean)(page == 1);
+    SetControlValue(gPage0Radio, p0 ? 1 : 0);
+    SetControlValue(gPage1Radio, p1 ? 1 : 0);
+    Vis(gAutoBox, p0); Vis(gSetIPBtn, p0); Vis(gOTRadio, p0); Vis(gMacTCPRadio, p0); Vis(gSerialRadio, p0);
+    Vis(gPortARadio, p0); Vis(gPortBRadio, p0);
+    for (i = 0; i < 4; i++) Vis(gBaudRadio[i], p0);
+    Vis(gSys7Radio, p1); Vis(gNeXTRadio, p1); Vis(gHangBox, p1);
+    for (i = 0; i < 3; i++) Vis(gHangRadio[i], p1);
+    Vis(gAddBtn, p1); Vis(gRemoveBtn, p1);
+    if (gList) { Vis((**gList).vScroll, p1); LSetDrawingMode(p1, gList); }
+    if (gFocus) { if (p0) TEActivate(gFocus); else TEDeactivate(gFocus); }
+    InvalRect(&gWin->portRect);
+}
+
 static void MakeControls(void)
 {
     Rect r;
+
+    if (gCompact) {
+        SetRect(&r, 22, 8, 132, 24);
+        gPage0Radio = NewControl(gWin, &r, "\pConnection", true, 1, 0, 1, 2, 0);
+        SetRect(&r, 142, 8, 222, 24);
+        gPage1Radio = NewControl(gWin, &r, "\pMore", true, 0, 0, 1, 2, 0);
+    }
 
     /* Status: autostart is a state, so a checkbox (checkBoxProc = 1). */
     SetRect(&r, 22, kGStatus_T + 30, 340, kGStatus_T + 46);
@@ -928,6 +995,7 @@ static void MakeControls(void)
 
     SyncTransportRadios();
     SyncButtons();
+    ShowPage(0);
 }
 
 /* ---- menus: Apple, File, Edit (the HIG minimum) -------------------------- */
@@ -1009,7 +1077,7 @@ static void HandleClick(EventRecord *ev)
         GlobalToLocal(&pt);
         /* The field first: it is not a control, so FindControl would miss it
          * and the click would fall through to the window background. */
-        {
+        if (OnPage(0)) {
             TEHandle hit = NULL;
             if (gIPField && PtInRect(pt, &gIPBox))   hit = gIPField;
             if (gPortField && PtInRect(pt, &gPortBox)) hit = gPortField;
@@ -1020,14 +1088,17 @@ static void HandleClick(EventRecord *ev)
                 return;
             }
         }
-        if (gList && PtInRect(pt, &gListBox)) {
+        if (gList && OnPage(1) && PtInRect(pt, &gListBox)) {
             LClick(pt, ev->modifiers, gList);
             SyncButtons();
             return;
         }
         if (FindControl(pt, gWin, &ctl)) {
             if (TrackControl(ctl, pt, NULL)) {
-                if (ctl == gAutoBox) {
+                if (gCompact && (ctl == gPage0Radio || ctl == gPage1Radio)) {
+                    ShowPage(ctl == gPage0Radio ? 0 : 1);
+                }
+                else if (ctl == gAutoBox) {
                     if (GetControlValue(gAutoBox)) RemoveAutostart();
                     else                           InstallAutostart();
                 }
@@ -1152,8 +1223,9 @@ int main(void)
      * file does not exist yet, so the daemon's own newer value always wins. */
     if (!LoadWinPrefs(&gPrefs)) (void)SaveWinPrefs(&gPrefs);
 
+    ChooseLayout();
     SetRect(&bounds, 0, 0, kW, kH);
-    OffsetRect(&bounds, 40, 44);
+    OffsetRect(&bounds, gCompact ? 26 : 40, 44);
     if (bounds.bottom > qd.screenBits.bounds.bottom - 4)          /* a small screen */
         OffsetRect(&bounds, 0, (short)(qd.screenBits.bounds.bottom - 4 - bounds.bottom));
     gWin = NewCWindow(NULL, &bounds, "\pAppleBridge Config", true,
@@ -1161,7 +1233,7 @@ int main(void)
     SetPort(gWin);
 
     /* The banner's logo, upper left (installer_logo.r). */
-    GifLoad();
+    if (!gCompact) GifLoad();       /* compact: no banner, and no logo ticking for nothing */
     if (gGifReady) {
         SetRect(&gLogoRect, kMargin, 9, (short)(kMargin + gGif.w), (short)(9 + gGif.h));
         gLogoNext = TickCount();
@@ -1202,6 +1274,7 @@ int main(void)
                      * events where synthetic clicks never arrive, so a button
                      * with no key equivalent is where remote setup stops. */
                     if (ch == 13 || ch == 3) { SaveHostIP(); DrawContent(); break; }
+                    if (!OnPage(0)) break;          /* compact, page More: no field to type into */
                     if (ch == 9) { NextFocus((ev.modifiers & shiftKey) != 0); break; }   /* Tab */
                     if (gFocus) {
                         TEKey(ch, gFocus);
@@ -1214,7 +1287,7 @@ int main(void)
                 case activateEvt:
                     if ((WindowPtr)ev.message == gWin) {
                         Boolean on = (ev.modifiers & activeFlag) != 0;
-                        if (gFocus) { if (on) TEActivate(gFocus); else TEDeactivate(gFocus); }
+                        if (gFocus && OnPage(0)) { if (on) TEActivate(gFocus); else TEDeactivate(gFocus); }
                         if (gList) LActivate(on, gList);
                     }
                     break;
@@ -1229,7 +1302,7 @@ int main(void)
                     }
                     break;
             }
-        } else if (gFocus) {
+        } else if (gFocus && OnPage(0)) {
             TEIdle(gFocus);         /* blink the caret; TE does nothing on its own */
         }
     }
