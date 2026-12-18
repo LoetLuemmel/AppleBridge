@@ -33,7 +33,10 @@ closes with its close box or **File ▸ Quit**.
   Below it, **Port** and **Name** write `TCPPORT=` and `NAME=` (2026-12-18): a second
   guest must dial its own port and say its own name from the hub's guest table (D-028),
   or it dials 9000 and takes the first guest's link. Empty Port means 9000. Set saves all
-  three or none: the port must be 1-65535, the name letters, digits, `-`, `_`, `.`. Tab
+  three or none: the address must be four numbers (a.b.c.d) or empty, the port 1-65535,
+  the name at most 31 letters, digits, `-`, `_`, `.`, and a port other than 9000 needs a name
+  (the host serves a nameless daemon with only a warning, so a nameless guest on another's port
+  would be served as that guest). Tab
   and Shift-Tab move between the fields, so a guest set up from outside (keys, no clicks)
   can fill all three. Port and name take effect at the daemon's next start. The installer
   already carries both from the kit's prefs.

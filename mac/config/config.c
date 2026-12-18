@@ -478,6 +478,32 @@ static Boolean NameOK(const char *s)
     return true;
 }
 
+/* IP=: the daemon reads it with ParseIPAddress (transport.c), which takes digits and dots and never
+ * complains - "192.168.3" becomes 0.192.168.3 and the daemon dials that, silently. So the field takes
+ * exactly what the parser understands: four numbers 0-255, or nothing (unconfigured, R2). */
+static Boolean IPOK(const char *s)
+{
+    short parts = 0, digits = 0, n;
+    long v = 0;
+    if (s[0] == 0) return true;
+    for (n = 0; ; n++) {
+        char c = s[n];
+        if (c >= '0' && c <= '9') {
+            if (++digits > 3) return false;
+            v = v * 10 + (c - '0');
+        } else if (c == '.' || c == 0) {
+            if (digits == 0 || v > 255) return false;
+            parts++; digits = 0; v = 0;
+            if (c == 0) break;
+            if (parts > 3) return false;
+        } else return false;
+    }
+    return (Boolean)(parts == 4);
+}
+
+/* The field's raw length, before FieldText trims or truncates it. */
+static short FieldLen(TEHandle te) { return (*te)->teLength; }
+
 static void SaveHostIP(void)
 {
     char buf[PREFS_IP_LEN], portText[16], nameText[PREFS_NAME_LEN];
@@ -511,9 +537,18 @@ static void SaveHostIP(void)
     }
     /* Nothing is saved unless all three are right: a half-saved set is a guest that dials the right host
      * on the wrong port. */
+    if (!IPOK(buf)) { SetIPMsg("\paddress: four numbers like 192.168.3.232"); return; }
     port = ParsePort(portText);
     if (port < 0) { SetIPMsg("\pport: a number 1-65535, or empty for 9000"); return; }
+    if (FieldLen(gNameField) > PREFS_NAME_LEN - 1) { SetIPMsg("\pname: at most 31 characters"); return; }
     if (!NameOK(nameText)) { SetIPMsg("\pname: letters, digits, - _ . only"); return; }
+    /* A guest on its own port must say who it is. The host accepts a NAMELESS daemon with a warning
+     * (old daemons, one-at-a-time migration), so a nameless guest on another guest's port would be
+     * served as that guest - the one wrong set-up the name check exists to stop (D-028). */
+    if (port != 0 && port != 9000 && nameText[0] == 0) {
+        SetIPMsg("\pname: needed with a port other than 9000");
+        return;
+    }
 
     strcpy(gPrefs.ip, buf);
     gPrefs.tcpPort = port;
