@@ -116,6 +116,13 @@ def boot_out(label, run=_run):
         os.remove(path)
 
 
+def identity_hint(g):
+    """What the guest itself must carry. A disk copied from another guest keeps that guest's TCPPORT=/NAME= and then
+    dials the other row (2026-12-18: the iPad's copy of the SheepShaver disk took sheepshaver's link every few s)."""
+    return (f"guest prefs: TCPPORT={g.daemon_port} NAME={g.name} - a copied disk keeps its original's; "
+            f"set them with host/tools/guest_prefs.py {g.name} --peer <guest ip> [--via <row it dials now>]")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--dry-run", action="store_true")
@@ -156,6 +163,7 @@ def main(argv=None):
               f"{g.ctrl_port}, {'this Mac' if g.local else 'real hardware' if g.hardware else g.ssh}")
         for kind in g.kinds:
             print(f"    {g.label(kind)}")
+        print("    " + identity_hint(g))
     for lbl in remove:
         print(f"remove (no longer in the table): {lbl}")
     if args.dry_run:
