@@ -199,8 +199,8 @@ Two panels write the same `AppleBridge Prefs`:
 
 | AppleBridgeConfig (application) | AppleBridge CP (control panel) |
 |---|---|
-| ![AppleBridgeConfig 0.8d60: the logo banner, then the Status, Host, Network, Console Look and Helper Applications groups](images/config-panel-0.8d60.png) | ![AppleBridge CP: daemon and autostart lights, host IP, helper list, Add Helper App and Remove, Console System 7 / NeXT](images/control-panel-cdev-0.8d60.png) |
-| everything: host IP, networking service, serial port and baud, helper apps, autostart, console look | the everyday subset: status lights, host IP (shown), helper apps, console look |
+| ![AppleBridgeConfig 0.8d87: the logo banner, then the Status, Host (address, Port, Name), Network, Console Look, Hung Applications and Helper Applications groups](images/config-panel-0.8d87.png) | ![AppleBridge CP: daemon and autostart lights, host IP, helper list, Add Helper App and Remove, Console System 7 / NeXT](images/control-panel-cdev-0.8d60.png) |
+| everything: host IP, port and name (a second guest, D-028), networking service, serial port and baud, helper apps, autostart, console look | the everyday subset: status lights, host IP (shown), helper apps, console look |
 
 **Console look** chooses the frame of the daemon's Verbose console (`CHROME=` in the
 prefs). **NeXT** is the default; **System 7** draws it the Macintosh way — scroll bars

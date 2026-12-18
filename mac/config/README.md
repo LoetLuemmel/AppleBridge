@@ -4,7 +4,11 @@ A small foreground control-panel app for the **faceless** AppleBridge daemon
 (creator `'ABrg'`, `onlyBackground` — no window of its own). The daemon is meant
 to run continuously, so this app is where a human configures and supervises it.
 
-![AppleBridgeConfig 0.8d60](../../docs/images/config-panel-0.8d60.png)
+![AppleBridgeConfig 0.8d87](../../docs/images/config-panel-0.8d87.png)
+
+On a 512×342 screen (the real SE/30), the same program as two pages:
+
+![Compact, page Connection](../../docs/images/config-panel-compact-1-0.8d87.png) ![Compact, page More](../../docs/images/config-panel-compact-2-0.8d87.png)
 
 ## What it does
 

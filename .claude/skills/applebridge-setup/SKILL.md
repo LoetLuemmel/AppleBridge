@@ -17,7 +17,7 @@ this Mac's one address `.232` on its own **daemon port**; this Mac runs one `hos
 `./install_guests.py` writes host server + hang watch + dialog watch per row and removes agents of rows that are gone
 (re-run after every edit; `deploy_host.sh` syncs code, not configuration). A full run restarts **every** guest's
 agents and drops their live links — for one new or changed row use `--guest <name>` (2026-10-26). The guest's side is `TCPPORT=` and `NAME=` in
-its AppleBridge Prefs (daemon 0.8d48+); an instance **refuses a guest reporting another name** (`HELLO: REFUSED`), so a
+its AppleBridge Prefs (daemon 0.8d48+) — typed into AppleBridgeConfig's **Port** and **Name** fields since 2026-12-18 (PR #422), no text editing; an instance **refuses a guest reporting another name** (`HELLO: REFUSED`), so a
 guest on the wrong port cannot be served as another guest. The 9001 row keeps the single-guest label and log; other rows
 get `…-<name>` (`/tmp/applebridge_server_<name>.log`). A guest on another Mac runs with `APPLEBRIDGE_REMOTE_GUEST=1`
 and **refuses every `HOST*` verb** — they act on this Mac's own screen and mouse. Host scripts take the guest by control port
