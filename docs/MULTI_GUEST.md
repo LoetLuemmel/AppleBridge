@@ -219,8 +219,10 @@ ipad        9100    9101     hw  usb=<the iPad's UDID> screen=1112x834
   `mac_host_screenshot` take the iPad's own screen over USB (`host/ios_screen.py`, the QuickTime road through
   CoreMediaIO: no root, no daemon; ~5 s; the 1600x1200 frame scaled to the guest's 1112x834, so `region` is in guest
   coordinates; the reply says `via: usb`). `idevicescreenshot` fails on iPadOS 17 ("Invalid service"), and
-  pymobiledevice3 needs a root tunnel. The UDID is `idevice_id -l`'s. Two captures back to back can miss the
-  device for a few seconds; the tool waits up to 20 s for it.
+  pymobiledevice3 needs a root tunnel. The UDID is `idevice_id -l`'s. After a capture the iPad is off the device list
+  for a few seconds, and a process that searches during that gap keeps it off (measured 2026-12-18: back-to-back
+  captures alternated ok / miss). So the first look is 4 s, a miss is followed by 8 s with no process, then a full
+  20 s search: a capture right after another takes ~20-25 s instead of failing, one with a pause before it ~5 s.
 - **The other host-side tools do not apply:** `mac_host_click`/`menu`/`type`/`move` drive this Mac's emulator window
   and there is none; a menu is reached with `mac_pointer`'s `menu` gesture.
 - **A front app's menu without aiming (Route B, 2026-12-18):** put `ABMenuInit` (`mac/journal/msinit.a`, 449 bytes)
