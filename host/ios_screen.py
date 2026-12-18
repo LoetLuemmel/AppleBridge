@@ -22,10 +22,17 @@ import hashlib
 import os
 import subprocess
 import sys
+import time
 
 SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ios_screenshot.swift")
 BIN_DIR = os.path.expanduser("~/.applebridge/bin")
 TIMEOUT = 60          # discovery (20 s) + the frame (15 s) + start-up, with room
+# A capture session leaves the iPad off the device list for a few seconds, and a process that SEARCHES during that
+# gap keeps it off: measured 2026-12-18, back-to-back captures alternated ok / 20 s miss, and a fresh search right
+# after a miss missed again, while 5-10 s with no process at all brought the device back every time. So: look
+# briefly, and on a miss stand back before the full search.
+FIRST_WAIT = 4        # s: the first, short look (a present iPad is found in ~1-2 s)
+QUIET = 8             # s: no process at all before the second look
 
 
 class IOSScreenError(RuntimeError):
@@ -47,9 +54,11 @@ def binary_path(source=SOURCE, bin_dir=BIN_DIR):
     return os.path.join(bin_dir, f"ios_screenshot-{digest}")
 
 
-def build_args(binary, out, device, screen=None, region=None):
+def build_args(binary, out, device, screen=None, region=None, wait=None):
     """The tool's command line."""
     args = [binary, out, device]
+    if wait is not None:
+        args += ["--wait", str(int(wait))]
     if screen:
         args += ["--size", str(screen[0]), str(screen[1])]
     if region:
@@ -70,13 +79,17 @@ def ensure_built(source=SOURCE, bin_dir=BIN_DIR, run=subprocess.run):
     return path
 
 
-def capture(device, out, screen=None, region=None, run=subprocess.run, binary=None):
+def capture(device, out, screen=None, region=None, run=subprocess.run, binary=None, sleep=time.sleep):
     """Write one frame of `device`'s screen to `out` (PNG). Returns the tool's one-line report."""
     if region is not None and screen is None:
         raise IOSScreenError("a region needs the guest's screen size (screen=<W>x<H> in its guests.conf row)")
     binary = binary or ensure_built(run=run)
     try:
-        r = run(build_args(binary, out, device, screen, region), capture_output=True, text=True, timeout=TIMEOUT)
+        r = run(build_args(binary, out, device, screen, region, wait=FIRST_WAIT),
+                capture_output=True, text=True, timeout=TIMEOUT)
+        if r.returncode == 2:              # not on the list (yet): stand back, then the full search
+            sleep(QUIET)
+            r = run(build_args(binary, out, device, screen, region), capture_output=True, text=True, timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
         raise IOSScreenError(f"no frame from {device} within {TIMEOUT} s")
     if r.returncode != 0:

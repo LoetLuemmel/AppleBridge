@@ -89,7 +89,7 @@ def test_a_built_tool_is_not_rebuilt_and_a_failed_build_says_why():
 def test_no_device_names_the_usb_checks_and_drops_the_deprecation_chatter():
     err = ("2026-12-18 ipadshot WARNING: AVCaptureDeviceTypeExternal is deprecated for Continuity Cameras.\n"
            f"no USB screen-capture device matching {UDID} within 20 s; seen: none\n")
-    _raises(lambda: S.capture(UDID, "/o", run=lambda a, **k: Done(2, err=err), binary="/b"),
+    _raises(lambda: S.capture(UDID, "/o", run=lambda a, **k: Done(2, err=err), binary="/b", sleep=lambda s: None),
             S.IOSScreenError, "within 20 s; seen: none - is the device attached by USB")
 
 
@@ -101,6 +101,30 @@ def test_a_timeout_is_reported_not_raised_raw():
     def run(a, **k):
         raise subprocess.TimeoutExpired(a, 60)
     _raises(lambda: S.capture(UDID, "/o", run=run, binary="/b"), S.IOSScreenError, "no frame")
+
+
+def test_a_miss_stands_back_then_searches_again_in_full():
+    """Back-to-back captures alternated ok / miss (2026-12-18): a search during the post-capture gap keeps the
+    iPad off the list. The first look is short, a miss is followed by a pause with NO process, then a full search."""
+    calls, pauses = [], []
+
+    def run(a, **k):
+        calls.append(a)
+        return Done(2, err="no USB screen-capture device matching x within 4 s; seen: none\n") if len(calls) == 1 \
+            else Done(0, out="ok 1112x834")
+    assert S.capture(UDID, "/o", run=run, binary="/b", sleep=pauses.append) == "ok 1112x834"
+    assert calls[0][-2:] == ["--wait", str(S.FIRST_WAIT)] and "--wait" not in calls[1]
+    assert pauses == [S.QUIET]
+
+
+def test_a_present_device_is_taken_on_the_first_short_look():
+    calls = []
+
+    def run(a, **k):
+        calls.append(a)
+        return Done(0, out="ok")
+    S.capture(UDID, "/o", run=run, binary="/b", sleep=lambda s: (_ for _ in ()).throw(AssertionError("no pause")))
+    assert len(calls) == 1
 
 
 # --- the MCP routing ---------------------------------------------------------------------------------------------
