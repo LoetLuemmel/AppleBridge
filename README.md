@@ -390,19 +390,27 @@ human needs to change about it lives in two panels the installer puts in place:
 Control Panels) with the everyday subset — status, helper apps and the console look.
 Both write the same prefs file:
 
-![AppleBridgeConfig: the animated logo and the program's name in a banner, then titled groups — Status (a light, and the startup checkbox), Host (the address with Set), Network (service, port and speed), Console Look (System 7 / NeXT) and Helper Applications (a list with Add… and Remove)](docs/images/config-panel-0.8d60.png) ![AppleBridge CP in the Control Panels: daemon and autostart lights, the host address, the helper list with Add and Remove, and the Console radios](docs/images/control-panel-cdev-0.8d60.png)
+![AppleBridgeConfig: the animated logo and the program's name in a banner, then titled groups — Status (a light, and the startup checkbox), Host (the address with Set, then Port and Name), Network (service, port and speed), Console Look (System 7 / NeXT), Hung Applications and Helper Applications (a list with Add… and Remove)](docs/images/config-panel-0.8d87.png) ![AppleBridge CP in the Control Panels: daemon and autostart lights, the host address, the helper list with Add and Remove, and the Console radios](docs/images/control-panel-cdev-0.8d60.png)
 
 | | |
 |---|---|
 | **Status** | a light and a sentence: whether the service is running |
 | **Start AppleBridge when this Mac starts up** | the checkbox writes (or deletes) the Startup Items alias. It points at the *watchdog*, not the daemon, because the watchdog owns the daemon's lifecycle |
 | **Host address** | the one value a kit cannot know — **the host's** address, not the guest's, which is the confusion the label exists to end. **Set** (or Return) writes it and the daemon picks it up |
+| **Port / Name** | the guest's row in the hub's guest table (`TCPPORT=`/`NAME=`, D-028): the port this guest dials and the name it reports. Empty Port means 9000, the first guest's. **Set** saves address, port and name together or refuses all three with the reason (port 1–65535; name letters, digits, `-` `_` `.`); Tab moves between the fields. Port and name count from the daemon's next start |
 | **Network** | Open Transport, MacTCP or Serial. `NET=` hot-swaps between commands, without relaunching the daemon |
 | **Port / Speed** | dimmed unless Serial is selected. Read at startup, not hot-swapped, so they take effect on the next launch — and the host must be set to the same baud, as there is no autobaud |
 | **Helper Applications** | the applications the daemon chain-launches at startup, ToolServer first. **Add…** appends an `APP=` line, **Remove** deletes the selected one |
 | **Console look** | the frame of the daemon's Verbose console: **NeXT** (the default) or **System 7** — classic scroll bars at the right and bottom. Takes effect within seconds; also in AppleBridge CP. Pictures of both in [docs/SETUP.md § 3.0](docs/SETUP.md#30-installing-from-the-kit-step-by-step) |
 | *Not on the panel* | the daemon keeps its own settings in the same prefs file: `WIN=` (the console's position), `CONSOLE=classic\|dark` (the half moon, or **View → Night mode**; **File → Close** ⌘W hides the console, **View → Console** brings it back — there is deliberately no Quit). **Typing into the console:** click the window, type one of the daemon's own read-only commands and press Return — `TREE <path>` (`/F` files, `/D` to disk), `DISKINFO [vol]`, `PROCLIST`, `LISTDIR <folder>`, `HELP`; a bare volume name (`TREE MeinMac`) means the volume, ↑ recalls the last line. Nothing that writes, launches, mounts or restarts runs from there, and, by hand, `FONT=<name> <size>` for the console log (default Monaco 9). It applies `CONSOLE=` and `FONT=` live. Not saved: **View → Show details** (the AE trace and a volume list) and **View → Ping** (Cmd-P: the `PING`/`STAT` heartbeat and the watchdogs' `PROCLIST/Q` polls, hidden by default; a repeat counts up, `PING (x7)`) — [mac/config/README.md](mac/config/README.md) |
 | **File ▸ Quit** (⌘Q) | quits the panel — not the daemon. The copyright and version are under **Apple ▸ About AppleBridge Config…**; **Edit** cuts, copies and pastes in the address field |
+
+**On a small screen** — 512×342 (SE/30, PowerBook 100), a Duo's 640×400, 640×480 — the window does
+not fit, so it drops the banner and splits into two pages, **Connection** (status, host, network) and
+**More** (console look, hung applications, helpers), chosen by two radios at the top. It decides from
+the screen at start; nothing to set. Here on the real SE/30:
+
+![AppleBridgeConfig on a 512×342 SE/30, page Connection: the Connection and More radios, then Status, Host (address, Port 9060, Name se30) and Network](docs/images/config-panel-compact-1-0.8d87.png) ![The same window, page More: Console Look, Hung Applications and Helper Applications with a taller list](docs/images/config-panel-compact-2-0.8d87.png)
 
 There are deliberately **no Launch/Stop buttons**. The daemon is meant to run
 continuously, and quitting it tears down Open Transport in a way that has cost a
