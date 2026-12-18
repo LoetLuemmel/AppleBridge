@@ -43,6 +43,7 @@ import c89_lint  # noqa: E402  (name the C99 habits MPW's 1994 compiler rejects)
 import fb_export  # noqa: E402  (host-side framebuffer capture from a local Basilisk)
 import guest_remote  # noqa: E402  (the same tools on a guest's own machine, over SSH)
 import mon_session  # noqa: E402  (cxmon in a debug Basilisk: break points from the host)
+import ios_screen  # noqa: E402  (a guest on a USB-attached iOS device: its screen over USB)
 import dialog_frame  # noqa: E402  (a modal dialog opened by an input: notify, and say so in the reply)
 
 
@@ -817,8 +818,11 @@ Use mac_screenshot normally (it is the guest's own framebuffer, unaffected by
 host window stacking); reach for this one when the bridge is stalled or the
 guest is inside a tracking loop. `region` is [x, y, w, h] in guest coordinates.
 
-LOCAL emulator only. Note the emulator window must be visible — an obscured
-window captures whatever covers it.""",
+LOCAL emulator only — except a guest whose guests.conf row has `usb=<UDID>`
+(PocketShaver on an iPad, 2026-12-18): then the iOS device's own screen is
+taken over USB (~5 s, the QuickTime road), scaled by `screen=<W>x<H>` to guest
+coordinates. The reply says `via: usb`. Note the emulator window must be
+visible — an obscured window captures whatever covers it.""",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -4859,6 +4863,42 @@ def mac_host_screenshot(region: Optional[list] = None) -> Dict[str, Any]:
             "format": "png", "region": list(rect) if rect else None}
 
 
+def ios_host_screenshot(row, region: Optional[list] = None) -> Dict[str, Any]:
+    """mac_host_screenshot for a guest on a USB-attached iOS device (guests.conf usb=): the device's own screen."""
+    import tempfile
+    rect = None
+    if region is not None:
+        try:
+            rect = tuple(int(v) for v in region)
+            if len(rect) != 4:
+                raise ValueError
+        except (TypeError, ValueError):
+            return {"success": False, "error": "region must be [x, y, width, height] integers"}
+    fd, path = tempfile.mkstemp(prefix="applebridge_ios_shot_", suffix=".png")
+    os.close(fd)
+    try:
+        report = ios_screen.capture(row.usb_device, path, row.screen_size, rect)
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except ios_screen.IOSScreenError as e:
+        return {"success": False, "via": "usb", "error": f"USB screen of guest {row.name!r}: {e}"}
+    except OSError as e:
+        return {"success": False, "via": "usb", "error": f"capture failed: {e}"}
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    if not data:
+        return {"success": False, "via": "usb", "error": "capture produced no image"}
+    r = {"success": True, "image": base64.b64encode(data).decode("ascii"), "format": "png",
+         "region": list(rect) if rect else None, "via": "usb", "capture": report}
+    if not row.screen_size:
+        r["hint"] = ("the device's own pixels, not guest coordinates: give the row screen=<W>x<H> "
+                     "(the guest's size) to scale it")
+    return r
+
+
 def mac_host_type(text: Optional[str] = None, key: Optional[str] = None,
                   modifiers: Optional[list] = None,
                   keep_front: bool = False) -> Dict[str, Any]:
@@ -5941,6 +5981,8 @@ def call_tool(name: str, arguments: Dict[str, Any]) -> Any:
             return {"success": False, "error": err}
         # Per call, not per server: the guest named here decides whether this Mac's own screen and mouse are its.
         port, remote, ssh = row.ctrl_port, not row.local, row.ssh
+    if name == "mac_host_screenshot" and row is not None and row.usb_device:
+        return ios_host_screenshot(row, **arguments)   # the device's own screen, over USB: no daemon, no window
     if name == "mac_menu_front" and row is not None and row.hardware:
         arguments["trigger"] = "synthetic"        # no emulator window to click; the daemon's click suffices
         remote = False                            # nothing runs on a host: it is daemon verbs only

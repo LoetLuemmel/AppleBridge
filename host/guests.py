@@ -25,6 +25,11 @@ A row may END with options, `key=value`, after the emulator path (or after `hw`)
     boot=<seconds>     how long `mac_reboot` waits for the daemon to come back when the call gives no wait_seconds
                        (default 150). For a guest that boots slowly: the G4 under native Mac OS 9 took about five
                        minutes to dial back on 2026-12-10, and `mac_reboot` reported a failed restart after 152 s.
+    usb=<UDID>         the guest runs on a USB-attached iOS device (PocketShaver on an iPad, 2026-12-18):
+                       `mac_host_screenshot` takes that device's screen over USB (host/ios_screen.py) instead of
+                       being refused - a picture while the daemon is blocked.
+    screen=<W>x<H>     the guest's own screen size, so that USB frame is scaled to guest coordinates (1112x834 on
+                       the iPad Pro 10.5).
 
 The row with control port 9001 keeps the labels and log paths of the single-guest setup (`de.390er.applebridge-host`,
 `/tmp/applebridge_server.log`), because start_stack.sh, deploy_host.sh, bridge_doctor and the notes all name those.
@@ -44,7 +49,9 @@ PRIMARY_CTRL_PORT = 9001
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,31}$")
 KINDS = ("host", "hangwatch", "dialogwatch")
 HARDWARE = "hw"     # the ssh column's value for a real Mac: no emulator, no shell, host server only
-OPTIONS = {"restart": ("reboot", "shutdown"), "boot": None}   # trailing key=value options and their allowed values
+OPTIONS = {"restart": ("reboot", "shutdown"), "boot": None,   # trailing key=value options and their allowed values
+           "usb": re.compile(r"^[0-9A-Fa-f-]{8,40}$"),          # a pattern: the value must match it
+           "screen": re.compile(r"^[1-9][0-9]{1,4}x[1-9][0-9]{1,4}$")}
 BOOT_RANGE = (30, 1800)                                         # boot=: seconds; None above means "a number"
 _OPTION_RE = re.compile(r"\s+([a-z]+)=(\S+)$")
 
@@ -71,6 +78,17 @@ class Guest:
         """How long mac_reboot waits for this guest by default (boot= option), or None for the tool's own default."""
         v = self.options.get("boot")
         return int(v) if v else None
+
+    @property
+    def usb_device(self):
+        """The UDID of the iOS device this guest runs on, for its screen over USB (usb= option), or None."""
+        return self.options.get("usb")
+
+    @property
+    def screen_size(self):
+        """(width, height) of the guest's screen (screen= option), or None."""
+        v = self.options.get("screen")
+        return tuple(int(x) for x in v.split("x")) if v else None
 
     @property
     def local(self):
@@ -146,6 +164,11 @@ def parse(text):
                 if not value.isdigit() or not BOOT_RANGE[0] <= int(value) <= BOOT_RANGE[1]:
                     raise GuestTableError(f"line {n}: {key}= must be seconds, {BOOT_RANGE[0]}..{BOOT_RANGE[1]}, "
                                           f"got {value!r}")
+            elif hasattr(OPTIONS[key], "match"):
+                if not OPTIONS[key].match(value):
+                    raise GuestTableError(f"line {n}: {key}= must be "
+                                          f"{'a device UDID (hex, 8+ characters)' if key == 'usb' else '<width>x<height>'}"
+                                          f", got {value!r}")
             elif value not in OPTIONS[key]:
                 raise GuestTableError(f"line {n}: {key}= must be one of {', '.join(OPTIONS[key])}, got {value!r}")
             if key in options:
