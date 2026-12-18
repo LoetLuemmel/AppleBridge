@@ -693,6 +693,33 @@ def log(msg):
             pass
 
 
+def not_connected_message(remote, guest_name, doctor):
+    """The reply to a verb sent while no daemon is linked: name the layer that is ACTUALLY broken.
+
+    The old fixed paragraph always blamed the Ethernet adapter, which misleads whenever the cause is a disabled
+    launchd job, a slirp backend, a duplicated .154 alias - or simply a guest that has not finished booting.
+    A REMOTE guest (a `hw` row: real Mac, or an emulator on another device) gets no local diagnosis at all:
+    bridge_doctor and the BasiliskII/etherhelpertool hint describe THIS Mac's emulator, so for PocketShaver on
+    the iPad they pointed at a program that was never involved (2026-12-18)."""
+    if remote:
+        who = f"guest {guest_name!r}" if guest_name else "the guest"
+        return (f"Mac daemon not connected - {who} runs on other hardware (a real Mac, or an emulator on another "
+                "device such as PocketShaver on an iPad) and has not dialled in. Check that it is running and "
+                "fully booted, that its TCP/IP reaches this host, and that IP= and TCPPORT= in its AppleBridge "
+                "Prefs name this host and this daemon port. An open menu or a modal dialog in the guest also "
+                "stalls the daemon until dismissed.")
+    reason = None
+    if doctor is not None:
+        try:
+            reason = doctor.short_reason(doctor.collect())
+        except Exception as e:
+            log(f"doctor probe failed: {e}")
+    msg = "Mac daemon not connected - the emulator has not dialled in. "
+    msg += (reason if reason else
+            "Check BasiliskII is running AND that its etherhelpertool child is alive (pgrep -fl etherhelpertool).")
+    return msg + " Run bridge_doctor for the full cross-layer report."
+
+
 def build_stamp():
     """Identify the running copy, so drift between the repo and the deployed
     launchd copy is visible in the log (the repo lives under ~/Documents, which
@@ -2539,20 +2566,8 @@ def run_control_server(server):
                     # misleads whenever the cause is a disabled launchd job,
                     # a slirp backend, a duplicated .154 alias — or simply a
                     # guest that has not finished booting.
-                    reason = None
-                    if bridge_doctor is not None:
-                        try:
-                            reason = bridge_doctor.short_reason(
-                                bridge_doctor.collect())
-                        except Exception as e:
-                            log(f"doctor probe failed: {e}")
-                    msg = ("Mac daemon not connected - the emulator has not "
-                           "dialled in. ")
-                    msg += (reason if reason else
-                            "Check BasiliskII is running AND that its "
-                            "etherhelpertool child is alive "
-                            "(pgrep -fl etherhelpertool).")
-                    msg += " Run bridge_doctor for the full cross-layer report."
+                    msg = not_connected_message(REMOTE_GUEST, GUEST_NAME,
+                                                bridge_doctor)
                     log(f"rejected {cmd[:40]!r}: no daemon connected")
                     ctrl_conn.sendall(
                         f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r".encode(
