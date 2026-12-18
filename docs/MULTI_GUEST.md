@@ -204,8 +204,10 @@ ipad        9100    9101     hw  usb=<the iPad's UDID> screen=1112x834
 ```
 
 - **Network:** PocketShaver's slirp NAT. Guest TCP/IP manual `10.0.2.15`, router `10.0.2.2`, DNS `10.0.2.3`; the
-  daemon dials the hub's own address, the host server sees the iPad's LAN address. No AppleTalk, so `NBPLOOK`/
-  `AFPMOUNT` have nothing to find; AppleShare works by address (Chooser, *Server IP Address…*).
+  daemon dials the hub's own address, the host server sees the iPad's LAN address. No AppleTalk, so `NBPLOOK`
+  has nothing to find. AppleShare works by address through the Chooser (*Server IP Address…*) only: `AFPMOUNT` by IP
+  (0.8d87) opens no TCP connection under PocketShaver's slirp — nor does the Chooser's own alias — although the same
+  record mounts under SheepShaver (2026-12-18, cause unknown).
 - **JIT and (re)start:** `host/tools/pocketshaver_launch.py --device <id> --guest ipad --peer <iPad ip>` shuts the
   guest down cleanly, relaunches the app suspended, attaches and detaches lldb (JIT needs a debugged process), and
   checks PocketShaver's `jit-log.txt`. Mac OS is then booted by hand on the iPad.
@@ -221,6 +223,12 @@ ipad        9100    9101     hw  usb=<the iPad's UDID> screen=1112x834
   device for a few seconds; the tool waits up to 20 s for it.
 - **The other host-side tools do not apply:** `mac_host_click`/`menu`/`type`/`move` drive this Mac's emulator window
   and there is none; a menu is reached with `mac_pointer`'s `menu` gesture.
+- **A front app's menu without aiming (Route B, 2026-12-18):** put `ABMenuInit` (`mac/journal/msinit.a`, 449 bytes)
+  into *Systemordner:Systemerweiterungen* and restart; `MSINSTALL` adopts the boot patch. `mac_menu_front` then
+  dispatches an item with the daemon's synthetic menu-bar click — no menu opens, no pixel is aimed. With the Finder in
+  front (click the desktop first): `mac_menu_front(guest="ipad", command="abou", program="Macintosh
+  HD:Systemordner:Finder")` opened *Über diesen Computer*, `command="clos"` closed it. `program=` is needed because
+  the Finder is not in the guest's catalog cache; `name=` works too (resolved from the Finder's `fmn2`).
 
 ## Daemon changes
 
