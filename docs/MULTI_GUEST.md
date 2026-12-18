@@ -210,7 +210,10 @@ ipad        9100    9101     hw  usb=<the iPad's UDID> screen=1112x834
   record mounts under SheepShaver (2026-12-18, cause unknown).
 - **JIT and (re)start:** `host/tools/pocketshaver_launch.py --device <id> --guest ipad --peer <iPad ip>` shuts the
   guest down cleanly, relaunches the app suspended, attaches and detaches lldb (JIT needs a debugged process), and
-  checks PocketShaver's `jit-log.txt`. Mac OS is then booted by hand on the iPad.
+  checks PocketShaver's `jit-log.txt`. Mac OS is then booted by hand on the iPad. It works without the USB cable too: `devicectl` reaches a
+  paired iPad over Wi-Fi (`coredevice.local`), and the whole relaunch, lldb included, took 40 s that way (2026-12-18).
+- **Without the cable** the bridge itself is unaffected (it runs over Wi-Fi and slirp anyway); only the USB picture
+  below fails, after ~33 s. The iPad does not charge then, with Auto-Lock off.
 - **Keep the iPad awake:** iOS suspends the app with the screen; the guest drops off the bridge and an AppleShare
   session is lost (2026-12-18, twice). Auto-Lock *Never* while it works.
 - **`Unix` only after a cold start:** the host-folder volume (the app's Documents folder, not this Mac's share) is
