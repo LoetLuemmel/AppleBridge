@@ -13,7 +13,11 @@ Run: python3 tests/test_afp_mount.py   (or via pytest)
 """
 
 import os
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "host"))
 import host_server  # noqa: E402
@@ -95,6 +99,80 @@ def test_mount_gets_a_timeout_above_a_server_login():
     # Mounting does an AppleTalk lookup + login + volume open; the 15 s default
     # would report a timeout on a healthy but slow server.
     assert host_server.AFP_TIMEOUT >= 30.0
+
+
+# --- AFP over TCP (0.8d87): an address in the server field -------------------
+IP_MOUNT = f"AFPMOUNT:*:192.168.3.101,548:AppleShare:pit:{SECRET}:2"
+
+
+def test_ip_mount_label_names_the_address_and_volume_only():
+    label = host_server.afp_log_label(IP_MOUNT)
+    assert label == "AFPMOUNT 192.168.3.101,548:AppleShare"
+    assert SECRET not in label
+
+
+def test_ip_mount_is_masked_by_the_fall_through_guard():
+    assert SECRET not in host_server.redact_secrets(IP_MOUNT)
+
+
+AFP_C = os.path.join(os.path.dirname(__file__), "..", "mac", "src", "afp.c")
+
+
+def _parse_ip_on_host(cases):
+    """Compile the daemon's own AF_ParseIP with the host's cc and run it.
+
+    The parser decides whether a server field is an ADDRESS (AFP over TCP) or a
+    NAME (NBP over AppleTalk). Too loose, and a server called "Server 2.0" is
+    dialled as an address; too strict, and an address is looked up by NBP and
+    fails with "no such server" on a guest without AppleTalk. The function is
+    plain C with no Toolbox call, so it is cut out of afp.c verbatim rather
+    than re-implemented here.
+    """
+    cc = shutil.which("cc")
+    if cc is None:
+        return None
+    src = open(AFP_C, encoding="mac_roman").read()
+    m = re.search(r"static Boolean AF_ParseIP\(.*?\n}\n", src, re.S)
+    assert m, "AF_ParseIP not found in afp.c"
+    harness = (
+        "#include <stdio.h>\n#include <string.h>\n"
+        "typedef unsigned char Boolean;\n#define true 1\n#define false 0\n"
+        "#define AFP_TCP_PORT 548\n" + m.group(0) + "\n"
+        "int main(int c, char **v) { int i; for (i = 1; i < c; i++) {\n"
+        "  unsigned char ip[4]; unsigned short port;\n"
+        "  if (AF_ParseIP(v[i], ip, &port))\n"
+        "    printf(\"%d.%d.%d.%d/%u\\n\", ip[0], ip[1], ip[2], ip[3], port);\n"
+        "  else printf(\"name\\n\"); } return 0; }\n")
+    with tempfile.TemporaryDirectory() as d:
+        c_path, exe = os.path.join(d, "p.c"), os.path.join(d, "p")
+        open(c_path, "w").write(harness)
+        subprocess.run([cc, "-o", exe, c_path], check=True)
+        out = subprocess.run([exe] + list(cases), check=True,
+                             capture_output=True, text=True).stdout
+    return out.split()
+
+
+def test_server_field_parser_tells_addresses_from_names():
+    cases = {
+        "192.168.3.101": "192.168.3.101/548",
+        "192.168.3.101,10548": "192.168.3.101/10548",
+        "10.0.2.2": "10.0.2.2/548",
+        "ApfelNetz": "name",
+        "Server 2.0": "name",
+        "1.2.3": "name",
+        "1.2.3.4.5": "name",
+        "256.1.1.1": "name",
+        "1.2.3.4,": "name",
+        "1.2.3.4,0": "name",
+        "1.2.3.4,70000": "name",
+        "1.2.3.4 ": "name",
+        "1..3.4": "name",
+        "0001.2.3.4": "name",
+    }
+    got = _parse_ip_on_host(cases.keys())
+    if got is None:
+        return                      # no C compiler on this host: nothing to run
+    assert dict(zip(cases.keys(), got)) == cases
 
 
 if __name__ == "__main__":
