@@ -194,6 +194,28 @@ The table **replaces** the `APPLEBRIDGE_REMOTE_*` and `APPLEBRIDGE_LOCAL_GUEST_*
 `install_remote_guest_service.sh`; `local.env` keeps what is about the hub (`APPLEBRIDGE_HOST_IP`, the AFP
 password, alert targets).
 
+### A guest on an iPad (PocketShaver, since 2026-12-18)
+
+PocketShaver (SheepShaver for iOS/iPadOS, Mac OS 8.6-9.0.4) on an iPad is a `hw` row: the host server only, no
+watchers - there is no emulator process on this Mac to watch or restart.
+
+```
+ipad        9100    9101     hw
+```
+
+- **Network:** PocketShaver's slirp NAT. Guest TCP/IP manual `10.0.2.15`, router `10.0.2.2`, DNS `10.0.2.3`; the
+  daemon dials the hub's own address, the host server sees the iPad's LAN address. No AppleTalk, so `NBPLOOK`/
+  `AFPMOUNT` have nothing to find; AppleShare works by address (Chooser, *Server IP Address…*).
+- **JIT and (re)start:** `host/tools/pocketshaver_launch.py --device <id> --guest ipad --peer <iPad ip>` shuts the
+  guest down cleanly, relaunches the app suspended, attaches and detaches lldb (JIT needs a debugged process), and
+  checks PocketShaver's `jit-log.txt`. Mac OS is then booted by hand on the iPad.
+- **Keep the iPad awake:** iOS suspends the app with the screen; the guest drops off the bridge and an AppleShare
+  session is lost (2026-12-18, twice). Auto-Lock *Never* while it works.
+- **`Unix` only after a cold start:** the host-folder volume (the app's Documents folder, not this Mac's share) is
+  missing after *Special → Restart* inside Mac OS; relaunch the app instead.
+- **Host-side tools do not apply:** everything that drives this Mac's emulator window (`mac_host_*`, the `cliclick`
+  paths) has no window to drive; a menu is reached with `mac_pointer`'s `menu` gesture.
+
 ## Daemon changes
 
 1. **`TCPPORT=` in AppleBridge Prefs** — the port the daemon dials (`PORT=` is taken: it selects the serial
@@ -221,6 +243,13 @@ other machine and reports full health — the "reports success, does nothing" cl
 - the daemon's HELLO reply carries `NAME=`; a mismatch **refuses the link** and logs both names;
 - a daemon that reports no name (an old build) is accepted with a warning, so the migration is gradual;
 - `bridge_doctor` reports the expected and the observed name per guest.
+
+The check cannot separate two guests that carry the **same** name. On 2026-12-18 the iPad booted a copy of the
+SheepShaver disk: both dialled 9080 as `sheepshaver` and took the link from each other every few seconds, and a
+command sent "to the iPad" ran on whichever guest held it. A copied disk therefore gets its own identity before it
+runs next to its original: `install_guests.py` prints the `TCPPORT=`/`NAME=` each row's guest must carry, and
+`host/tools/guest_prefs.py <row> --peer <ip> [--via <row it dials now>]` writes them - only after `lsof` shows that
+peer on the daemon port it talks through.
 
 ## Host changes
 
