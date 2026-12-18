@@ -86,7 +86,7 @@ class TheRefusalHappensBeforeAnythingRuns(unittest.TestCase):
         """After execution it would be worthless: the guest has already changed.
         Pinned by source position because that is what makes the guarantee."""
         check = self.src.index("if ctrl_deadline is not None and time.time()")
-        dispatch = self.src.index('log(f"verb: {cmd[:60]!r}")')
+        dispatch = self.src.index('log(f"verb: {redact_secrets(cmd)[:60]!r}")')
         self.assertLess(check, dispatch,
                         "the expiry check must precede the verb dispatch")
 

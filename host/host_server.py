@@ -396,12 +396,12 @@ def _read_bytes(path):
 
 
 # Capabilities a client must not assume from the daemon build alone (MACSTATUS hostfeat=).
-HOST_FEATURES = ("cliptype", "setclock", "memread", "core", "trace", "find", "crash")
+HOST_FEATURES = ("cliptype", "setclock", "memread", "core", "trace", "find", "crash", "typesecret")
 
 ROUTED_VERBS = ("PING", "STATUS-via-mac_status", "DISKINFO", "LISTDIR", "MONITOR",
                 "HOSTSHOT", "HOSTKEY:", "KEYSTAT",
                 "PROCLIST", "SCREENSHOT", "NBPLOOK", "AFPMOUNT", "AFPUNMOUNT",
-                "CLIPGET", "CLIPSET", "LAUNCH:", "QUIT:", "KEY:", "TYPE:",
+                "CLIPGET", "CLIPSET", "LAUNCH:", "QUIT:", "KEY:", "TYPE:", "TYPES:",
                 "CLICK:", "REBOOT", "SHUTDOWN", "SWAPSELF", "QUITDAEMON",
                 "DELETE:", "MKDIR:", "TREE:", "TREE/", "NOTIFY:", "SETCLOCK:",
                 "PTRPLAY:", "PTRSTAT", "PTRSTOP", "MEMREAD:", "CORE", "TRACE:", "HANGKILL",
@@ -428,6 +428,9 @@ def redact_secrets(text):
     logger, so what DOES arrive here is a typo — exactly the case that would
     otherwise write a real password into a long-lived log file.
     """
+    # TYPES: is TYPE: for a secret (a password typed into a dialog, 2026-12-18): nothing after the verb is logged.
+    if text.startswith("TYPES:"):
+        return "TYPES:***"
     if not text.startswith("AFP"):
         return text
     parts = text.split(":")
@@ -2544,7 +2547,7 @@ def run_control_server(server):
             if cmd and REMOTE_GUEST and cmd.startswith("HOST"):
                 msg = (f"{cmd.split(':', 1)[0]} acts on this Mac's own screen and mouse, but this server instance "
                        f"serves a guest on another machine (APPLEBRIDGE_REMOTE_GUEST=1) - refused, it would drive the wrong guest.")
-                log(f"refused {cmd[:40]!r}: remote-guest instance")
+                log(f"refused {redact_secrets(cmd)[:40]!r}: remote-guest instance")
                 ctrl_conn.sendall(f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r".encode("utf-8"))
                 return
             if cmd:
@@ -2568,7 +2571,7 @@ def run_control_server(server):
                     # guest that has not finished booting.
                     msg = not_connected_message(REMOTE_GUEST, GUEST_NAME,
                                                 bridge_doctor)
-                    log(f"rejected {cmd[:40]!r}: no daemon connected")
+                    log(f"rejected {redact_secrets(cmd)[:40]!r}: no daemon connected")
                     ctrl_conn.sendall(
                         f"STATUS:-1\rSTDOUT:0\rSTDERR:{len(msg)}\r{msg}\r\r".encode(
                             "utf-8"))
@@ -2960,14 +2963,14 @@ def run_control_server(server):
                     # FIND:<root>\t<name>[\t<type>[\t<creator>[\t<max>]]] -> the
                     # guest's catalog search (0.8d86, PBCatSearch; on AppleShare the
                     # server searches). The daemon stops itself after 40 s.
-                    log(f"verb: {cmd[:60]!r}")
+                    log(f"verb: {redact_secrets(cmd)[:60]!r}")
                     resp = server.send_raw(cmd, timeout=FIND_TIMEOUT)
                     out = resp if resp is not None else "No response"
                 elif cmd.startswith("TREE:") or cmd.startswith("TREE/"):
                     # TREE[/F][/D]:<path> -> folder tree walked in the daemon
                     # (0.8d53). The daemon answers within ~45 s: a plain TREE
                     # stops there, a TREE/D finishes its file in the background.
-                    log(f"verb: {cmd[:60]!r}")
+                    log(f"verb: {redact_secrets(cmd)[:60]!r}")
                     resp = server.send_raw(cmd, timeout=TREE_TIMEOUT)
                     out = resp if resp is not None else "No response"
                 elif cmd == "DISKINFO" or cmd.startswith("DISKINFO:"):
@@ -2996,12 +2999,12 @@ def run_control_server(server):
                     out = resp if resp is not None else "No response"
                 elif cmd.startswith("SETCLOCK:"):
                     # SETCLOCK:<secs since 1904, local> sets the Mac clock; SETCLOCK: alone reads it (0.8d75)
-                    log(f"verb: {cmd[:40]!r}")
+                    log(f"verb: {redact_secrets(cmd)[:40]!r}")
                     resp = server.send_raw(cmd)
                     out = resp if resp is not None else "No response"
                 elif cmd.startswith("NOTIFY:"):
                     # NOTIFY:<text> -> a Notification Manager notice on the Mac (0.8d61)
-                    log(f"verb: {cmd[:60]!r}")
+                    log(f"verb: {redact_secrets(cmd)[:60]!r}")
                     resp = server.send_raw(cmd)
                     out = resp if resp is not None else "No response"
                 elif cmd.startswith("AFPMOUNT:"):
@@ -3072,12 +3075,12 @@ def run_control_server(server):
                       or cmd == "PROCLIST" or cmd == "PROCLIST/Q" or cmd == "KEYSTAT"
                       or cmd.startswith("LAUNCH:") or cmd.startswith("QUIT:")
                       or cmd.startswith("KEY:") or cmd.startswith("TYPE:")
-                      or cmd.startswith("CLICK:")
+                      or cmd.startswith("TYPES:") or cmd.startswith("CLICK:")
                       # 0.8d49: file operations without ToolServer. Unrouted,
                       # they would reach ToolServer as an MPW command — and on
                       # a guest that has none, vanish with STATUS:0.
                       or cmd.startswith("DELETE:") or cmd.startswith("MKDIR:")):
-                    log(f"verb: {cmd[:60]!r}")
+                    log(f"verb: {redact_secrets(cmd)[:60]!r}")
                     resp = server.send_raw(cmd)   # raw, not COMMAND-wrapped
                     out = resp if resp is not None else "No response"
                 else:

@@ -66,6 +66,7 @@
 #define PROTO_FILE "FILE:"             /* READFILE response header */
 #define PROTO_KEY "KEY:"               /* host->daemon: inject one keystroke */
 #define PROTO_TYPE "TYPE:"             /* host->daemon: inject a run of characters */
+#define PROTO_TYPES "TYPES:"           /* the same for a secret: the console shows TYPES:*** only (0.8d88) */
 #define PROTO_CLICK "CLICK:"           /* host->daemon: inject a mouse click */
 #define PROTO_STAT "STAT"              /* host->daemon: report liveness counters */
 #define PROTO_AESEND "AESEND:"         /* host->daemon: send an arbitrary Apple Event */
