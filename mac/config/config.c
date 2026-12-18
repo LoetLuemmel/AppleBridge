@@ -73,6 +73,14 @@ static MenuHandle    gAppleMenu, gFileMenu, gEditMenu;
  * disk image from the host, which real hardware does not have. */
 static TEHandle     gIPField = NULL;
 static Rect         gIPBox;             /* the framed rect, one pixel outside the view */
+/* TCPPORT= and NAME= (2026-12-18). A second guest has to dial its OWN port and say its own name (D-028), or it
+ * dials 9000 and takes the first guest's link - which happened on 2026-12-18, when the iPad and the Mac's
+ * SheepShaver booted copies of one disk and stole the link from each other. Until now both could only be typed
+ * into the prefs file by hand. Three one-line fields share the Set button; Tab moves between them, because a
+ * guest set up from outside gets key events and no clicks. */
+static TEHandle     gPortField = NULL, gNameField = NULL;
+static Rect         gPortBox, gNameBox;
+static TEHandle     gFocus = NULL;      /* the field that takes keys: one of the three */
 static Str255       gIPMsg = "\p";      /* result of the last Set, shown beside the field */
 static ControlHandle gOTRadio, gMacTCPRadio, gSerialRadio;  /* networking-service selector */
 static ControlHandle gPortARadio, gPortBRadio;              /* serial port: modem (A) / printer (B) */
@@ -423,15 +431,15 @@ static void SetIPMsg(const unsigned char *p)
  * not a mistake: a kit built for publication ships exactly that way, and the
  * daemon says so plainly instead of guessing an address that might answer.
  */
-static void SaveHostIP(void)
+/* A field's text, trimmed of blanks at both ends, as a C string of at most max-1 characters. */
+static void FieldText(TEHandle te, char *buf, short max)
 {
     CharsHandle h;
     short len, i, first, last;
-    char buf[PREFS_IP_LEN];
 
-    h = TEGetText(gIPField);
-    len = (*gIPField)->teLength;
-    if (len > (short)sizeof(buf) - 1) len = (short)sizeof(buf) - 1;
+    h = TEGetText(te);
+    len = (*te)->teLength;
+    if (len > max - 1) len = (short)(max - 1);
     for (i = 0; i < len; i++) buf[i] = (*h)[i];
     buf[len] = 0;
 
@@ -441,6 +449,43 @@ static void SaveHostIP(void)
     while (last >= first && (buf[last] == ' ' || buf[last] == '\t')) last--;
     for (i = 0; first + i <= last; i++) buf[i] = buf[first + i];
     buf[(last >= first) ? (last - first + 1) : 0] = 0;
+}
+
+/* TCPPORT=: empty means the default (9000), else digits only, 1..65535. -1 = refused. */
+static long ParsePort(const char *s)
+{
+    long v = 0;
+    short n = 0;
+    if (s[0] == 0) return 0;
+    while (s[n]) {
+        if (s[n] < '0' || s[n] > '9' || n >= 5) return -1;
+        v = v * 10 + (s[n] - '0');
+        n++;
+    }
+    return (v >= 1 && v <= 65535L) ? v : -1;
+}
+
+/* NAME=: the guest's row name in the hub's guests.conf, so the same alphabet: letters, digits, - _ . */
+static Boolean NameOK(const char *s)
+{
+    short n;
+    for (n = 0; s[n]; n++) {
+        char c = s[n];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+              c == '-' || c == '_' || c == '.'))
+            return false;
+    }
+    return true;
+}
+
+static void SaveHostIP(void)
+{
+    char buf[PREFS_IP_LEN], portText[16], nameText[PREFS_NAME_LEN];
+    long port;
+
+    FieldText(gIPField, buf, (short)sizeof(buf));
+    FieldText(gPortField, portText, (short)sizeof(portText));
+    FieldText(gNameField, nameText, (short)sizeof(nameText));
 
     /* Refuse the GUEST's own address and nothing else in that range.
      *
@@ -464,12 +509,36 @@ static void SaveHostIP(void)
         SetIPMsg("\pthat is the guest itself");
         return;
     }
+    /* Nothing is saved unless all three are right: a half-saved set is a guest that dials the right host
+     * on the wrong port. */
+    port = ParsePort(portText);
+    if (port < 0) { SetIPMsg("\pport: a number 1-65535, or empty for 9000"); return; }
+    if (!NameOK(nameText)) { SetIPMsg("\pname: letters, digits, - _ . only"); return; }
 
     strcpy(gPrefs.ip, buf);
+    gPrefs.tcpPort = port;
+    strcpy(gPrefs.name, nameText);
     if (SavePrefs(&gPrefs) == noErr)
-        SetIPMsg(buf[0] ? "\psaved" : "\pcleared");
+        SetIPMsg(buf[0] ? "\psaved - port and name count at the next start" : "\pcleared");
     else
         SetIPMsg("\pprefs file not written");
+}
+
+/* Give the keys to another field: the old one stops blinking, the new one is all selected so typing replaces. */
+static void SetFocus(TEHandle te)
+{
+    if (te == NULL || te == gFocus) return;
+    if (gFocus) TEDeactivate(gFocus);
+    gFocus = te;
+    TESetSelect(0L, 32767L, gFocus);
+    TEActivate(gFocus);
+}
+
+static void NextFocus(Boolean back)
+{
+    if (gFocus == gIPField)        SetFocus(back ? gNameField : gPortField);
+    else if (gFocus == gPortField) SetFocus(back ? gIPField : gNameField);
+    else                           SetFocus(back ? gPortField : gIPField);
 }
 
 /* ---- the window, laid out by the Human Interface Guidelines (2026-12-01) --
@@ -484,17 +553,19 @@ static void SaveHostIP(void)
  * Add.../Remove beside the list). Autostart is a checkbox, because it is a
  * state, not two commands. */
 #define kW            460
-#define kH            492
+#define kH            492           /* unchanged by the port/name row: the helper list gave up one row for it.
+                                       Still taller than a 512x342 screen - "Compact-Mac window sizing" on
+                                       the ledger, a layout question of its own */
 #define kMargin       12
 #define kGeneva       3
 #define rAboutAlert   303
 
 #define kGStatus_T    66
 #define kGHost_T      128
-#define kGNet_T       190
-#define kGLook_T      296
-#define kGHang_T      336
-#define kGHelp_T      376
+#define kGNet_T       214
+#define kGLook_T      320
+#define kGHang_T      360
+#define kGHelp_T      400
 
 static Boolean IsColorPort(void)
 {
@@ -659,18 +730,26 @@ static void DrawContent(void)
     DrawString(running ? "\pAppleBridge is running." : "\pAppleBridge is not running.");
 
     /* Host */
-    SetRect(&r, kMargin, kGHost_T, kW - kMargin, kGHost_T + 52);
+    SetRect(&r, kMargin, kGHost_T, kW - kMargin, kGHost_T + 76);
     DrawGroup(&r, "\pHost");
     TextFont(0); TextSize(12);
     MoveTo(24, kGHost_T + 24);
     DrawString("\pHost address:");
+    MoveTo(24, kGHost_T + 48);
+    DrawString("\pPort:");
+    MoveTo(200, kGHost_T + 48);
+    DrawString("\pName:");
     if (gIPField) {
         FrameRect(&gIPBox);
+        FrameRect(&gPortBox);
+        FrameRect(&gNameBox);
         TextFont(0); TextSize(12);
         TEUpdate(&(*gIPField)->viewRect, gIPField);
+        TEUpdate(&(*gPortField)->viewRect, gPortField);
+        TEUpdate(&(*gNameField)->viewRect, gNameField);
     }
-    Note(gIPBox.left, kGHost_T + 44, gIPMsg[0] ? gIPMsg
-         : "\pThe address of the Mac running the host server, not this Mac's.");
+    Note(24, kGHost_T + 68, gIPMsg[0] ? gIPMsg
+         : "\pThe host server's Mac; port and name from its guest table.");
 
     /* Network */
     SetRect(&r, kMargin, kGNet_T, kW - kMargin, kGNet_T + 96);
@@ -760,6 +839,31 @@ static void MakeControls(void)
          * clicks, so "click at the end first" is not available to it. */
         TESetSelect(0L, 32767L, gIPField);
         TEActivate(gIPField);
+        gFocus = gIPField;
+    }
+    /* Port and name, the second row. Empty port = the default 9000, shown empty rather than as 9000 so that
+     * "not set" stays visible as such. */
+    SetRect(&gPortBox, 124, kGHost_T + 35, 184, kGHost_T + 53);
+    SetRect(&gNameBox, 250, kGHost_T + 35, 368, kGHost_T + 53);
+    {
+        Rect te;
+        Str255 p;
+        char num[8];
+        short n = 0, k;
+        long v = gPrefs.tcpPort;
+        TextFont(0); TextSize(12);
+        te = gPortBox; InsetRect(&te, 3, 2);
+        gPortField = TENew(&te, &te);
+        if (v > 0) {
+            char tmp[8]; short t = 0;
+            while (v > 0 && t < 7) { tmp[t++] = (char)('0' + v % 10); v /= 10; }
+            for (k = t - 1; k >= 0; k--) num[n++] = tmp[k];
+            TESetText(num, (long)n, gPortField);
+        }
+        te = gNameBox; InsetRect(&te, 3, 2);
+        gNameField = TENew(&te, &te);
+        CtoP(gPrefs.name, p);
+        if (p[0]) TESetText((Ptr)&p[1], (long)p[0], gNameField);
     }
     SetRect(&r, 310, kGHost_T + 10, 368, kGHost_T + 30);
     gSetIPBtn = NewControl(gWin, &r, "\pSet", true, 0, 0, 1, 0 /*pushButProc*/, 0);
@@ -858,12 +962,12 @@ static void DoAbout(void)
 static void DoEdit(short item)
 {
     if (SystemEdit((short)(item - 1))) return;    /* a desk accessory had it */
-    if (gIPField == NULL) return;
+    if (gFocus == NULL) return;
     switch (item) {
-        case 3: TECut(gIPField);   ZeroScrap(); TEToScrap(); break;
-        case 4: TECopy(gIPField);  ZeroScrap(); TEToScrap(); break;
-        case 5: TEFromScrap();     TEPaste(gIPField);        break;
-        case 6: TEDelete(gIPField);                          break;
+        case 3: TECut(gFocus);   ZeroScrap(); TEToScrap(); break;
+        case 4: TECopy(gFocus);  ZeroScrap(); TEToScrap(); break;
+        case 5: TEFromScrap();   TEPaste(gFocus);          break;
+        case 6: TEDelete(gFocus);                          break;
     }
     if (gIPMsg[0]) SetIPMsg("\p");
     DrawContent();
@@ -905,9 +1009,16 @@ static void HandleClick(EventRecord *ev)
         GlobalToLocal(&pt);
         /* The field first: it is not a control, so FindControl would miss it
          * and the click would fall through to the window background. */
-        if (gIPField && PtInRect(pt, &(*gIPField)->viewRect)) {
-            TEClick(pt, (ev->modifiers & shiftKey) != 0, gIPField);
-            return;
+        {
+            TEHandle hit = NULL;
+            if (gIPField && PtInRect(pt, &gIPBox))   hit = gIPField;
+            if (gPortField && PtInRect(pt, &gPortBox)) hit = gPortField;
+            if (gNameField && PtInRect(pt, &gNameBox)) hit = gNameField;
+            if (hit) {
+                if (hit != gFocus) { if (gFocus) TEDeactivate(gFocus); gFocus = hit; TEActivate(gFocus); }
+                TEClick(pt, (ev->modifiers & shiftKey) != 0, gFocus);
+                return;
+            }
         }
         if (gList && PtInRect(pt, &gListBox)) {
             LClick(pt, ev->modifiers, gList);
@@ -1091,8 +1202,9 @@ int main(void)
                      * events where synthetic clicks never arrive, so a button
                      * with no key equivalent is where remote setup stops. */
                     if (ch == 13 || ch == 3) { SaveHostIP(); DrawContent(); break; }
-                    if (gIPField) {
-                        TEKey(ch, gIPField);
+                    if (ch == 9) { NextFocus((ev.modifiers & shiftKey) != 0); break; }   /* Tab */
+                    if (gFocus) {
+                        TEKey(ch, gFocus);
                         /* A stale "saved" beside a field being retyped is a lie;
                          * drop it on the first keystroke, and only then. */
                         if (gIPMsg[0]) { SetIPMsg("\p"); DrawContent(); }
@@ -1102,7 +1214,7 @@ int main(void)
                 case activateEvt:
                     if ((WindowPtr)ev.message == gWin) {
                         Boolean on = (ev.modifiers & activeFlag) != 0;
-                        if (gIPField) { if (on) TEActivate(gIPField); else TEDeactivate(gIPField); }
+                        if (gFocus) { if (on) TEActivate(gFocus); else TEDeactivate(gFocus); }
                         if (gList) LActivate(on, gList);
                     }
                     break;
@@ -1117,13 +1229,15 @@ int main(void)
                     }
                     break;
             }
-        } else if (gIPField) {
-            TEIdle(gIPField);       /* blink the caret; TE does nothing on its own */
+        } else if (gFocus) {
+            TEIdle(gFocus);         /* blink the caret; TE does nothing on its own */
         }
     }
 
     if (gList) LDispose(gList);
     if (gIPField) TEDispose(gIPField);
+    if (gPortField) TEDispose(gPortField);
+    if (gNameField) TEDispose(gNameField);
     if (gWin) DisposeWindow(gWin);
     return 0;
 }

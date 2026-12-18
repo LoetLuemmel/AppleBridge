@@ -26,6 +26,13 @@ closes with its close box or **File ▸ Quit**.
   every set-up text. A released kit ships the slirp constant `10.0.2.2`, which means
   whichever host runs the emulator; this field is how you change it when the bridge
   server lives on a different machine. The note below the field shows what Set did.
+  Below it, **Port** and **Name** write `TCPPORT=` and `NAME=` (2026-12-18): a second
+  guest must dial its own port and say its own name from the hub's guest table (D-028),
+  or it dials 9000 and takes the first guest's link. Empty Port means 9000. Set saves all
+  three or none: the port must be 1-65535, the name letters, digits, `-`, `_`, `.`. Tab
+  and Shift-Tab move between the fields, so a guest set up from outside (keys, no clicks)
+  can fill all three. Port and name take effect at the daemon's next start. The installer
+  already carries both from the kit's prefs.
 - **Network** — three radios (**Open Transport** / **MacTCP** / **Serial**), written as
   `NET=OT` / `NET=MacTCP` / `NET=Serial`. Open Transport is the default; MacTCP is the
   lighter, pre-OT-capable backend; **Serial** reaches Ethernet-less machines over the
