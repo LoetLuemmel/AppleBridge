@@ -454,7 +454,13 @@ and `front` say whether the program is still there and in front. One that
 quits on its own at once comes back success: false with `quit_after_launch`
 (Canvas 3.0's "Time Expired" did; a startup dialog still counts as running, so
 look at the screen too). A failure carries `os_error` and its name
-(-43 file not found, -1727 not an application, -108 not enough memory).""",
+(-43 file not found, -1727 not an application, -108 not enough memory).
+
+-1727 (not an application, e.g. a desk accessory such as the Chooser, type
+`dfil`) is retried once through the Finder: an 'aevt/odoc' with the path as an
+alias, sent without waiting for a reply. That opened the Chooser on PocketShaver
+(2026-12-18). The reply then carries `via: "finder_odoc"` and `confirmed: false`:
+the Finder accepted the event, nothing more - look at the screen.""",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2402,6 +2408,26 @@ def _launch_error(stderr):
     return code, (f"{stderr.strip()} ({name})" if name else stderr.strip())
 
 
+def _launch_via_finder(path, failed):
+    """LAUNCH refused a non-application (-1727): hand the path to the Finder as an 'odoc' instead.
+
+    The Finder opens what a double-click opens - a desk accessory like the Chooser ('dfil'), which the daemon's
+    LaunchApplication cannot start. Sent with kAENoReply: a Finder busy on a slow open (an AppleShare alias took
+    45-60 s on PocketShaver, 2026-12-18) must not hold the bridge. So success means only "the Finder took it"."""
+    if '"' in path:
+        failed["finder_fallback"] = "skipped: the path contains a double quote"
+        return failed
+    r = mac_send_apple_event("MACS", "aevt", "odoc", parameters='----:alias("%s")' % path,
+                             expect_reply=False, skip_pump_probe=True)
+    if not r.get("success"):
+        failed["finder_fallback"] = r.get("error") or "the Finder did not take the open event"
+        return failed
+    return {"success": True, "status": 0, "path": path, "via": "finder_odoc", "confirmed": False,
+            "launch_error": failed.get("error"),
+            "message": "not an application, so opened through the Finder (aevt/odoc, no reply awaited)",
+            "next": "mac_screenshot to see that it opened"}
+
+
 def launch_app(path: str, document: Optional[str] = None, settle_seconds: float = 3.0) -> Dict[str, Any]:
     """Launch a GUI app on the Mac (foreground) via the daemon's LAUNCH verb.
 
@@ -2438,6 +2464,8 @@ def launch_app(path: str, document: Optional[str] = None, settle_seconds: float 
             if code is not None:
                 out["os_error"] = code
                 out["error"] = text
+            if code == -1727 and not document:
+                return _launch_via_finder(path, out)
             return out
         if settle_seconds > 0 and before is not None:
             import time

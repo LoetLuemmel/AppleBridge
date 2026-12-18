@@ -62,9 +62,11 @@ def run(conn, path="MeinMac:Apps:Canvas", **kw):
 
 
 def test_a_failure_names_its_code():
+    tools.mac_send_apple_event = lambda *a, **k: {"success": False, "error": "Mac not connected"}
     r = run(FakeConn((-1, "", "Launch failed -1727"), [BASE]))
     assert r["success"] is False and r["os_error"] == -1727
     assert "not an application" in r["error"], r["error"]
+    assert r["finder_fallback"] == "Mac not connected", r
     r = run(FakeConn((-1, "", "Launch failed -43"), [BASE]))
     assert r["os_error"] == -43 and "file not found" in r["error"]
 
@@ -97,6 +99,28 @@ def test_settle_zero_does_not_look():
     r = run(conn, settle_seconds=0)
     assert r["success"] is True and "running" not in r
     assert conn.sent == ["LAUNCH:MeinMac:Apps:Canvas"]
+
+
+def test_a_desk_accessory_opens_through_the_finder():
+    """2026-12-18: LAUNCH of the Chooser ('dfil') failed -1727 on PocketShaver; a Finder odoc opened it."""
+    sent = []
+    def fake_ae(creator, cls, eid, **kw):
+        sent.append((creator, cls, eid, kw.get("parameters"), kw.get("expect_reply")))
+        return {"success": True, "status": 0}
+    tools.mac_send_apple_event = fake_ae
+    path = "Macintosh HD:Systemordner:Apple-Menü:Auswahl"
+    r = run(FakeConn((-1, "", "Launch failed -1727"), [BASE]), path=path)
+    assert r["success"] is True and r["via"] == "finder_odoc" and r["confirmed"] is False, r
+    assert sent == [("MACS", "aevt", "odoc", '----:alias("%s")' % path, False)], sent
+
+
+def test_other_codes_do_not_touch_the_finder():
+    sent = []
+    tools.mac_send_apple_event = lambda *a, **k: sent.append(a) or {"success": True}
+    r = run(FakeConn((-1, "", "Launch failed -43"), [BASE]))
+    assert r["success"] is False and sent == [], (r, sent)
+    r = run(FakeConn((-1, "", "Launch failed -1727"), [BASE]), path='Disk:odd"name')
+    assert r["success"] is False and sent == [] and "double quote" in r["finder_fallback"], r
 
 
 if __name__ == "__main__":
