@@ -29,6 +29,7 @@ IFF_TAP = 0x0002
 IFF_NO_PI = 0x1000
 
 BROADCAST = b"\xff" * 6
+GUEST_TIMEOUT = 60                      # s without a datagram (the apps send a hello every 5 s)
 APPLETALK_MULTICAST = b"\x09\x00\x07"   # AppleTalk Phase 2: 09:00:07:ff:ff:ff + zone multicasts
 
 
@@ -70,8 +71,11 @@ def main():
     udp.bind(("0.0.0.0", args.port))
     print("bridge %s (%s) <-> udp/%d ready" % (args.bridge, args.tap, args.port), flush=True)
 
-    peer = None          # (ip, port) of the iPad, learnt from its datagrams
-    guest_mac = None     # learnt from the source of its frames
+    # Several guests can share the tunnel (PocketShaver and PocketBasilisk on one iPad, or
+    # several iPads): each is known by the (ip, port) its datagrams come from, with the MAC of
+    # its frames. A guest that has sent nothing (no frame, no hello every 5 s) for
+    # GUEST_TIMEOUT is dropped.
+    guests = {}          # (ip, port) -> {"mac": bytes or None, "seen": time}
     counts = {"up": 0, "down": 0, "hello": 0}
     last_report = time.time()
 
@@ -79,15 +83,17 @@ def main():
         ready, _, _ = select.select([tap, udp], [], [], 5.0)
         if udp in ready:
             data, addr = udp.recvfrom(2048)
-            if addr != peer:
+            guest = guests.get(addr)
+            if guest is None:
                 print("iPad at %s:%d" % addr, flush=True)
-                peer = addr
+                guest = guests[addr] = {"mac": None, "seen": 0}
+            guest["seen"] = time.time()
             if len(data) < 14:
                 counts["hello"] += 1
             else:
-                if data[6:12] != guest_mac:
-                    guest_mac = data[6:12]
-                    print("guest MAC %s" % mac_text(guest_mac), flush=True)
+                if data[6:12] != guest["mac"]:
+                    guest["mac"] = data[6:12]
+                    print("guest MAC %s at %s:%d" % ((mac_text(guest["mac"]),) + addr), flush=True)
                 try:
                     os.write(tap, data)
                     counts["up"] += 1
@@ -98,15 +104,21 @@ def main():
                           mac_text(data[0:6]), data[12:14].hex()), flush=True)
         if tap in ready:
             frame = os.read(tap, 2048)
-            if peer and wanted_by_guest(frame, guest_mac):
-                udp.sendto(frame, peer)
-                counts["down"] += 1
-                if args.verbose:
-                    print("down %4d %s -> %s type %s" % (len(frame), mac_text(frame[6:12]),
-                          mac_text(frame[0:6]), frame[12:14].hex()), flush=True)
-        if time.time() - last_report > 300:
-            last_report = time.time()
-            print("frames up %(up)d down %(down)d, hellos %(hello)d" % counts, flush=True)
+            for addr, guest in guests.items():
+                if wanted_by_guest(frame, guest["mac"]):
+                    udp.sendto(frame, addr)
+                    counts["down"] += 1
+                    if args.verbose:
+                        print("down %4d %s -> %s type %s to %s:%d" % ((len(frame), mac_text(frame[6:12]),
+                              mac_text(frame[0:6]), frame[12:14].hex()) + addr), flush=True)
+        now = time.time()
+        for addr in [a for a, g in guests.items() if now - g["seen"] > GUEST_TIMEOUT]:
+            print("iPad at %s:%d gone" % addr, flush=True)
+            del guests[addr]
+        if now - last_report > 300:
+            last_report = now
+            print("frames up %(up)d down %(down)d, hellos %(hello)d" % counts
+                  + ", guests %d" % len(guests), flush=True)
 
 
 if __name__ == "__main__":
