@@ -14,6 +14,8 @@ Before the relaunch, if --guest names a row of host/guests.conf whose daemon por
 gets a clean SHUTDOWN first and the tool waits for the link to drop: terminating the app under a running Mac OS is a
 hard power-off for the guest. After the launch it copies Documents/jit-log.txt off the device and reports whether
 PocketShaver's JIT probe passed. Mac OS then has to be booted on the iPad by hand (PocketShaver's start screen).
+The app is started with PS_STDIO_FILE=Documents/stdio-log.txt, so what it prints to stderr (for example the
+illegal-instruction dump) is kept; fetch it with `xcrun devicectl device copy from ... --source Documents/stdio-log.txt`.
 
 Notes from the first day: the iPad must be unlocked (devicectl answers "Locked" otherwise) and is best left with
 Auto-Lock "Never" - iOS suspends the app with the screen, and the guest drops off the bridge. The host-folder volume
@@ -96,6 +98,9 @@ def main(argv=None, run=_run):
                     help="devicectl device id (or APPLEBRIDGE_IPAD_DEVICE)")
     ap.add_argument("--bundle", default=BUNDLE)
     ap.add_argument("--no-jit", action="store_true", help="relaunch without attaching the debugger")
+    ap.add_argument("--stdio-file", default="Documents/stdio-log.txt",
+                    help="the app's stdout/stderr go to this file in its container (PS_STDIO_FILE; "
+                         "relative to the app's home); '' leaves them unredirected")
     ap.add_argument("--guest", help="row of guests.conf to shut down first")
     ap.add_argument("--peer", help="the guest's address as the host sees it (required with --guest)")
     a = ap.parse_args(argv)
@@ -120,6 +125,10 @@ def main(argv=None, run=_run):
         out_json = os.path.join(tmp, "launch.json")
         argv_launch = ["xcrun", "devicectl", "device", "process", "launch", "--device", a.device,
                        "--terminate-existing", "--json-output", out_json]
+        if a.stdio_file:
+            # Diagnostics the app prints to stderr (e.g. the illegal-instruction dump with PC,
+            # registers and code) are lost without a console; this keeps them on the device.
+            argv_launch += ["--environment-variables", json.dumps({"PS_STDIO_FILE": a.stdio_file})]
         if not a.no_jit:
             argv_launch.append("--start-stopped")
         rc, out = run(argv_launch + [a.bundle])
