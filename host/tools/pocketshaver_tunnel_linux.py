@@ -1,0 +1,116 @@
+#!/usr/bin/python3
+"""Layer-2 bridge between a PocketShaver / PocketBasilisk guest (iPad) and the wired LAN, for Linux.
+
+The Linux counterpart of pocketshaver_tunnel.py (macOS, /dev/bpf). Same wire format: one UDP
+datagram = one Ethernet frame (no FCS); a datagram shorter than 14 bytes is a hello that only
+tells us where the iPad is. The app sends to the address in its Documents/tunnel.txt.
+
+Here the guest's frames go into a TAP device that is a port of the Linux bridge br0, next to the
+wired eth0. Unlike raw frames written to eth0 (which only the wire sees), the bridge also delivers
+them to this machine's own stack. That matters on a machine that runs atalkd as the AppleTalk
+router or netatalk as a file server: the guest must reach those too. So IP address and atalkd
+live on br0, not eth0 (install_pocketshaver_tunnel_linux.sh sets that up).
+
+Run as root:
+    /usr/bin/python3 pocketshaver_tunnel_linux.py --bridge br0 --tap pstun0 --port 9200
+"""
+import argparse
+import fcntl
+import os
+import select
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+TUNSETIFF = 0x400454CA
+IFF_TAP = 0x0002
+IFF_NO_PI = 0x1000
+
+BROADCAST = b"\xff" * 6
+APPLETALK_MULTICAST = b"\x09\x00\x07"   # AppleTalk Phase 2: 09:00:07:ff:ff:ff + zone multicasts
+
+
+def mac_text(mac):
+    return ":".join("%02x" % b for b in mac)
+
+
+def wanted_by_guest(frame, guest_mac):
+    """Whether a frame the bridge hands to the TAP port goes on to the guest: its own unicast,
+    broadcast (ARP, DHCP), AppleTalk multicast. The bridge floods unknown unicast and other
+    multicast (mDNS, IPv6) too; that means nothing to the classic Mac OS and would only load the
+    iPad's Wi-Fi."""
+    if len(frame) < 14 or guest_mac is None:
+        return False
+    dst, src = frame[0:6], frame[6:12]
+    if src == guest_mac:
+        return False
+    return dst == guest_mac or dst == BROADCAST or dst.startswith(APPLETALK_MULTICAST)
+
+
+def open_tap(name, bridge):
+    fd = os.open("/dev/net/tun", os.O_RDWR)
+    fcntl.ioctl(fd, TUNSETIFF, struct.pack("16sH", name.encode(), IFF_TAP | IFF_NO_PI))
+    subprocess.run(["ip", "link", "set", name, "master", bridge], check=True)
+    subprocess.run(["ip", "link", "set", name, "up"], check=True)
+    return fd
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--bridge", default="br0", help="Linux bridge with the wired interface (default br0)")
+    ap.add_argument("--tap", default="pstun0", help="name of the TAP device (default pstun0)")
+    ap.add_argument("--port", type=int, default=9200, help="UDP port for the iPad (default 9200)")
+    ap.add_argument("-v", "--verbose", action="store_true", help="log every frame")
+    args = ap.parse_args()
+
+    tap = open_tap(args.tap, args.bridge)
+    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp.bind(("0.0.0.0", args.port))
+    print("bridge %s (%s) <-> udp/%d ready" % (args.bridge, args.tap, args.port), flush=True)
+
+    peer = None          # (ip, port) of the iPad, learnt from its datagrams
+    guest_mac = None     # learnt from the source of its frames
+    counts = {"up": 0, "down": 0, "hello": 0}
+    last_report = time.time()
+
+    while True:
+        ready, _, _ = select.select([tap, udp], [], [], 5.0)
+        if udp in ready:
+            data, addr = udp.recvfrom(2048)
+            if addr != peer:
+                print("iPad at %s:%d" % addr, flush=True)
+                peer = addr
+            if len(data) < 14:
+                counts["hello"] += 1
+            else:
+                if data[6:12] != guest_mac:
+                    guest_mac = data[6:12]
+                    print("guest MAC %s" % mac_text(guest_mac), flush=True)
+                try:
+                    os.write(tap, data)
+                    counts["up"] += 1
+                except OSError as e:
+                    print("inject failed (%d bytes): %s" % (len(data), e), flush=True)
+                if args.verbose:
+                    print("up   %4d %s -> %s type %s" % (len(data), mac_text(data[6:12]),
+                          mac_text(data[0:6]), data[12:14].hex()), flush=True)
+        if tap in ready:
+            frame = os.read(tap, 2048)
+            if peer and wanted_by_guest(frame, guest_mac):
+                udp.sendto(frame, peer)
+                counts["down"] += 1
+                if args.verbose:
+                    print("down %4d %s -> %s type %s" % (len(frame), mac_text(frame[6:12]),
+                          mac_text(frame[0:6]), frame[12:14].hex()), flush=True)
+        if time.time() - last_report > 300:
+            last_report = time.time()
+            print("frames up %(up)d down %(down)d, hellos %(hello)d" % counts, flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(0)
