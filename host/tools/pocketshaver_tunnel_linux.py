@@ -29,7 +29,8 @@ IFF_TAP = 0x0002
 IFF_NO_PI = 0x1000
 
 BROADCAST = b"\xff" * 6
-GUEST_TIMEOUT = 60                      # s without a datagram (the apps send a hello every 5 s)
+GUEST_TIMEOUT = 60                      # s without a datagram (the apps send a hello every 5 s,
+                                        # answered with PSACK1)
 APPLETALK_MULTICAST = b"\x09\x00\x07"   # AppleTalk Phase 2: 09:00:07:ff:ff:ff + zone multicasts
 
 
@@ -90,6 +91,12 @@ def main():
             guest["seen"] = time.time()
             if len(data) < 14:
                 counts["hello"] += 1
+                # Echo every hello: the app treats a missing echo as a dead socket and
+                # reopens it (Wi-Fi change, app suspended). Apps ignore short datagrams.
+                try:
+                    udp.sendto(b"PSACK1", addr)
+                except OSError as e:
+                    print("hello echo to %s:%d failed: %s" % (addr + (e,)), flush=True)
             else:
                 if data[6:12] != guest["mac"]:
                     guest["mac"] = data[6:12]
@@ -106,7 +113,11 @@ def main():
             frame = os.read(tap, 2048)
             for addr, guest in guests.items():
                 if wanted_by_guest(frame, guest["mac"]):
-                    udp.sendto(frame, addr)
+                    try:
+                        udp.sendto(frame, addr)
+                    except OSError as e:          # e.g. no route for a moment: keep serving
+                        print("send to %s:%d failed: %s" % (addr + (e,)), flush=True)
+                        continue
                     counts["down"] += 1
                     if args.verbose:
                         print("down %4d %s -> %s type %s to %s:%d" % ((len(frame), mac_text(frame[6:12]),
