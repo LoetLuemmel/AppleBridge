@@ -1268,11 +1268,11 @@ class AppleBridgeServer:
                 while pos < len(buf):
                     if buf[pos] in (13, 10):        # \r or \n
                         line = bytes(buf[:pos])
-                        term = buf[pos]
+                        # One terminator byte, never a "paired" one: what
+                        # follows a header line is the payload, and a payload
+                        # may start with the other EOL character. Taking it
+                        # left the read one byte short, waiting for good.
                         del buf[:pos + 1]
-                        if buf and ((term == 13 and buf[0] == 10) or
-                                    (term == 10 and buf[0] == 13)):
-                            del buf[:1]             # swallow paired EOL
                         return line
                     pos += 1
                 _fill()
