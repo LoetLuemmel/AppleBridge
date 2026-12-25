@@ -572,6 +572,24 @@ def test_the_terminator_scan_is_gone_from_send_raw():
     assert "_read_framed_response" in body, "send_raw must use the framed reader"
 
 
+def test_a_payload_starting_with_the_other_eol_keeps_its_first_byte():
+    """The daemon ends its header lines with LF (MPW C's '\\r'), and ToolServer
+    text often starts with CR. The header reader took "LF CR" for one line end
+    and dropped the payload's first byte, then waited for a byte that was
+    already read until the daemon gave the link up (~15 s). It needs header and
+    payload in ONE recv, so it came and went with the network's timing:
+    measured 2026-12-25 on the iPad guest, about one read in five of a text."""
+    for eol, other in ((b"\n", b"\r"), (b"\r", b"\n")):
+        for out, err in ((other + b"\nFEHLER x", b""), (b"", other + b"oops"),
+                         (other + b"a", other + b"b"), (other, b"")):
+            frame = (b"STATUS:0" + eol + b"STDOUT:%d" % len(out) + eol + (out + eol if out else b"")
+                     + b"STDERR:%d" % len(err) + eol + (err + eol if err else b"") + eol)
+            for chunk in list(range(1, 40)) + [len(frame)]:
+                got, left, _ = _read_frame(frame, chunk)
+                assert left == 0, (eol, out, err, chunk, left)
+                assert out.decode() in got and err.decode() in got, (eol, out, err, chunk, got)
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
